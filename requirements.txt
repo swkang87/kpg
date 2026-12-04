@@ -1,0 +1,4 @@
+Pillow>=10.1
+PyYAML>=6
+pyproj>=3.6
+pytest>=8

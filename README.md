@@ -1,0 +1,167 @@
+# 관보 드론 사진측량 비교시험 입력 도구
+
+KPG 0.1.0은 DJI Matrice 4E 원본 JPG, PIX4Dmatic에서 내보낸 픽셀 마킹, 현장 측량좌표표로 ODX 비교시험 입력을 만든다. A와 B에는 같은 사진, 마킹, GCP, 검사점, 사진 위치 파일을 공급한다. 번들조정에서 사진 GPS 위치 제약을 사용하는 조건만 바꾼다.
+
+| 명령 | 주 산출물 | 쓰임 |
+|---|---|---|
+| `inspect-photos` | `photos_meta.csv` | 사진별 좌표 출처, 절대·상대 높이, RTK, 자세, 방향, 누락 태그 점검 |
+| `make-gcp` | `gcp_list.txt`, `gcp_check.csv`, `point_name_map.csv` | 측량점과 마킹 결합, 검사점 분리, 남은 관측 수 확인 |
+| `make-geo` | `geo.txt`, `geo_detail.csv`, `selected_photos.txt`, `excluded_photos.txt`, `selection.json` | 현장 높이 기준과 RTK 정책을 적용한 사진 위치 및 공통 처리 목록 생성 |
+
+## 설치와 첫 실행
+
+Windows 10/11에서 ZIP을 풀고 `README.md`가 있는 폴더에서 PowerShell을 연다. Python 3.11 이상을 사용한다. 아래 예시는 3.11 기준이다.
+
+```powershell
+py -3.11 -m venv .venv
+$py = ".\.venv\Scripts\python.exe"
+& $py -m pip install -r requirements.txt
+& $py -m pytest -q
+Copy-Item .\examples\config.example.yaml ".\현장 설정.yaml"
+$cfg = ".\현장 설정.yaml"
+```
+
+실행 의존성은 Pillow, pyproj, PyYAML이며 pytest는 테스트에 사용한다. 실행에는 인터넷이나 외부 메타데이터 프로그램이 필요하지 않다. 폐쇄망에서는 같은 운영체제·Python 버전용 wheel을 준비하고 `pip install --no-index --find-links <wheel폴더> -r requirements.txt`로 설치한다. 구형 PowerShell에서 출력을 파일로 리디렉션할 때는 `$env:PYTHONUTF8 = "1"`로 Python 표준 출력 인코딩도 지정할 수 있다.
+
+**사진만 먼저 점검**하려면 YAML에 아래 두 경로만 있으면 된다. 산출물 전용 폴더는 원본·설정·처리용 사진 폴더와 겹치지 않게 놓는다. YAML의 상대 경로는 설정 파일 위치 기준이고 명령행 경로는 현재 폴더 기준이다.
+
+```yaml
+project:
+  output_dir: D:/관보 시험/결과
+photos:
+  dir: D:/관보 시험/원본 사진
+  recursive: false
+```
+
+```powershell
+& $py -m kpg inspect-photos --config $cfg
+& $py -m kpg make-gcp --config $cfg --preview
+& $py -m kpg make-geo --config $cfg
+```
+
+두 번째 명령부터는 예제의 해당 설정을 채운다. `make-gcp` 단독 실행은 원본 전체로 마킹을 점검하며 지오이드와 RTK 정책을 요구하지 않는다. `make-geo`는 마킹 파일과 측량 CSV를 읽지 않으며 측량의 수평·수직 기준 설정을 사용한다. 확인할 수 없는 높이 근거와 RTK 정책의 예제값은 비워 두었다. 모든 설정 키와 단위는 예제의 한국어 주석에 있다. [예제 설정](examples/config.example.yaml)
+
+## 사진 점검
+
+`.jpg`와 `.jpeg`를 대소문자 구분 없이 찾는다. Pillow로 JPEG 마커를 읽고 표준 APP1 XMP 패킷에서 DJI 네임스페이스의 속성과 요소를 읽는다. 위도와 경도는 각각 XMP를 우선하며 비어 있는 성분만 EXIF GPS 도분초에서 읽는다. `latitude_source`와 `longitude_source`에서 출처를 확인한다. 촬영시각은 EXIF DateTimeOriginal, 없으면 DateTime 순서다.
+
+`photos_meta.csv`의 DJI 열은 부호 등 원본 표기를 보존한다. `missing_dji_tags`는 기대했으나 찾지 못한 태그, `unknown_dji_tags`는 패킷에서 새로 발견한 DJI 태그 이름이다. 없는 값은 빈 칸이다. 화면과 로그에 RtkFlag·AltitudeType별 장수, 유효한 양수 RtkStd의 최소·중앙·최대, Orientation이 1이 아닌 장수와 태그 부재 장수를 기록한다. JPEG 자체가 잘못되거나 지원 범위 밖의 확장 XMP를 발견하면 진단표에 표시한다.
+
+## GCP와 검사점
+
+- **마킹**은 기본적으로 머리글 없는 쉼표 5열 `사진명,점명,픽셀x,픽셀y,정확도`다. 첫 행도 관측이다. `delimiter`, `has_header`, `columns`로 변형을 지정한다. 머리글이 없으면 `field_count`에 전체 열 수를 지정할 수 있다. 머리글 이름은 정확히 일치시킨다. 열 번호는 1부터 시작하는 YAML 정수다. 소수점은 마침표다. 마킹 정확도는 `gcp_check.csv`의 `accuracy_px`에 그대로 남긴다.
+- **측량**은 수평과 높이 모두 m 단위만 지원한다. 국내 측량표의 X는 북, Y는 동이다. `survey.py`가 Y, X, H를 E, N, H 순서로 한 번 배열한다. `survey.horizontal_crs`와 `crs.horizontal`은 일치해야 한다. 기본은 EPSG:5187이다. 현장 E/N 범위는 `crs.bounds_check`, 성과표와 독립된 기지점의 E/N 및 평면거리 허용차는 `crs.survey_controls`에 입력한다. 넓은 사각 범위 안에 X/Y를 뒤바꾼 값도 들어갈 수 있다.
+- **점명**은 `names.point_whitespace`, `point_case_sensitive`로 결합하고 `survey.role_map`으로 역할을 정한다. GCP의 점명 철자를 유지하고 검사점에만 대문자 `CHK-`를 한 번 붙인다. GCP의 `chk-` 등 예약 접두어, 정규화·접두어 처리 후 점명 충돌, 역할 미정은 오류다. ODX가 재독해할 수 있는 점명 내부의 단일 공백은 유지한다. 사진명은 마킹 결합 시 경로 제거·대소문자 옵션을 지원하며 항상 실제 파일명을 출력한다.
+- **정밀도**는 측량 E/N/H를 소수 셋째 자리까지 기록하고, 픽셀은 내보낸 십진 정밀도를 유지한다. 측량 반올림은 동률에서 짝수 방향이다. 출력 정밀도의 같은 E/N/H에 두 점이 있으면 중단한다. ODX가 이 수치로 관측을 묶고 먼저 읽은 점의 역할을 채택하기 때문이다.
+- **검증**은 유효한 점·사진 연결, 사진과 점의 중복 마킹, 픽셀 범위 `0 ≤ x < 폭`, `0 ≤ y < 높이`, 유한한 수치, 현장 범위, 실제 남은 GCP와 검사점 수를 검사한다. 같은 파일명이나 Windows에서 대소문자만 다른 파일명이 둘이면 중단한다. 측량표에만 있는 점, 남은 관측 사진이 1~2장인 점, 마킹된 GCP가 1~4개인 경우에는 경고한다. GCP 또는 검사점 마킹이 모두 사라지면 실패한다.
+- **검사점 수**는 한 장에만 남은 점과 서로 다른 사진 두 장 이상에 남은 점을 구분한다. 후자가 0개면 A/B 입력 확정을 중단한다. 두 장 이상은 관측 수 조건이며 실제 3차원 교차의 기하와 오차는 후속 처리에서 평가한다.
+- **미리보기**는 `--preview`로 원본 배열에서 각 점의 중앙에 가까운 관측과 가장자리 관측, 가능하면 중간 관측까지 고른다. 관측이 한 장이면 한 장을 쓴다. `preview/<점명>/` PNG의 십자선과 표지 중심을 비교한다. `point_name_map.csv`에는 원명·출력명·관측 사진 수·안전한 폴더명이 있고 `preview_index.csv`에는 실제 사진과 픽셀 위치가 있다. Orientation이 명시적으로 1이 아닌 사용 사진의 마킹은 오류로 보류한다. 방향 태그 부재는 원본 배열 그대로 처리한다.
+
+`gcp_list.txt`의 첫 줄은 수평 CRS다. 이후에는 E N H 픽셀x 픽셀y 사진명 점명 순서로 쓴다. ODX는 앞의 수치 5개와 6번째 사진명 뒤의 문자열을 점 식별자로 사용한다.
+
+```text
+EPSG:5187
+200000.000 600000.000 70.000 152.12340 98.5000 DJI_0001.JPG G01
+200010.000 600020.000 72.000 351.2500 201.875 DJI_0002.JPG CHK-C01
+```
+
+## 사진 위치, 높이, 정확도
+
+경도·위도를 `always_xy=True`로 E·N에 투영한다. 높이는 `AbsoluteAltitude`에서만 읽는다. `RelativeAltitude`는 이륙점 기준의 참고 열이다. 세 모드 모두 `photo_altitude_is_ellipsoidal: true`, 확인 근거 `photo_height_evidence`, 기대하는 `expected_altitude_type`, 측량 `height_type`과 `vertical_reference`가 필요하다. 태그 부재를 별도로 확인한 자료는 기대값을 명시적으로 `null`로 둔다. 포함할 사진마다 기대 표기를 대조하며 혼합·충돌·판별 불가는 중단한다.
+
+| `height.mode` | ODX에 쓰는 Z | 확인할 측량 기준 |
+|---|---|---|
+| `ellipsoidal` | 타원체고 h | `survey.height_type: ellipsoidal` |
+| `geoid_grid` | 정표고 H = h − N | `orthometric`, 같은 지오이드 모델명·버전, 현장 기준점 |
+| `constant_n` | h − `constant_n_m` | `orthometric`. 로그에 고정 N 시험 확인용으로 표시 |
+
+**격자 모드**는 `height.geoid_model_name`과 `survey.geoid_model_name`을 대조하고, 로컬 파일 경로와 SHA-256을 로그에 남긴다. `grid_checks`에 같은 모델의 독립 조회 경위도·N(m)과 허용차를 적는다. 기준점에서 측정한 `h_ellipsoid_m`, `H_orthometric_m`를 함께 입력하면 h−H도 대조한다. 가설수준점에 별도 보정이 있는 경우 이 비교로 현장 수직기준을 확인한다.
+
+- `.txt`는 머리글 없는 공백 구분 `위도(십진도) 경도(십진도) N(m)`이다. 빈 행과 `#` 주석을 허용한다. 행 방향과 무관하게 전체 직사각형 노드를 정렬해 쌍선형 보간하며 끝 노드를 포함한다. 중복·빠진 노드, 범위 이탈, 보간 가중치가 있는 결측 노드는 오류다. 텍스트의 결측 표지는 `grid_nodata`에 지정한다.
+- GTX / GeoTIFF는 pyproj의 로컬 PROJ `vgridshift`로 0 높이에서 N을 조회한다. 격자는 위경도 입력과 양의 N(m) 규약을 독립 조회값으로 통과해야 한다. PROJ의 내장 결측 정의를 쓰며 일부 모서리만 결측이면 버전에 따라 유효 노드로 보간할 수 있다. 현장 경계가 결측 셀에 닿으면 배포 모델의 결측 지도를 점검하고, 엄격한 노드 검사가 필요하면 확인된 텍스트 격자를 사용한다. 파일 부재·미지원 형식·범위 이탈에는 대체 모델을 찾지 않는다. `n_sanity_range`는 해당 현장에서 정한 선택 범위다.
+
+**RTK 정책**은 직접 선택한다. 고정해 기본 플래그는 50이다. 유효한 고정해 수평 정확도는 기본 `max(StdLat, StdLon)`이며 `rss`는 두 성분 제곱합의 제곱근이다. 수직 정확도는 StdHgt다. 먼저 각 성분이 유한한 양수인지 확인한 후 기본 하한 0.01 m를 적용한다. 비고정해·플래그 부재 또는 Std 결측·0·음수·비유한 값에는 같은 정책을 적용한다.
+
+- `exclude`는 두 시험의 공통 처리 목록과 geo에서 사진을 제외한다. `excluded_photos.txt`에 사진명과 사유를 기록한다.
+- `downweight`는 좌표와 높이 기준이 확인된 사진을 유지하고 설정한 수평·수직 정확도(기본 5 m)를 쓴다. `geo_detail.csv`의 `included`, `reason` 및 정확도 열에서 확인한다.
+
+`geo_detail.csv`에서 `h_ellipsoid_m`, `geoid_N_m`, `H_orthometric_m`, `z_output_m`, `easting_m`, `northing_m`를 구분한다. 타원체고 모드는 N과 H를 비워 둔다. `geo.txt`는 첫 줄에 CRS, 이후 한 사진당 **사진명 E N Z yaw pitch roll 수평정확도 수직정확도** 9열이다. 아래 합성 예의 단위는 m다.
+
+```text
+EPSG:5187
+DJI_0001.JPG 200000.000000 600000.000000 70.000000 nan nan nan 0.02 0.03
+```
+
+자세 세 칸의 소문자 `nan`은 검토 버전에서 결측으로 읽혀 원본 자세가 유지된다. `0 0 0`은 실제 각도로 적용된다. 정확도 두 칸은 항상 채운다. 한글 사진명과 상위 폴더의 공백을 지원한다. 사진명 자체에 공백이 있으면 ODX geo 파서가 이름을 공백에서 자르므로 원본 파일명을 진단표에 기록하고 생성을 중단한다. `%20`으로 바꾸어 전달하는 방식도 사용할 수 없다.
+
+## A/B 공통 사진 목록 전달
+
+1. 원본 전체로 `make-geo`를 실행한다. 화면에 찍힌 **이번 성공 실행 폴더**를 보관한다. `selected_photos.txt`가 이름 목록이고 `geo_detail.csv`에는 전체 원본의 포함 여부·사유·경로·SHA-256이 있다. `selection.json`은 이 산출물과 geo, 선택한 수평·수직 기준을 연결한다. 이 단계의 geo는 처리 폴더 대조 전 후보다.
+2. A와 B를 각각 비어 있는 신규 ODX 프로젝트로 준비한다. 아래처럼 선택된 사진만 두 프로젝트의 평평한 `images` 폴더에 복사한다. `$cand` 값은 1단계에서 표시한 실제 폴더로 바꾼다.
+3. 두 생성 명령에 같은 `--selection`을 주고 각 실제 `images` 폴더를 `--processing-dir`로 전달한다. `make-geo`는 현 설정의 RTK 목록과 재생성한 geo도 비교한다. `make-gcp`는 제외 사진의 마킹을 `gcp_check.csv`에 기록하고 남은 점별 수를 다시 센다. 원본·복사본 해시, 이름 대소문자, 누락·추가 파일, 변경된 선정 산출물이 있으면 실패한다.
+
+```powershell
+$ErrorActionPreference = "Stop"
+$cand = "D:\관보 시험\결과\make-geo\이번후보실행폴더"
+$projects = @("D:\ODX 비교\시험A", "D:\ODX 비교\시험B")
+$photos = Import-Csv -LiteralPath (Join-Path $cand "geo_detail.csv") -Encoding UTF8 |
+  Where-Object { $_.included -eq "yes" }
+foreach ($projectDir in $projects) {
+    if (Test-Path -LiteralPath $projectDir) { throw "새 프로젝트 경로가 필요합니다 $projectDir" }
+    $images = Join-Path $projectDir "images"
+    New-Item -ItemType Directory -Path $images | Out-Null
+    foreach ($photo in $photos) {
+        Copy-Item -LiteralPath $photo.path -Destination (Join-Path $images $photo.image)
+    }
+    & $py -m kpg make-geo --config $cfg --selection $cand --processing-dir $images
+    if ($LASTEXITCODE -ne 0) { throw "사진 위치 입력 검증 실패" }
+    & $py -m kpg make-gcp --config $cfg --selection $cand --processing-dir $images --preview
+    if ($LASTEXITCODE -ne 0) { throw "마킹 입력 검증 실패" }
+}
+```
+
+양쪽 성공 폴더에서 `Get-FileHash -Algorithm SHA256 -LiteralPath "실제 파일 경로"`로 `geo.txt`, `gcp_list.txt`, `selected_photos.txt` 각각의 A/B 해시가 같은지 확인한다. 최종 두 시험에 같은 GCP·geo 파일 쌍을 지정한다. 고정 N 출력은 이 절차를 거쳐도 시험 확인용이다.
+
+## ODX에서 비교할 조건
+
+| 조건 | A | B |
+|---|---|---|
+| 사진, `--gcp`, `--geo` | 공통 확정 입력 | A와 동일 |
+| `--force-gps` | 끔(생략) | 켬 |
+| `--use-exif` | 끔(생략) | 끔(생략) |
+| `--gps-accuracy` | 생략 | 생략 |
+
+ODX 3.8.7 검토 커밋은 `3730775b092ff9e5753a0ffb1829e81a2b077c65`다. 설치판에서 아래 파일·옵션의 의미를 다시 확인한다.
+
+- 사진 위치 파서는 파일명을 대소문자까지 정확히 조회하고 9열의 자세 결측과 두 정확도를 읽는다. 적용 코드는 기존 자세를 유지하는 조건을 결정한다. [modules/geo.py](https://github.com/WebODM/ODX/blob/3730775b092ff9e5753a0ffb1829e81a2b077c65/modules/geo.py) · [modules/photo.py](https://github.com/WebODM/ODX/blob/3730775b092ff9e5753a0ffb1829e81a2b077c65/modules/photo.py)
+- 마킹 파서는 6번째 열에서 사진명을 읽고 이후 토큰을 합쳐 점 식별자로 쓴다. 같은 E/N/H끼리 묶고 `CHK-`를 대소문자 없이 확인한다. OpenSfM 관측을 만들 때 원본 픽셀 x와 y에 각각 0.5를 더해 정규화한다. [modules/gcp.py](https://github.com/WebODM/ODX/blob/3730775b092ff9e5753a0ffb1829e81a2b077c65/modules/gcp.py)
+- 두 실행 로그에서 `Updated … image positions`와 `Found … usable images`가 모두 확정 목록 수와 같은지 확인한다. 하나라도 빠지면 원본 위치와 geo 위치가 섞일 수 있다. `Forcing GPS DOP to … for all images`가 있으면 전역 정확도가 사진별 값을 덮어쓴 실행이다. 기존 `images.json`을 불러온 흔적, 위치 갱신 단계 생략, 전 실행의 `opensfm` 산출물이 보이면 새 프로젝트에서 다시 시작한다. 검사점만 남으면 데이터셋 단계가 `force-gps`를 켤 수 있다. [stages/dataset.py](https://github.com/WebODM/ODX/blob/3730775b092ff9e5753a0ffb1829e81a2b077c65/stages/dataset.py) · [modules/config.py](https://github.com/WebODM/ODX/blob/3730775b092ff9e5753a0ffb1829e81a2b077c65/modules/config.py)
+- 다음 묶음에서 `opensfm/config.yaml`의 실효 설정과 `opensfm/ground_control_points.json`의 점별 역할·관측 수를 진단표와 맞춘다. A는 `bundle_use_gcp` 활성과 `bundle_use_gps` 비활성, B는 GCP와 GPS 위치 제약 및 `bundle_compensate_gps_bias` 동작을 기록한다. [modules/osfm.py](https://github.com/WebODM/ODX/blob/3730775b092ff9e5753a0ffb1829e81a2b077c65/modules/osfm.py)
+
+## 실행 기록과 실패 판독
+
+결과 위치는 `project.output_dir/명령/UTC시각-고유값/`이다. 이전 실행의 성공 파일은 그 실행 폴더에 있다. 프로세스 종료 코드 0은 성공, 1은 해당 실행의 검증 실패, 2는 명령 인수나 실행 폴더 생성 전 오류다. 출력 경로와 원본이 겹치거나 설정 원문을 해석할 수 없어 안전한 출력 위치를 알 수 없는 경우에는 표준 오류에서 사유를 확인한다.
+
+`run_log.txt`에는 실행 시각·버전, 설정 원문, 실제 읽은 입력 경로·크기·수정시각, 인코딩, 경고와 오류가 있다. 텍스트 입력은 UTF-8 BOM, UTF-8, CP949를 지원하고 산출물은 BOM 없는 UTF-8이다. `gcp_check.csv`는 마킹 줄 번호·원본 픽셀·정확도·제외 사유를 함께 보여준다. 나머지 명령의 오류는 `diagnostics.csv`와 해당 사진별 표에 남긴다. 임시 출력 파일의 헤더·열·유한 수치와 대응 관계를 재독해하고 오류가 없는 실행만 ODX 입력 파일을 확정한다.
+
+## 검증 결과와 현장 인계
+
+**실행 결과**는 Linux x86_64, Python 3.12.14, pytest 9.2.0에서 `92 passed`다. 이 실행에서 사용한 버전은 Pillow 13.0.0, pyproj 3.8.0(PROJ 9.8.1), PyYAML 6.0.3이다.
+
+**Linux 합성 검증**에는 실제 JPEG에 삽입한 APP1 XMP와 EXIF GPS, 한글·공백 경로에서의 세 CLI, CP949·BOM, 독립 점 좌표와 축 반전, 점 충돌·제외 후 마킹 소실, 원본 해시, 로컬 텍스트·GTX·GeoTIFF, 두 RTK 정책과 실패 재실행을 포함한다. 테스트는 임시 폴더에 자료를 만들고 오프라인에서 실행한다. ODX 파서의 9열 계약은 작성한 파일을 독립적으로 분해해 자세 결측, 0.02/0.03 m 정확도, 역투영 위치·높이를 확인한다.
+
+EPSG:5187 투영 원점은 경도 129°, 위도 38°에서 E 200000, N 600000 m이다. 부산 PUSN은 국토지리정보원 고시 제2008-259호 첨부 12번의 위도 35°14′02.1759″, 경도 129°04′29.4402″를 사용했다. 같은 표의 가산 전 Y +6812.916, X −306948.860 m에 2010 동부원점의 E +200000, N +600000 m를 더한 기대값은 E 206812.916, N 293051.140 m이다. 각 축 0.001 m 허용차는 고정된 수치 회귀 기준이다. 현장 정확도는 현장 독립 기준점으로 평가한다. [국토지리정보원 고시 첨부 공지](https://www.jeonbuk.go.kr/board/view.jeonbuk?boardId=BBS_0000114&dataSid=13123&menuCd=DOM_000000102001003000) · [동부원점 가산수치](https://www.law.go.kr/LSW/flDownload.do?bylClsCd=110201&flSeq=160125933&gubun=)
+
+**실제 Windows 10/11 확인**은 인계 항목이다. 한글과 공백이 있는 경로에 압축을 풀고 위 설치·pytest·세 CLI·공통 목록 전달 절차를 실행한다. PowerShell에서 원본 파일명, CP949 머리글, UTF-8 로그, 미리보기 폴더, 실제 사용하는 로컬 격자 경로를 확인한다. ODX 설치판의 TXT 읽기 환경이 UTF-8인지 한글 사진명으로 대조한다.
+
+**가정한 것과 확인이 필요한 것**
+
+| 항목 | 이번 구현의 기준 | 현장 원본 또는 설치판 확인 |
+|---|---|---|
+| 마킹 형식 | 공식 머리글 없는 5열. 다섯째 정확도는 진단에 보존 | 실제 Export marks의 구분자·머리글·열·정밀도와 첫 관측 대조 |
+| 픽셀 원점·방향 | 좌상단 배열, 두 오프셋 기본 0 | 알려진 픽셀 중심 좌표로 반 픽셀 차이를 수치 확인하고 PNG로 축·회전·표지 확인 |
+| geo 열 순서 | 지정 ODX 커밋의 9열, 자세는 `nan nan nan` | 설치판의 높이·정확도·기존 자세 보존, GCP/검사점 역할과 실제 사용 사진 수 |
+| DJI 태그 | DJI 네임스페이스의 표준 APP1 태그, 위경도만 EXIF 대체 | 같은 과업의 M4E 원본으로 태그명·AltitudeType·AbsoluteAltitude의 타원체고 근거·RTK Std 단위 대조 |
+| 지오이드 격자 | 확인된 위경도/N 텍스트 또는 PROJ 호환 로컬 GTX/GeoTIFF | 실제 배포 모델·버전·좌표 기준·행 방향·단위·부호·결측·경계와 독립 N, 현장 기준점 h−H 대조 |
+
+현장에서는 같은 과업의 JPG, PIX4Dmatic 마킹, 역할이 있는 측량표, 수직기준과 실제 격자, 설치 ODX 버전을 함께 사용한다. 원본 M4E 대조와 ODX 전체 처리는 이번 합성 검증 범위 밖에 있다. [PIX4Dmatic 마킹 내보내기](https://support.pix4d.com/hc/en-us/articles/360035474951) · [DJI Matrice 4 설명서](https://dl.djicdn.com/downloads/DJI_Matrice_4_Series/DJI_Matrice_4_Series_User_Manual_en.pdf#page=89) · [KNGeoid24 모델 설명](https://new.isgeoid.polimi.it/Geoid/Asia/Korea_SUD/korea_sud2024_g.html)

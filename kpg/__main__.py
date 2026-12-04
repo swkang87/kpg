@@ -1,0 +1,74 @@
+import argparse
+import csv
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+
+from pyproj.exceptions import ProjError
+import yaml
+
+from . import __version__
+from .config import Config, safe_output
+from .dji_meta import FIELDS, inspect
+from .gcp_writer import make_gcp
+from .geo_writer import DETAIL_FIELDS, make_geo
+from .report import Run, publish, write_csv
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="python -m kpg", description="관보 사진측량 A/B 비교시험 입력 도구")
+    parser.add_argument("--version", action="version", version=__version__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    for name in ("inspect-photos", "make-gcp", "make-geo"):
+        cmd = commands.add_parser(name)
+        cmd.add_argument("--config", type=Path, required=True, help="현장 설정 YAML 파일")
+        if name != "inspect-photos":
+            cmd.add_argument("--selection", type=Path, help="이전 make-geo 실행 폴더")
+            cmd.add_argument("--processing-dir", type=Path, help="ODX에 전달할 실제 images 폴더")
+        if name == "make-gcp":
+            cmd.add_argument("--preview", action="store_true", help="점별 PNG 검수 이미지 작성")
+    args = parser.parse_args(argv)
+    for key in ("selection", "processing_dir"):
+        value = getattr(args, key, None)
+        setattr(args, key, value.resolve() if value is not None else None)
+    run = None
+    try:
+        cfg = Config.load(args.config)
+        root = safe_output(cfg, args.command, args.selection, args.processing_dir)
+        run = Run(root, args.command, cfg)
+        run.summary(f"실행 폴더 {run.path}")
+        if args.command == "inspect-photos":
+            write_csv(run.path / "photos_meta.csv", FIELDS, [])
+        if args.command == "make-geo":
+            write_csv(run.path / "geo_detail.csv", DETAIL_FIELDS, [])
+        with TemporaryDirectory(prefix=".work-", dir=run.path) as tmp:
+            stage = Path(tmp)
+            if args.command == "inspect-photos":
+                inspect(cfg, run)
+                status = "사진 메타데이터 점검"
+            elif args.command == "make-gcp":
+                status = make_gcp(cfg, run, stage, args)
+            else:
+                status = make_geo(cfg, run, stage, args)
+            if not run.errors:
+                run.verify_inputs()
+                run.diagnostics()
+                publish(run, stage)
+                warnings = sum(row["level"] == "WARNING" for row in run.rows)
+                run.summary(f"성공 — {status} (경고 {warnings}건)")
+                return 0
+    except (OSError, ValueError, csv.Error, yaml.YAMLError, ProjError) as exc:
+        if run is None:
+            print(f"오류 — {exc}", file=sys.stderr)
+            return 2
+        run.error("input_error", exc)
+    run.diagnostics()
+    for row in run.rows:
+        if row["level"] == "ERROR":
+            print(f"오류 [{row['code']}] {row.get('image') or row.get('point') or ''} {row['message']}", file=sys.stderr)
+    run.summary(f"실패 — 오류 {run.errors}개. 이번 실행의 진단표와 run_log.txt를 확인하세요")
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
