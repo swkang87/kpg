@@ -193,3 +193,24 @@ def test_geoid_grid_missing_independent_check_is_rejected(site):
     site.cfg["height"]["grid_checks"][0].pop("tolerance_m")
     out = site.run("make-geo", ok=False)
     assert "tolerance_m" in (out / "run_log.txt").read_text(encoding="utf-8")
+
+
+def test_mixed_xmp_exif_coordinate_sources_stop_make_geo(site):
+    rat = TiffImagePlugin.IFDRational
+    info = Image.Exif()
+    info[34853] = {3: "E", 4: (rat(128), rat(30), rat(0))}   # EXIF 경도 128.5, XMP 경도 없음
+    jpeg(site.photos / "가.JPG", {**BASIC, "GpsLongitude": None}, exif=info)
+    out = site.run("make-geo", ok=False)
+    rows = {r["image"]: r for r in csv_rows(out / "geo_detail.csv")}
+    assert (rows["가.JPG"]["latitude_source"], rows["가.JPG"]["longitude_source"]) == ("XMP", "EXIF")
+    assert rows["가.JPG"]["included"] == "error" and "경도 EXIF" in rows["가.JPG"]["reason"]
+    assert not (out / "geo.txt").exists()
+    # inspect-photos는 출처를 기록만 한다.
+    rows = {r["image"]: r for r in csv_rows(site.run("inspect-photos") / "photos_meta.csv")}
+    assert rows["가.JPG"]["longitude_source"] == "EXIF"
+    # RTK 정책으로 제외되는 사진은 좌표 출처가 섞여도 제외 사유에 기록만 한다.
+    jpeg(site.photos / "가.JPG", {**BASIC, "GpsLongitude": None, "RtkFlag": 34}, exif=info)
+    jpeg(site.photos / "다.jpg", {**BASIC, "RtkFlag": 50})
+    out = site.run("make-geo")
+    detail = {r["image"]: r for r in csv_rows(out / "geo_detail.csv")}
+    assert detail["가.JPG"]["included"] == "no" and "좌표·높이 미사용" in detail["가.JPG"]["reason"]

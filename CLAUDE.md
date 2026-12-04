@@ -32,7 +32,8 @@
 ## 4. 현재 상태
 
 - KPG 0.1.0: `inspect-photos`, `make-gcp`, `make-geo` 세 명령이 구현돼 있다.
-- `python -m pytest -q` 결과: 98개 통과(검토용 `tests/test_probe_review.py` 5개 포함, 아래 참조).
+- `python -m pytest -q` 결과: 99개 통과(검토용 `tests/test_probe_review.py`에 남은 P3~P5 재현 3개 포함).
+- 작업 브랜치: `phase1-review-fixes`. P1·P2 완료(2026-12-04).
 - 2026-12-04: 실제 M4E 원본이 MPO 형식이라 모든 명령이 사진 읽기에서 실패하던 결함을 고쳤다(아래 8절).
 - 실제 M4E 원본 4장으로 `inspect-photos`만 확인했다. 마킹·측량표·지오이드, Windows 실기, ODX 설치판은 아직이다.
 
@@ -42,11 +43,13 @@
 
 ### 필수 (A/B 본시험 입력 확정 전)
 
-1. **GCP와 사진 위치 교차검사 (P1)** — `gcp_writer.make_gcp`, `survey.py`
+1. ✅ **완료** — **GCP와 사진 위치 교차검사 (P1)** — `gcp_writer.make_gcp`, `survey.py`
+   - 구현: 설정 `crs.max_photo_distance_m`(기본 300). 오류 코드 `photo_distance`, `photo_position`. 점별 최대 거리는 `point_name_map.csv`의 `max_photo_distance_m`.
    - 문제: X·Y 열이 바뀌어도 넓은 범위 검사를 통과한다. `survey_controls`가 비어 있으면 그대로 정상 종료한다.
    - 수정: make-gcp에서 사진 XMP 위치를 읽는다(`load_photos(..., metadata=True)`). 각 GCP·검사점이 자신을 마킹한 사진들의 투영 위치에서 설정 거리(기본 예: 300 m) 안에 있는지 검사하고, 벗어나면 오류로 멈춘다.
    - 이 검사로 잡히는 것: 축 반전, 좌표계 오류, 마킹 점명과 측량점의 잘못된 대응.
-2. **위경도 출처 혼용 금지 (P2)** — `dji_meta.photo_data`, `geo_writer.make_geo`
+2. ✅ **완료** — **위경도 출처 혼용 금지 (P2)** — `dji_meta.photo_data`, `geo_writer.make_geo`
+   - 구현: `dji_meta.coordinates`가 두 성분 모두 XMP일 때만 좌표를 준다. make-geo와 make-gcp가 같이 쓴다.
    - 문제: 위도는 XMP, 경도는 EXIF처럼 출처가 섞인 좌표가 그대로 geo.txt에 들어간다.
    - 수정: make-geo는 위도와 경도가 둘 다 XMP일 때만 사용하고, 그 외에는 오류로 멈춘다. inspect-photos는 기록만 한다.
 

@@ -15,6 +15,7 @@ crs:  # 현장 수평 기준
   survey_controls: {}  # 범위 안에서도 축이 바뀔 수 있으므로 독립 성과가 있는 점을 등록
   # 예: survey_controls: {기준1: {easting_m: 210123.456, northing_m: 295432.123, tolerance_m: 0.02}}
   # easting_m은 독립 동 좌표, northing_m은 독립 북 좌표, tolerance_m은 허용 평면거리(m)입니다.
+  max_photo_distance_m: 300  # make-gcp: 측량점과 마킹 사진 촬영 위치의 최대 평면거리(m). 넘으면 오류
 survey:  # 측량좌표표
   file: D:/현장 자료/시험현장1/측량좌표.csv  # 원본 CSV
   horizontal_crs: EPSG:5187  # 측량성과표에서 확인한 수평 좌표계

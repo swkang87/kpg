@@ -1,26 +1,7 @@
 # Review probes: each asserts the CURRENT behaviour (success where a silent error may hide).
+# P1, P2는 고쳐서 test_gcp.py, test_geo.py의 "오류로 멈춰야 통과" 검사로 옮겼다.
 from PIL import Image, TiffImagePlugin
 from conftest import BASIC, csv_rows, jpeg
-
-
-def test_P1_axis_swap_passes_without_controls(site):
-    # Busan-like truth: X(N)=293051, Y(E)=206812. Columns swapped by mistake.
-    site.cfg.pop("height"); site.cfg.pop("rtk")
-    site.cfg["crs"] = {"bounds_check": dict(e_min=100000, e_max=400000, n_min=100000, n_max=700000)}
-    site.survey("기준A,GCP,206812.9,293051.1,70", "검사B,검사점,206830,293060,73")
-    out = site.run("make-gcp")            # succeeds
-    line = (out / "gcp_list.txt").read_text(encoding="utf-8").splitlines()[1]
-    print("P1 swapped line:", line)       # photos are at E200000 N600000 -> GCP ~300 km away, unnoticed
-
-
-def test_P2_mixed_xmp_exif_coordinate_sources_pass(site):
-    rat = TiffImagePlugin.IFDRational
-    info = Image.Exif()
-    info[34853] = {3: "E", 4: (rat(128), rat(30), rat(0))}   # EXIF lon 128.5 (wrong), XMP lon absent
-    jpeg(site.photos / "가.JPG", {**BASIC, "GpsLongitude": None}, exif=info)
-    out = site.run("make-geo")            # succeeds
-    r = csv_rows(out / "geo_detail.csv")[0]
-    print("P2", r["latitude_source"], r["longitude_source"], r["easting_m"])
 
 
 def test_P3_dewarp_and_mixed_camera_pass(site):

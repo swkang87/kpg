@@ -45,6 +45,13 @@ def jpeg(path, tags=None, orientation=1, exif=None, mpo=False):
     path.write_bytes(raw[:2] + b"\xff\xe1" + struct.pack(">H", len(packet) + 2) + packet + raw[2:])
 
 
+def lonlat(e, n, crs="EPSG:5187"):
+    """투영 좌표 (E, N)의 경위도. 합성 사진을 측량점 근처로 옮길 때 쓴다."""
+    from pyproj import Transformer
+    lon, lat = Transformer.from_crs(crs, "EPSG:4326", always_xy=True).transform(e, n)
+    return f"{lon:+.9f}", f"{lat:+.9f}"
+
+
 def csv_rows(path):
     with path.open(encoding="utf-8", newline="") as stream:
         return list(csv.DictReader(stream))
@@ -82,6 +89,12 @@ class Site:
     def survey(self, *rows, encoding="cp949"):
         value = "점명,구분,X,Y,H\n" + "\n".join(rows) + "\n"
         (self.base / "측량.csv").write_text(value, encoding=encoding)
+
+    def move_photos(self, e, n):
+        """기본 사진 3장을 투영 좌표 (E, N) 위로 다시 만든다."""
+        lon, lat = lonlat(e, n)
+        for name, flag in (("가.JPG", 50), ("나.jpeg", 50), ("다.jpg", 34)):
+            jpeg(self.photos / name, {**BASIC, "RtkFlag": flag, "GpsLongitude": lon, "GpsLatitude": lat})
 
     def marks(self, *rows):
         (self.base / "마킹.txt").write_text("\n".join(rows) + "\n", encoding="utf-8")

@@ -127,6 +127,12 @@ def load_photos(cfg, run, metadata=True):
 
 
 def coordinates(row):
+    """ODX 입력과 교차검사에 쓰는 (경도, 위도). 두 성분이 모두 DJI XMP에서 온 경우만 허용한다.
+    출처가 섞이면(예: 위도 XMP, 경도 EXIF) 서로 다른 측위 결과가 한 좌표로 합쳐질 수 있다."""
+    sources = (row.get("latitude_source"), row.get("longitude_source"))
+    if sources != ("XMP", "XMP"):
+        raise InputError(f"위도·경도가 모두 DJI XMP에 있어야 합니다(위도 {sources[0] or '없음'}, "
+                         f"경도 {sources[1] or '없음'}). 사진 원본 여부를 확인하세요")
     lat = float(number(row.get("latitude"), "위도"))
     lon = float(number(row.get("longitude"), "경도"))
     if not (-90 <= lat <= 90 and -180 <= lon <= 180):

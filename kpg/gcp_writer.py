@@ -7,10 +7,11 @@ import re
 import unicodedata
 
 from PIL import Image, ImageDraw
+from pyproj.exceptions import ProjError
 
-from .config import InputError, number
+from .config import InputError, number, positive
 from .crs import Plane
-from .dji_meta import load_photos
+from .dji_meta import coordinates, load_photos
 from .marks import Names, marks
 from .report import write_csv, write_lines
 from .selection import Selection
@@ -78,16 +79,40 @@ def verify_gcp(path, header, expected, selected):
             number(value, "gcp_list.txt 수치")
 
 
+# 측량점과 그 점을 마킹한 사진의 촬영 위치 사이 최대 평면거리(m). 직하 촬영 고도 150 m의
+# 사진 모서리까지 거리(약 0.9 x 고도)에 여유를 둔 값이다. 경사 촬영이 많으면 설정으로 늘린다.
+DEFAULT_PHOTO_DISTANCE_M = 300
+
+
+def photo_positions(plane):
+    """사진명별 투영 위치 (E, N), 또는 위치를 구할 수 없는 이유(예외)를 한 번만 계산한다."""
+    cache = {}
+
+    def position(photo):
+        name = photo["image"]
+        if name not in cache:
+            try:
+                cache[name] = plane.forward(*coordinates(photo))
+            except (InputError, ProjError, TypeError) as exc:
+                cache[name] = exc
+        return cache[name]
+    return position
+
+
 def make_gcp(cfg, run, stage, args):
     names = Names(cfg)
     plane = Plane(cfg)
-    photos = load_photos(cfg, run, metadata=False)
+    limit = positive(cfg.section("crs").get("max_photo_distance_m", DEFAULT_PHOTO_DISTANCE_M),
+                     "crs.max_photo_distance_m")
+    # 측량점과 사진 위치를 교차검사하기 위해 XMP 위치까지 읽는다.
+    photos = load_photos(cfg, run, metadata=True)
+    position = photo_positions(plane)
     images = {names.image(p["image"]): p for p in photos}
     selection = Selection.load(args.selection, args.processing_dir, cfg, run, photos, plane.header)
     selected = selection.names if selection else {p["image"] for p in photos}
     points = read_survey(cfg, run, names, plane)
     dirs = preview_names(points)
-    seen, obs = set(), defaultdict(dict)
+    seen, obs, distances = set(), defaultdict(dict), defaultdict(list)
     lines, expected = [], []
     for where, x, y in marks(cfg, run):
         try:
@@ -117,12 +142,29 @@ def make_gcp(cfg, run, stage, args):
         if not (0 <= x < photo.get("width", 0) and 0 <= y < photo.get("height", 0)):
             run.error("pixel_bounds", f"보정 후 픽셀 ({x}, {y})이 원본 영상 범위 밖입니다", **where)
             valid = False
+        distance = None
+        if key in points:
+            # 축 반전, 좌표계 오류, 점명 오대응은 측량점을 사진에서 멀리 떨어뜨린다.
+            located = position(photo)
+            if isinstance(located, Exception):
+                run.error("photo_position", f"사진 위치를 구할 수 없어 측량점과 대조할 수 없습니다: {located}", **where)
+                valid = False
+            else:
+                e, n = (float(v) for v in points[key].enh[:2])
+                distance = hypot(located[0] - e, located[1] - n)
+                if distance > limit:
+                    run.error("photo_distance",
+                              f"측량점이 마킹 사진의 촬영 위치에서 {distance:.1f} m 떨어져 있습니다(허용 {limit:g} m). "
+                              "측량표 X·Y 열 순서, 좌표계, 마킹 점명과 측량 점명의 대응을 확인하세요", **where)
+                    valid = False
         if valid:
             point = points[key]
             obs[key][image] = (photo, x, y)
+            distances[key].append(distance)
             lines.append(" ".join((*point.enh, format(x, "f"), format(y, "f"), image, point.label)))
             expected.append((image, point.label))
-            run.record("OK", "mark", f"출력 {image}, {point.label}; 보정 후 ({x}, {y})", **where)
+            run.record("OK", "mark", f"출력 {image}, {point.label}; 보정 후 ({x}, {y}); 촬영 위치까지 {distance:.1f} m",
+                       **where)
 
     totals = {"gcp": 0, "check": 0}
     single, multi = 0, 0
@@ -137,8 +179,11 @@ def make_gcp(cfg, run, stage, args):
         if count < 3:
             run.warn("unmarked" if count == 0 else "few_images", f"선정 사진에 남은 마킹 {count}장", point=p.label)
         run.summary(f"{p.label} ({p.role}) 마킹 사진 {count}장")
-        mapping.append(dict(original=p.raw, output=p.label, role=p.role, marked_images=count, preview_dir=dirs[key]))
-    write_csv(run.path / "point_name_map.csv", ("original", "output", "role", "marked_images", "preview_dir"), mapping)
+        farthest = f"{max(distances[key]):.1f}" if distances[key] else ""
+        mapping.append(dict(original=p.raw, output=p.label, role=p.role, marked_images=count,
+                            max_photo_distance_m=farthest, preview_dir=dirs[key]))
+    write_csv(run.path / "point_name_map.csv",
+              ("original", "output", "role", "marked_images", "max_photo_distance_m", "preview_dir"), mapping)
     run.summary(f"마킹된 GCP {totals['gcp']}개, 검사점 {totals['check']}개 (단일 사진 {single}, 2장 이상 {multi})")
     for role, count in totals.items():
         if count == 0:

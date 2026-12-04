@@ -43,14 +43,14 @@ photos:
 
 ## 사진 점검
 
-`.jpg`와 `.jpeg`를 대소문자 구분 없이 찾는다. Pillow로 JPEG 마커를 읽고 표준 APP1 XMP 패킷에서 DJI 네임스페이스의 속성과 요소를 읽는다. 위도와 경도는 각각 XMP를 우선하며 비어 있는 성분만 EXIF GPS 도분초에서 읽는다. `latitude_source`와 `longitude_source`에서 출처를 확인한다. 촬영시각은 EXIF DateTimeOriginal, 없으면 DateTime 순서다.
+`.jpg`와 `.jpeg`를 대소문자 구분 없이 찾는다. M4E 원본처럼 미리보기 영상이 붙은 MPO도 첫 영상을 본 영상으로 읽는다. Pillow로 JPEG 마커를 읽고 표준 APP1 XMP 패킷에서 DJI 네임스페이스의 속성과 요소를 읽는다. 위도와 경도는 각각 XMP를 우선하며 비어 있는 성분만 EXIF GPS 도분초에서 읽는다. `latitude_source`와 `longitude_source`에서 출처를 확인한다. `inspect-photos`는 출처를 기록만 한다. `make-geo`와 `make-gcp`는 위도와 경도가 **둘 다 XMP**인 사진만 위치로 쓰고, 출처가 섞이거나 EXIF뿐이면 오류로 멈춘다(RTK 정책으로 제외되는 사진은 제외 사유에만 기록). 촬영시각은 EXIF DateTimeOriginal, 없으면 DateTime 순서다.
 
 `photos_meta.csv`의 DJI 열은 부호 등 원본 표기를 보존한다. `missing_dji_tags`는 기대했으나 찾지 못한 태그, `unknown_dji_tags`는 패킷에서 새로 발견한 DJI 태그 이름이다. 없는 값은 빈 칸이다. 화면과 로그에 RtkFlag·AltitudeType별 장수, 유효한 양수 RtkStd의 최소·중앙·최대, Orientation이 1이 아닌 장수와 태그 부재 장수를 기록한다. JPEG 자체가 잘못되거나 지원 범위 밖의 확장 XMP를 발견하면 진단표에 표시한다.
 
 ## GCP와 검사점
 
 - **마킹**은 기본적으로 머리글 없는 쉼표 5열 `사진명,점명,픽셀x,픽셀y,정확도`다. 첫 행도 관측이다. `delimiter`, `has_header`, `columns`로 변형을 지정한다. 머리글이 없으면 `field_count`에 전체 열 수를 지정할 수 있다. 머리글 이름은 정확히 일치시킨다. 열 번호는 1부터 시작하는 YAML 정수다. 소수점은 마침표다. 마킹 정확도는 `gcp_check.csv`의 `accuracy_px`에 그대로 남긴다.
-- **측량**은 수평과 높이 모두 m 단위만 지원한다. 국내 측량표의 X는 북, Y는 동이다. `survey.py`가 Y, X, H를 E, N, H 순서로 한 번 배열한다. `survey.horizontal_crs`와 `crs.horizontal`은 일치해야 한다. 기본은 EPSG:5187이다. 현장 E/N 범위는 `crs.bounds_check`, 성과표와 독립된 기지점의 E/N 및 평면거리 허용차는 `crs.survey_controls`에 입력한다. 넓은 사각 범위 안에 X/Y를 뒤바꾼 값도 들어갈 수 있다.
+- **측량**은 수평과 높이 모두 m 단위만 지원한다. 국내 측량표의 X는 북, Y는 동이다. `survey.py`가 Y, X, H를 E, N, H 순서로 한 번 배열한다. `survey.horizontal_crs`와 `crs.horizontal`은 일치해야 한다. 기본은 EPSG:5187이다. 현장 E/N 범위는 `crs.bounds_check`, 성과표와 독립된 기지점의 E/N 및 평면거리 허용차는 `crs.survey_controls`에 입력한다. 넓은 사각 범위 안에 X/Y를 뒤바꾼 값도 들어갈 수 있다. 그래서 `make-gcp`는 각 마킹 관측마다 측량점과 그 사진의 XMP 촬영 위치(투영) 사이 평면거리를 계산하고, `crs.max_photo_distance_m`(기본 300 m)를 넘으면 오류로 멈춘다. X·Y 열 바뀜, 좌표계 오류, 마킹 점명과 측량 점명의 잘못된 대응을 독립 기지점 없이도 잡는다. 점별 최대 거리는 `point_name_map.csv`의 `max_photo_distance_m`에 남는다. 경사 촬영이 많거나 비행고도가 높으면 값을 늘린다.
 - **점명**은 `names.point_whitespace`, `point_case_sensitive`로 결합하고 `survey.role_map`으로 역할을 정한다. GCP의 점명 철자를 유지하고 검사점에만 대문자 `CHK-`를 한 번 붙인다. GCP의 `chk-` 등 예약 접두어, 정규화·접두어 처리 후 점명 충돌, 역할 미정은 오류다. ODX가 재독해할 수 있는 점명 내부의 단일 공백은 유지한다. 사진명은 마킹 결합 시 경로 제거·대소문자 옵션을 지원하며 항상 실제 파일명을 출력한다.
 - **정밀도**는 측량 E/N/H를 소수 셋째 자리까지 기록하고, 픽셀은 내보낸 십진 정밀도를 유지한다. 측량 반올림은 동률에서 짝수 방향이다. 출력 정밀도의 같은 E/N/H에 두 점이 있으면 중단한다. ODX가 이 수치로 관측을 묶고 먼저 읽은 점의 역할을 채택하기 때문이다.
 - **검증**은 유효한 점·사진 연결, 사진과 점의 중복 마킹, 픽셀 범위 `0 ≤ x < 폭`, `0 ≤ y < 높이`, 유한한 수치, 현장 범위, 실제 남은 GCP와 검사점 수를 검사한다. 같은 파일명이나 Windows에서 대소문자만 다른 파일명이 둘이면 중단한다. 측량표에만 있는 점, 남은 관측 사진이 1~2장인 점, 마킹된 GCP가 1~4개인 경우에는 경고한다. GCP 또는 검사점 마킹이 모두 사라지면 실패한다.

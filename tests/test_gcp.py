@@ -66,6 +66,7 @@ def test_axis_reversal_inside_broad_ranges_and_crs_mismatch(site):
     out = site.run("make-gcp", ok=False)
     assert "독립 현장 기준점과 불일치" in (out / "gcp_check.csv").read_text(encoding="utf-8")
     site.survey("기준A,GCP,295000,210000,70", "검사B,CP,295010,210020,73")
+    site.move_photos(210000, 295000)
     site.run("make-gcp")
     site.cfg["survey"]["horizontal_crs"] = "EPSG:5186"
     out = site.run("make-gcp", ok=False)
@@ -138,3 +139,33 @@ def test_site_bounds_enforced_for_both_writers(site):
     for cmd in ("make-gcp", "make-geo"):
         out = site.run(cmd, ok=False)
         assert "현장 범위 밖" in (out / "run_log.txt").read_text(encoding="utf-8")
+
+
+def test_axis_swap_caught_by_photo_positions_without_controls(site):
+    # 부산 부근 참값 X(N)=293051, Y(E)=206812. 측량표의 X·Y 열을 바꿔 적은 경우.
+    site.cfg["crs"] = {"bounds_check": dict(e_min=100000, e_max=400000, n_min=100000, n_max=700000)}
+    site.move_photos(206812.9, 293051.1)
+    site.survey("기준A,GCP,206812.9,293051.1,70", "검사B,검사점,206830,293060,73")
+    out = site.run("make-gcp", ok=False)
+    rows = [r for r in csv_rows(out / "gcp_check.csv") if r["code"] == "photo_distance"]
+    assert len(rows) == 4 and "X·Y 열 순서" in rows[0]["message"]
+    assert not (out / "gcp_list.txt").exists()
+    site.survey("기준A,GCP,293051.1,206812.9,70", "검사B,검사점,293060,206830,73")
+    out = site.run("make-gcp")
+    distances = {r["output"]: float(r["max_photo_distance_m"]) for r in csv_rows(out / "point_name_map.csv")}
+    assert distances["기준A"] < 1 and 19 < distances["CHK-검사B"] < 21
+
+
+def test_photo_distance_limit_and_missing_position(site):
+    site.cfg["crs"] = {"max_photo_distance_m": 10}
+    out = site.run("make-gcp", ok=False)
+    rows = [r for r in csv_rows(out / "gcp_check.csv") if r["code"] == "photo_distance"]
+    assert {r["point"] for r in rows} == {"검사B"} and "허용 10 m" in rows[0]["message"]
+    site.cfg["crs"] = {"max_photo_distance_m": 0}
+    out = site.run("make-gcp", ok=False)
+    assert "양수" in (out / "gcp_check.csv").read_text(encoding="utf-8")
+    del site.cfg["crs"]
+    jpeg(site.photos / "나.jpeg", {**BASIC, "GpsLongitude": None, "GpsLatitude": None})
+    out = site.run("make-gcp", ok=False)
+    rows = [r for r in csv_rows(out / "gcp_check.csv") if r["code"] == "photo_position"]
+    assert [r["image"] for r in rows] == ["나.jpeg"] and "XMP" in rows[0]["message"]
