@@ -4,7 +4,7 @@ from pyproj.exceptions import ProjError
 
 from .config import InputError, choice, number, positive, required
 from .crs import Plane, survey_crs
-from .dji_meta import STD_TAGS, coordinates, load_photos
+from .dji_meta import STD_TAGS, check_camera, coordinates, load_photos
 from .geoid import Heights
 from .report import sha256, write_csv, write_lines
 from .selection import Selection, geo_names, same_names, write_manifest
@@ -101,6 +101,7 @@ def make_geo(cfg, run, stage, args):
         except (ValueError, OSError, ProjError) as exc:
             d.update(included="error", reason=str(exc))
             run.error("geo_photo", exc, image=name)
+    check_camera([d for d in details if d["included"] == "yes"], run)
     write_csv(detail_path, DETAIL_FIELDS, details)
     # Exclusion reasons remain available even if no candidate file can be published.
     write_lines(run.path / "excluded_photos.txt", excluded)

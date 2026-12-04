@@ -74,3 +74,34 @@ def test_contradictory_packets_and_extended_xmp(site):
         path.write_bytes(old[:2] + b"\xff\xe1" + struct.pack(">H", len(extra) + 2) + extra + old[2:])
         out = site.run("inspect-photos", ok=False)
         assert msg in (out / "diagnostics.csv").read_text(encoding="utf-8")
+
+
+def test_dewarp_and_camera_mix_stop_both_generators(site):
+    jpeg(site.photos / "가.JPG", {**BASIC, "DewarpFlag": "1"})
+    jpeg(site.photos / "나.jpeg", {**BASIC, "ImageSource": "ZoomCamera"})
+    out = site.run("make-geo", ok=False)
+    rows = csv_rows(out / "diagnostics.csv")
+    assert {(r["code"], r["image"]) for r in rows if r["level"] == "ERROR"} == {
+        ("dewarp", "가.JPG"), ("camera_mix", "나.jpeg")}
+    assert not (out / "geo.txt").exists()
+    gcp = dict(site.cfg)
+    gcp.pop("height"); gcp.pop("rtk")
+    site.cfg = gcp
+    out = site.run("make-gcp", ok=False)
+    codes = {r["code"] for r in csv_rows(out / "gcp_check.csv")}
+    assert {"dewarp", "camera_mix"} <= codes
+
+
+def test_missing_dewarp_flag_and_size_mix(site):
+    jpeg(site.photos / "가.JPG", {**BASIC, "DewarpFlag": None})
+    out = site.run("make-geo", ok=False)
+    assert "확인할 수 없습니다" in (out / "diagnostics.csv").read_text(encoding="utf-8")
+    jpeg(site.photos / "가.JPG", BASIC)
+    jpeg(site.photos / "나.jpeg", BASIC, size=(96, 128))   # 크기만 다른 사진
+    out = site.run("make-geo", ok=False)
+    rows = [r for r in csv_rows(out / "diagnostics.csv") if r["code"] == "camera_mix"]
+    assert [r["image"] for r in rows] == ["나.jpeg"] and "96x128: 1장" in rows[0]["message"]
+    # RTK 정책으로 제외되는 사진은 대조에서 빠진다.
+    jpeg(site.photos / "나.jpeg", BASIC)
+    jpeg(site.photos / "다.jpg", {**BASIC, "RtkFlag": 34, "ImageSource": "ZoomCamera"})
+    site.run("make-geo")

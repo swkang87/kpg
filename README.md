@@ -43,7 +43,7 @@ photos:
 
 ## 사진 점검
 
-`.jpg`와 `.jpeg`를 대소문자 구분 없이 찾는다. M4E 원본처럼 미리보기 영상이 붙은 MPO도 첫 영상을 본 영상으로 읽는다. Pillow로 JPEG 마커를 읽고 표준 APP1 XMP 패킷에서 DJI 네임스페이스의 속성과 요소를 읽는다. 위도와 경도는 각각 XMP를 우선하며 비어 있는 성분만 EXIF GPS 도분초에서 읽는다. `latitude_source`와 `longitude_source`에서 출처를 확인한다. `inspect-photos`는 출처를 기록만 한다. `make-geo`와 `make-gcp`는 위도와 경도가 **둘 다 XMP**인 사진만 위치로 쓰고, 출처가 섞이거나 EXIF뿐이면 오류로 멈춘다(RTK 정책으로 제외되는 사진은 제외 사유에만 기록). 촬영시각은 EXIF DateTimeOriginal, 없으면 DateTime 순서다.
+`.jpg`와 `.jpeg`를 대소문자 구분 없이 찾는다. M4E 원본처럼 미리보기 영상이 붙은 MPO도 첫 영상을 본 영상으로 읽는다. Pillow로 JPEG 마커를 읽고 표준 APP1 XMP 패킷에서 DJI 네임스페이스의 속성과 요소를 읽는다. 위도와 경도는 각각 XMP를 우선하며 비어 있는 성분만 EXIF GPS 도분초에서 읽는다. `latitude_source`와 `longitude_source`에서 출처를 확인한다. `make-geo`(포함 사진)와 `make-gcp`(선정 사진)는 `DewarpFlag`가 0이 아니거나 없는 사진, 카메라 모델·`ImageSource`·영상 크기가 다수와 다른 사진을 오류로 멈춘다. ODX가 한 카메라 모델로 왜곡을 추정하기 때문이다. `inspect-photos`는 출처를 기록만 한다. `make-geo`와 `make-gcp`는 위도와 경도가 **둘 다 XMP**인 사진만 위치로 쓰고, 출처가 섞이거나 EXIF뿐이면 오류로 멈춘다(RTK 정책으로 제외되는 사진은 제외 사유에만 기록). 촬영시각은 EXIF DateTimeOriginal, 없으면 DateTime 순서다.
 
 `photos_meta.csv`의 DJI 열은 부호 등 원본 표기를 보존한다. `missing_dji_tags`는 기대했으나 찾지 못한 태그, `unknown_dji_tags`는 패킷에서 새로 발견한 DJI 태그 이름이다. 없는 값은 빈 칸이다. 화면과 로그에 RtkFlag·AltitudeType별 장수, 유효한 양수 RtkStd의 최소·중앙·최대, Orientation이 1이 아닌 장수와 태그 부재 장수를 기록한다. JPEG 자체가 잘못되거나 지원 범위 밖의 확장 XMP를 발견하면 진단표에 표시한다.
 

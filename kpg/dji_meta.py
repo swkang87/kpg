@@ -126,6 +126,34 @@ def load_photos(cfg, run, metadata=True):
     return rows
 
 
+def camera_key(row):
+    return (row.get("camera_model"), row.get("ImageSource"), row.get("width"), row.get("height"))
+
+
+def check_camera(rows, run):
+    """ODX에 함께 넣을 사진이 왜곡 보정 전 원본이고, 같은 카메라·같은 영상 조건인지 검사한다.
+    읽기에 실패한 사진(크기 없음)은 이미 오류로 기록됐으므로 건너뛴다."""
+    rows = [row for row in rows if row.get("width")]
+    for row in rows:
+        flag = row.get("DewarpFlag")
+        try:
+            corrected = number(flag, "DewarpFlag") != 0
+        except InputError:
+            run.error("dewarp", f"DewarpFlag={flag or '(없음)'}: 왜곡 보정 전 원본인지 확인할 수 없습니다",
+                      image=row["image"])
+            continue
+        if corrected:
+            run.error("dewarp", f"DewarpFlag={flag}: 왜곡 보정된 영상입니다. 원본(DewarpFlag=0)을 쓰세요",
+                      image=row["image"])
+    groups = Counter(camera_key(row) for row in rows)
+    if len(groups) > 1:
+        detail = "; ".join(f"모델 {m}, {src}, {w}x{h}: {n}장" for (m, src, w, h), n in groups.most_common())
+        main = groups.most_common(1)[0][0]
+        for row in rows:
+            if camera_key(row) != main:
+                run.error("camera_mix", f"카메라·영상 조건이 섞여 있습니다 ({detail})", image=row["image"])
+
+
 def coordinates(row):
     """ODX 입력과 교차검사에 쓰는 (경도, 위도). 두 성분이 모두 DJI XMP에서 온 경우만 허용한다.
     출처가 섞이면(예: 위도 XMP, 경도 EXIF) 서로 다른 측위 결과가 한 좌표로 합쳐질 수 있다."""

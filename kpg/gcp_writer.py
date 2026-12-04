@@ -11,7 +11,7 @@ from pyproj.exceptions import ProjError
 
 from .config import InputError, number, positive
 from .crs import Plane
-from .dji_meta import coordinates, load_photos
+from .dji_meta import check_camera, coordinates, load_photos
 from .marks import Names, marks
 from .report import write_csv, write_lines
 from .selection import Selection
@@ -110,6 +110,7 @@ def make_gcp(cfg, run, stage, args):
     images = {names.image(p["image"]): p for p in photos}
     selection = Selection.load(args.selection, args.processing_dir, cfg, run, photos, plane.header)
     selected = selection.names if selection else {p["image"] for p in photos}
+    check_camera([p for p in photos if p["image"] in selected], run)
     points = read_survey(cfg, run, names, plane)
     dirs = preview_names(points)
     seen, obs, distances = set(), defaultdict(dict), defaultdict(list)

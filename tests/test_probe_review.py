@@ -1,15 +1,7 @@
 # Review probes: each asserts the CURRENT behaviour (success where a silent error may hide).
-# P1, P2는 고쳐서 test_gcp.py, test_geo.py의 "오류로 멈춰야 통과" 검사로 옮겼다.
+# P1, P2, P3은 고쳐서 test_gcp.py, test_geo.py, test_photos.py의 "오류로 멈춰야 통과" 검사로 옮겼다.
 from PIL import Image, TiffImagePlugin
 from conftest import BASIC, csv_rows, jpeg
-
-
-def test_P3_dewarp_and_mixed_camera_pass(site):
-    jpeg(site.photos / "가.JPG", {**BASIC, "DewarpFlag": "1", "ImageSource": "ZoomCamera"})
-    out = site.run("make-geo")
-    assert (out / "geo.txt").exists()
-    site.cfg.pop("height"); site.cfg.pop("rtk")
-    assert (site.run("make-gcp") / "gcp_list.txt").exists()
 
 
 def test_P4_inputs_changed_between_A_and_B_each_pass(site):
