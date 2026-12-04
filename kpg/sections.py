@@ -671,6 +671,10 @@ def cross_sections(cfg, run, stage, args):
                             positive(measured.get("planar_m", 0.02), "measured.planar_m"),
                             int(positive(measured.get("min_points", 10), "measured.min_points")),
                             positive(measured.get("max_se_m", 0.02), "measured.max_se_m"))
+    if probes and not any(p.result.get("dh_m") is not None for p in probes):
+        # 축이 바뀌었거나 좌표계가 다른 실측 파일이면 모든 점이 점군 밖에 놓인다. 경고만 하고 넘어가면 안 된다.
+        raise InputError(f"실측점 {len(probes)}개 중 점군 높이를 구한 점이 하나도 없습니다. 실측 파일의 X(북)·Y(동) 열 순서와 "
+                         "좌표계, 점군의 밀도를 확인하세요")
     profile_rows, summary, drawn = [], [], []
     for s in sections:
         profile, raw, per_bin = build_profile(s, step, statistic, min_points)

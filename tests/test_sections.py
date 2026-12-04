@@ -291,6 +291,11 @@ def test_measured_shows_height_bias_and_rejects_bad_rows(job):
     job.cfg["measured"].update(radius_m=0.08)
     out = job.run(ok=False)
     assert "guard_m의 3배" in (out / "diagnostics.csv").read_text(encoding="utf-8")
+    # X와 Y가 바뀐 실측 파일: 모든 점이 점군 밖이므로 경고가 아니라 오류로 멈춘다.
+    write_measured(job)
+    job.cfg["measured"]["columns"] = {"name": "점명", "x_north": "Y", "y_east": "X", "h": "H"}
+    out = job.run(ok=False)
+    assert "하나도 없습니다" in (out / "diagnostics.csv").read_text(encoding="utf-8")
 
 
 def probe_at(surface, height, rng, density=5000, keep=None):
