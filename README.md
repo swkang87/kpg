@@ -154,13 +154,14 @@ foreach ($projectDir in $projects) {
 | `--use-exif` | 끔(생략) | 끔(생략) |
 | `--gps-accuracy` | 생략 | 생략 |
 | `--pc-classify` | 켬 | 켬 |
-| `--pc-quality`, `--feature-quality` | 정한 값 | A와 동일 |
+| `--pc-quality` | `high` | `high` |
+| `--feature-quality` | `high`(ODX 기본값) | `high` |
 
 **횡단 비교를 위한 점군 옵션**(ODX `modules/config.py`에서 확인한 기본값)
 
 - `--pc-classify`는 기본이 꺼짐이다. 켜야 결과 점군(`odm_georeferencing/odm_georeferenced_model.laz`)에 지면 분류가 들어가 `cross-sections`에서 `classes: [2]`를 쓸 수 있다. 처음부터 켜고 처리해야 다시 처리하지 않는다. `--dtm`을 주면 자동으로 켜진다.
 - 지면 분류는 SMRF 방식이고 기본값은 `--smrf-slope 0.15`, `--smrf-threshold 0.5`(m), `--smrf-window 18`(m), `--smrf-scalar 1.25`다. **이 기본값이 경계석, 측구 벽, 1:1.5 법면을 지면으로 남기는지는 확인하지 못했다.** 첫 실제 점군에서 `classes: all`과 `classes: [2]`로 `cross-sections`를 각각 실행하고 `compare-sections`로 겹쳐 보면, 분류가 깎아 낸 곳이 바로 보인다. 깎였다면 `all`로 비교하거나 SMRF 값을 조정한다.
-- `--pc-quality`는 기본이 `medium`이고 한 단계 올릴 때마다 처리 시간이 약 4배가 된다(`ultra`, `high`, `medium`, `low`, `lowest`). `--feature-quality`는 기본이 `high`다. 경계석처럼 작은 형상은 점군 밀도에 좌우되므로 판정용 처리는 `high`를 권한다. 다만 이 값은 **아직 확정하지 않은 시험 조건**이다. 어느 값을 쓰든 A와 B는 같게 하고, `odx-report`가 기록하는 실효 옵션으로 확인한다.
+- `--pc-quality`는 기본이 `medium`이고 한 단계 올릴 때마다 처리 시간이 약 4배가 된다(`ultra`, `high`, `medium`, `low`, `lowest`). `--feature-quality`는 기본이 `high`다. 경계석처럼 작은 형상은 점군 밀도에 좌우되므로 **판정용 처리는 `--pc-quality high`로 정했다**(2026-12-04). `odx-report`는 로그의 두 값이 설정 `odx.expected_pc_quality`, `odx.expected_feature_quality`(기본 둘 다 `high`)와 다르면 오류로 알린다. 흐름만 확인하는 연습 처리를 `medium`으로 했다면 그 실행의 설정에서 기대값을 `medium`으로 바꾼다.
 - `--pc-filter`(기본 5), `--pc-sample`(기본 0)은 기본값 그대로 둔다.
 
 ODX 3.8.7 검토 커밋은 `3730775b092ff9e5753a0ffb1829e81a2b077c65`다. 설치판에서 아래 파일·옵션의 의미를 다시 확인한다.
@@ -301,7 +302,7 @@ $runs = Get-ChildItem "$demo\결과\cross-sections" | Sort-Object Name
 
 ## 검증 결과와 현장 인계
 
-**실행 결과**는 Linux x86_64, Python 3.13.18, pytest 9.1.1에서 `136 passed`다(2026-12-04). 이 실행에서 사용한 버전은 Pillow 13.0.0, pyproj 3.8.0(PROJ 9.8.1), PyYAML 6.0.3, numpy 2.5.3, laspy 2.7.0, ezdxf 1.4.5다.
+**실행 결과**는 Linux x86_64, Python 3.13.18, pytest 9.1.1에서 `139 passed`다(2026-12-04). 이 실행에서 사용한 버전은 Pillow 13.0.0, pyproj 3.8.0(PROJ 9.8.1), PyYAML 6.0.3, numpy 2.5.3, laspy 2.7.0, ezdxf 1.4.5다.
 
 **Linux 합성 검증**에는 실제 JPEG에 삽입한 APP1 XMP와 EXIF GPS, 한글·공백 경로에서의 세 CLI, CP949·BOM, 독립 점 좌표와 축 반전, 점 충돌·제외 후 마킹 소실, 원본 해시, 로컬 텍스트·GTX·GeoTIFF, 두 RTK 정책과 실패 재실행을 포함한다. 테스트는 임시 폴더에 자료를 만들고 오프라인에서 실행한다. ODX 파서의 9열 계약은 작성한 파일을 독립적으로 분해해 자세 결측, 0.02/0.03 m 정확도, 역투영 위치·높이를 확인한다.
 

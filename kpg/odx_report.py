@@ -14,11 +14,12 @@ import re
 import yaml
 
 from . import __version__
-from .config import InputError, positive
+from .config import InputError, choice, positive
 from .dji_meta import photo_data
 from .report import write_csv
 
 EXPECTED_VERSION = "3.8.7"
+QUALITIES = ("ultra", "high", "medium", "low", "lowest")
 POINT_FIELDS = ("point", "role", "used_marks", "total_marks", "error_e_m", "error_n_m", "error_h_m",
                 "horizontal_m", "error_3d_m", "mean_residual_px", "note")
 MARK_FIELDS = ("point", "role", "image", "marked_px", "marked_py", "reprojected_px", "reprojected_py",
@@ -44,7 +45,7 @@ def rounded(value, digits=4):
     return None if value is None else round(value, digits)
 
 
-def read_log(run, project, expected_version):
+def read_log(run, project, expected_version, expected_quality):
     """log.json에서 옵션과 입력 반영 여부를 확인한다."""
     log = load_json(run, project / "log.json", "log.json")
     if log is None:
@@ -65,6 +66,8 @@ def read_log(run, project, expected_version):
         usable_images=count(r"Found (\d+) usable images"),
         force_gps=bool(options.get("force_gps")), use_exif=bool(options.get("use_exif")),
         gps_accuracy=options.get("gps_accuracy"), gcp=options.get("gcp"), geo=options.get("geo"),
+        pc_quality=options.get("pc_quality"), feature_quality=options.get("feature_quality"),
+        pc_classify=options.get("pc_classify"),
         stages=[dict(name=s.get("name"), seconds=s.get("totalTime")) for s in log.get("stages", [])],
     )
     result["test"] = "B" if result["force_gps"] else "A"
@@ -74,6 +77,13 @@ def read_log(run, project, expected_version):
         run.warn("odx_version", f"ODX 버전 {result['version']} (검토 기준 {expected_version}). 파일 형식과 옵션 의미를 다시 확인하세요")
     if result["use_exif"]:
         run.error("use_exif", "--use-exif가 켜져 있어 GCP가 지오레퍼런싱에 쓰이지 않았습니다")
+    # 점군 밀도와 특징점 품질은 결과를 바꾸는 시험 조건이다. 정한 값과 다르면 판정용 처리가 아니다.
+    for key, option in (("pc_quality", "--pc-quality"), ("feature_quality", "--feature-quality")):
+        if result[key] != expected_quality[key]:
+            run.error(key, f"{option}가 {result[key]}입니다(시험 조건 {expected_quality[key]}). 연습 처리라면 설정 "
+                      f"odx.expected_{key}를 그 값으로 바꾸고, 판정용이라면 시험 조건으로 다시 처리하세요")
+    if not result["pc_classify"]:
+        run.warn("pc_classify", "--pc-classify가 꺼져 있어 점군에 지면 분류가 없습니다. 횡단 비교에서 classes: [2]를 쓸 수 없습니다")
     for pattern, code, why in (
         (r"Forcing GPS DOP", "gps_accuracy", "전역 --gps-accuracy가 사진별 정확도를 덮어썼습니다"),
         (r"Loading images database", "images_cache", "이전 실행의 images.json을 다시 썼습니다. 새 프로젝트에서 다시 처리하세요"),
@@ -262,7 +272,9 @@ def odx_report(cfg, run, stage, args):
     project = args.project
     if not project.is_dir():
         raise InputError(f"ODX 프로젝트 폴더가 아닙니다: {project}")
-    log = read_log(run, project, expected)
+    quality = {key: choice(group.get(f"expected_{key}", "high"), QUALITIES, f"odx.expected_{key}")
+               for key in ("pc_quality", "feature_quality")}
+    log = read_log(run, project, expected, quality)
     test = log["test"] if log else "A"
     config = read_config(run, project, test)
     points = read_points(run, project)

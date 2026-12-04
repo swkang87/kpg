@@ -19,7 +19,7 @@ def odx_outputs(project, force_gps=False, bias_h=0.0, gps_mean_h=0.0, updated=2)
     log = dict(engine="ODX", version="3.8.7", success=True, totalTime=321.5, images=2,
                startTime="2026-12-07T09:00:00", endTime="2026-12-07T09:05:21",
                options=dict(force_gps=force_gps, use_exif=False, gps_accuracy=3, gcp=str(project / "gcp_list.txt"),
-                            geo=str(project / "geo.txt")),
+                            geo=str(project / "geo.txt"), pc_quality="high", feature_quality="high", pc_classify=True),
                stages=[dict(name="dataset", totalTime=1.5, messages=[
                    dict(message="Found image geolocation file", type="info"),
                    dict(message=f"Updated {updated} image positions", type="info"),
@@ -89,6 +89,21 @@ def test_report_b_shows_hidden_height_bias(verified):
     assert len(rows) == 1 and "-27.900" in rows[0]["message"]
 
 
+def test_report_quality_follows_config_and_warns_without_classes(verified):
+    site, a, b, run = verified
+    odx_outputs(a)
+    log = json.loads((a / "log.json").read_text(encoding="utf-8"))
+    log["options"].update(pc_quality="medium", pc_classify=False)
+    (a / "log.json").write_text(json.dumps(log), encoding="utf-8")
+    site.cfg["odx"] = {"expected_pc_quality": "medium"}          # 연습 처리: 설정으로 조건을 바꾼다
+    out = site.run("odx-report", "--project", a)
+    assert json.loads((out / "odx_report.json").read_text(encoding="utf-8"))["log"]["pc_quality"] == "medium"
+    codes = {r["code"] for r in csv_rows(out / "diagnostics.csv")}
+    assert "pc_classify" in codes and "pc_quality" not in codes
+    site.cfg["odx"] = {"expected_pc_quality": "best"}
+    assert "expected_pc_quality" in (site.run("odx-report", "--project", a, ok=False) / "diagnostics.csv").read_text(encoding="utf-8")
+
+
 def test_report_a_shows_gps_offset(verified):
     site, a, b, run = verified
     odx_outputs(a, gps_mean_h=27.9)
@@ -99,6 +114,8 @@ def test_report_a_shows_gps_offset(verified):
 @pytest.mark.parametrize(("fault", "code"), [
     ("partial_geo", "geo_partial"),
     ("use_exif", "use_exif"),
+    ("pc_quality", "pc_quality"),
+    ("feature_quality", "feature_quality"),
     ("config", "config_gps"),
     ("no_stats", "odx_missing"),
     ("cache", "images_cache"),
@@ -114,6 +131,8 @@ def test_report_faults(verified, fault, code):
     log = json.loads(log_path.read_text(encoding="utf-8"))
     if fault == "use_exif":
         log["options"]["use_exif"] = True
+    elif fault in ("pc_quality", "feature_quality"):
+        log["options"][fault] = "medium"
     elif fault == "config":
         (osfm / "config.yaml").write_text("bundle_use_gcp: yes\n", encoding="utf-8")
     elif fault == "no_stats":

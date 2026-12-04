@@ -24,6 +24,8 @@
 - **A 시험**: GCP만 쓴다. `force-gps` 끔, `use-exif` 끔.
 - **B 시험**: GCP에 사진 RTK 위치를 더한다. `force-gps` 켬, `use-exif` 끔.
 - A와 B에 **같은 geo.txt**를 넣는다. 사진 매칭 조건까지 같게 하기 위해서다. `gps-accuracy`는 지정하지 않는다.
+- 점군 조건(2026-12-04 실장 확정): A·B 모두 `--pc-quality high`, `--pc-classify` 켬. `--feature-quality`는 ODX 기본값 `high`. `odx-report`가 로그로 확인한다(`odx.expected_pc_quality`).
+- PIX4D 종료 후에 쓸 **마킹 도구는 첫 실제 비교 결과를 보고 정한다**(2026-12-04 실장). 그 전에는 만들지 않는다.
 - 사진 높이는 **현장 측량이 쓴 지오이드 모델**로 정표고 H = h − N을 계산한다. 정확도는 사진별 `RtkStd*` 값을 쓰고, 고정해(RtkFlag=50)가 아닌 사진은 정책(exclude/downweight)으로 처리한다.
 - 기준 ODX 버전: 3.8.7, 커밋 `3730775b092ff9e5753a0ffb1829e81a2b077c65`
 - 기준 PIX4Dmatic 버전: **2.3.0**(2026-12-04 확인, Discovery 표시 있음). 비교시험 중에는 업데이트하지 않는다.
@@ -39,7 +41,7 @@
 - **ODX 결과 점군은 WGS84 UTM(부산 EPSG:32652)** 이다(GCP를 UTM으로 바꿔 처리, `modules/types.py`). 현장 좌표계와 비교하려면 변환이 필요하다.
 - `odx-report`(2·3단계 일부): ODX 처리 폴더에서 로그 대조, 실효 설정, 검사점 오차, 마킹 잔차, GPS 편향을 뽑는다. 형식은 ODX·OpenSfM 소스로 맞췄고 **실제 처리 결과로는 미검증**이다.
 - 연습용 자료: `examples/make_demo.py`가 합성 점군 2개(현장 좌표계, UTM+분류)·중심선·실측 CSV·설정을 만든다. 그 결과 DXF가 `examples/demo_output/`에 있다(ZWCAD 열기 확인용).
-- `python -m pytest -q` 결과: 136개 통과(실제 M4E 원본 검사 1개 포함).
+- `python -m pytest -q` 결과: 139개 통과(실제 M4E 원본 검사 1개 포함).
 - 작업 브랜치: `phase1-review-fixes`. 5절 필수·권장 항목(1~7) 모두 완료(2026-12-04). 남은 것은 실제 자료 검증과 ODX 단계. 재현 검사 파일 `tests/test_probe_review.py`는 모두 정식 검사로 옮기고 지웠다.
 - 2026-12-04: 실제 M4E 원본이 MPO 형식이라 모든 명령이 사진 읽기에서 실패하던 결함을 고쳤다(아래 8절).
 - 실제 M4E 원본 4장으로 `inspect-photos`만 확인했다. 마킹·측량표·지오이드, Windows 실기, ODX 설치판은 아직이다.
