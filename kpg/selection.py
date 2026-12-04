@@ -40,6 +40,16 @@ def same_names(actual, expected, label):
 
 
 SELECTION_FILES = ("geo.txt", "selected_photos.txt", "excluded_photos.txt", "geo_detail.csv")
+# Windows 탐색기 등이 사진 폴더에 몰래 만드는 파일. 폴더 대조가 실패하는 흔한 원인이다.
+JUNK = {"thumbs.db", "desktop.ini", ".ds_store"}
+
+
+def junk_hint(names):
+    junk = sorted(n for n in names if n.casefold() in JUNK)
+    if junk:
+        return (f" — {', '.join(junk)}는 Windows 탐색기의 미리보기·폴더 설정이 자동으로 만든 파일일 수 있습니다. "
+                "삭제한 뒤 다시 실행하세요")
+    return ""
 
 
 def write_manifest(cfg, run, stage, header, mode):
@@ -95,7 +105,7 @@ class Selection:
         if not processing.is_dir():
             raise InputError(f"실제 처리 사진 폴더가 아닙니다: {processing}")
         staged = {p.name: p for p in processing.iterdir()}
-        same_names(set(staged), selected, "실제 처리 폴더와 선정 목록 불일치")
+        same_names(set(staged), selected, "실제 처리 폴더와 선정 목록 불일치" + junk_hint(set(staged) - selected))
         for name, path in staged.items():
             if not path.is_file() or run.digest(path) != indexed[name]["sha256"]:
                 run.error("stage_changed", "실제 처리용 사진과 선정 원본의 내용이 다릅니다", image=name)

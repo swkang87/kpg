@@ -116,3 +116,13 @@ def test_command_specific_requirements_and_error_tables(site):
     (site.base / "측량.csv").unlink()
     site.cfg["survey"] = "다른 명령용 미완성 설정"
     site.run("inspect-photos")
+
+
+def test_windows_junk_in_processing_dir_is_explained(site):
+    candidate = site.run("make-geo")
+    processing = site.stage(candidate)
+    (processing / "Thumbs.db").write_bytes(b"x")
+    for cmd in ("make-geo", "make-gcp"):
+        out = site.run(cmd, "--selection", candidate, "--processing-dir", processing, ok=False)
+        text = (out / ("gcp_check.csv" if cmd == "make-gcp" else "diagnostics.csv")).read_text(encoding="utf-8")
+        assert "Thumbs.db" in text and "탐색기" in text

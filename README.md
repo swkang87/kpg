@@ -14,12 +14,16 @@ Windows 10/11에서 ZIP을 풀고 `README.md`가 있는 폴더에서 PowerShell�
 
 ```powershell
 py -3.11 -m venv .venv
-$py = ".\.venv\Scripts\python.exe"
+$kpgRoot = (Get-Location).Path                     # README.md가 있는 배포 폴더
+$py = Join-Path $kpgRoot ".venv\Scripts\python.exe"
+$env:PYTHONPATH = $kpgRoot                         # 다른 폴더에서도 python -m kpg가 동작하게
 & $py -m pip install -r requirements.txt
 & $py -m pytest -q
 Copy-Item .\examples\config.example.yaml ".\현장 설정.yaml"
-$cfg = ".\현장 설정.yaml"
+$cfg = Join-Path $kpgRoot "현장 설정.yaml"
 ```
+
+**주의**: KPG는 설치형 패키지가 아니다. `python -m kpg`는 현재 폴더 또는 `PYTHONPATH`에 배포 폴더가 있어야 동작한다. 위 블록은 반드시 **배포 폴더(README.md가 있는 폴더)에서** 실행하고, 이후 다른 폴더로 이동해도 같은 PowerShell 창에서는 `$py`, `$cfg`, `$env:PYTHONPATH`가 절대 경로로 남아 있어 동작한다. 새 PowerShell 창을 열면 배포 폴더에서 `$kpgRoot`, `$py`, `$env:PYTHONPATH`, `$cfg` 네 줄을 다시 실행한다.
 
 실행 의존성은 Pillow, pyproj, PyYAML이며 pytest는 테스트에 사용한다. 실행에는 인터넷이나 외부 메타데이터 프로그램이 필요하지 않다. 폐쇄망에서는 같은 운영체제·Python 버전용 wheel을 준비하고 `pip install --no-index --find-links <wheel폴더> -r requirements.txt`로 설치한다. 구형 PowerShell에서 출력을 파일로 리디렉션할 때는 `$env:PYTHONUTF8 = "1"`로 Python 표준 출력 인코딩도 지정할 수 있다.
 

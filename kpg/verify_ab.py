@@ -10,10 +10,7 @@ import json
 
 from . import __version__
 from .config import InputError
-from .selection import SELECTION_FILES, geo_names
-
-# Windows 탐색기 등이 사진 폴더에 몰래 만드는 파일
-JUNK = {"thumbs.db", "desktop.ini", ".ds_store"}
+from .selection import JUNK, SELECTION_FILES, geo_names
 # 이전 처리 흔적. 남아 있으면 ODX가 images.json 등 이전 결과를 다시 쓸 수 있다.
 ODX_OUTPUTS = ("opensfm", "images.json", "img_list.txt", "odm_georeferencing", "odm_orthophoto",
                "odm_texturing", "odm_meshing", "odm_filterpoints", "odm_dem", "odm_report", "submodels")
