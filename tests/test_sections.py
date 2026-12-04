@@ -323,3 +323,88 @@ def test_measured_height_uses_the_facet_on_each_side():
     assert edge["basis"] == "왼쪽" and abs(edge["dh_m"]) < 0.005 and "right_h_m" not in edge
     sparse = probe_at(lambda u: 0 * u, 0.0, rng, density=20)
     assert "dh_m" not in sparse and "10개 이상" in sparse["note"]
+
+
+# ---- 여러 점군의 횡단 비교 (compare-sections) ----
+
+def compare(job, *runs, ok=True):
+    path = job.base / "설정.yaml"
+    path.write_text(yaml.safe_dump(job.cfg, allow_unicode=True), encoding="utf-8")
+    args = [part for label, folder in runs for part in ("--run", f"{label}={folder}")]
+    assert main(["compare-sections", "--config", str(path), *args]) == (0 if ok else 1)
+    return sorted((job.base / "결과" / "compare-sections").iterdir())[-1]
+
+
+def test_compare_sections_of_two_clouds(job, capsys):
+    ezdxf = pytest.importorskip("ezdxf")
+    write_measured(job)
+    first = job.run()
+    # 두 번째 점군: 전체가 3 cm 높고 경계석 단차가 0.20 m가 아니라 0.17 m로 낮게 나온 경우
+    e, n, h = make_cloud(np.random.default_rng(8))
+    on_walk = (np.abs(e - E0) > 3.5) & (np.abs(e - E0) <= 5.5)
+    np.savetxt(job.base / "점군2.txt", np.column_stack([e, n, h + 0.03 - 0.03 * on_walk]), fmt="%.3f")
+    job.cfg["pointcloud"]["file"] = "점군2.txt"
+    second = job.run()
+    capsys.readouterr()
+    out = compare(job, ("PIX4D", first), ("ODX_A", second))
+    printed = capsys.readouterr().out
+    assert "PIX4D: 실측 21점" in printed and "ODX_A: 실측 21점" in printed and "PIX4D 지반선과의 차" in printed
+    summary = {r["run"]: r for r in csv_rows(out / "compare_summary.csv")}
+    assert list(summary) == ["PIX4D", "ODX_A"] and summary["PIX4D"]["reference"] == "" and summary["ODX_A"]["reference"] == "PIX4D"
+    assert abs(float(summary["PIX4D"]["mean_dh_m"])) < 0.003 and float(summary["PIX4D"]["rmse_step_diff_m"]) < 0.008
+    # 차도·측구·법면 17점은 +0.03, 보도 4점은 0 -> 평균 약 +0.024. 경계석 단차 2곳만 0.03 m 틀린다.
+    assert abs(float(summary["ODX_A"]["mean_dh_m"]) - 0.03 * 17 / 21) < 0.004
+    assert (summary["ODX_A"]["measured_points"], summary["ODX_A"]["steps"]) == ("21", "6")
+    assert abs(float(summary["ODX_A"]["max_abs_step_diff_m"]) - 0.03) < 0.01
+    assert abs(float(summary["ODX_A"]["profile_mean_m"]) - 0.03 * 16 / 20) < 0.004        # 폭 20 m 중 보도 4 m는 차이 0
+    by_run = {r["point"]: r for r in csv_rows(out / "measured_by_run.csv")}
+    assert abs(float(by_run["P11"]["dh_ODX_A_m"]) - 0.03) < 0.01 and abs(float(by_run["P11"]["dh_PIX4D_m"])) < 0.01
+    assert abs(float(by_run["P07"]["dh_ODX_A_m"])) < 0.01 and by_run["P11"]["basis_ODX_A"] == "양쪽"
+    steps = {(r["left_point"], r["right_point"]): r for r in csv_rows(out / "steps_by_run.csv")}
+    assert abs(float(steps[("P08", "P09")]["diff_ODX_A_m"]) - 0.03) < 0.012 and abs(float(steps[("P08", "P09")]["diff_PIX4D_m"])) < 0.012
+    assert abs(float(steps[("P02", "P03")]["diff_ODX_A_m"])) < 0.012
+    diff = {r["station"]: r for r in csv_rows(out / "profile_diff.csv")}
+    assert list(diff) == ["No.0", "No.1", "No.2", "No.2+10", "전체"] and all(r["run"] == "ODX_A" for r in diff.values())
+    assert abs(float(diff["No.1"]["mean_m"]) - 0.024) < 0.004 and int(diff["전체"]["bins"]) > 1500
+    # 도면: 점군마다 지반선 레이어, 범례, 실측점
+    doc = ezdxf.readfile(out / "sections_compare.dxf")
+    kinds = {}
+    for entity in doc.modelspace():
+        kinds.setdefault((entity.dxftype(), entity.dxf.layer), []).append(entity)
+    assert len(kinds[("POLYLINE", "KPG_GROUND_PIX4D")]) == 4 and len(kinds[("POLYLINE", "KPG_GROUND_ODX_A")]) == 4
+    assert doc.layers.get("KPG_GROUND_PIX4D").color == 3 and doc.layers.get("KPG_GROUND_ODX_A").color == 4
+    assert [e.dxf.text for e in kinds[("TEXT", "KPG_GROUND_ODX_A")]] == ["ODX_A"]
+    assert len(kinds[("CIRCLE", "KPG_MEASURED")]) == 21 and ("TEXT", "KPG_MEASURED_TEXT") not in kinds
+    assert ("POINT", "KPG_POINTS") not in kinds
+
+    # 다른 간격으로 뽑은 실행, 다른 실측 자료를 쓴 실행은 비교하지 않는다.
+    job.cfg["sections"]["interval_m"] = 25
+    other = job.run()
+    out = compare(job, ("PIX4D", first), ("ODX_A", other), ok=False)
+    assert "sections_differ" in (out / "diagnostics.csv").read_text(encoding="utf-8")
+    job.cfg["sections"]["interval_m"] = 20
+    write_measured(job, shift=0.01)
+    other = job.run()
+    out = compare(job, ("PIX4D", first), ("ODX_A", other), ok=False)
+    assert "measured_differ" in (out / "diagnostics.csv").read_text(encoding="utf-8")
+    # 실측 대조가 없는 실행은 지반선만 비교한다.
+    del job.cfg["measured"]
+    other = job.run()
+    out = compare(job, ("A", other), ("B", second), ("C", first))
+    summary = {r["run"]: r for r in csv_rows(out / "compare_summary.csv")}
+    assert summary["A"]["measured_points"] == "" and summary["B"]["measured_points"] == "21"
+    assert "measured_missing" in (out / "diagnostics.csv").read_text(encoding="utf-8")
+    assert {r["run"] for r in csv_rows(out / "profile_diff.csv")} == {"B", "C"}
+
+
+def test_compare_sections_rejects_bad_arguments(job, capsys):
+    out = job.run()
+    path = job.base / "설정.yaml"
+    for runs in ([f"A={out}"], [f"A={out}", f"a={out}"], [f"가={out}", f"B={out}"], [f"A={out}", "B"]):
+        assert main(["compare-sections", "--config", str(path), *[x for r in runs for x in ("--run", r)]]) == 2
+    assert main(["compare-sections", "--config", str(path)]) == 2
+    assert "--run" in capsys.readouterr().err
+    empty = job.base.parent / "빈 폴더"
+    empty.mkdir()
+    failed = compare(job, ("A", out), ("B", empty), ok=False)
+    assert "성공한 cross-sections 실행 폴더가 아닙니다" in (failed / "diagnostics.csv").read_text(encoding="utf-8")

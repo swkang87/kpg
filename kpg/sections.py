@@ -19,7 +19,7 @@ from .report import write_csv
 CENTERLINE_COLUMNS = dict(x_north="X", y_east="Y")
 PROFILE_FIELDS = ("station", "offset_m", "elevation_m", "points", "easting_m", "northing_m")
 SUMMARY_FIELDS = ("station", "station_m", "center_easting_m", "center_northing_m", "azimuth_right_deg",
-                  "points", "filled_bins", "total_bins", "coverage", "median_points_per_bin", "gaps",
+                  "left_m", "right_m", "points", "filled_bins", "total_bins", "coverage", "median_points_per_bin", "gaps",
                   "largest_gap_m", "min_elevation_m", "max_elevation_m", "center_elevation_m", "datum_m", "note")
 MEASURED_COLUMNS = dict(name="점명", x_north="X", y_east="Y", h="H")
 COMPARE_FIELDS = ("point", "station", "offset_m", "line_distance_m", "centerline_station_m", "easting_m", "northing_m",
@@ -67,6 +67,18 @@ class Probe:
     chainage: float = None
     tangent: tuple = None
     result: dict = field(default_factory=dict)
+
+
+@dataclass
+class Sheet:
+    """도면에 그릴 횡단 하나. grounds는 [(레이어, [선, ...])]이고 선은 (거리, 높이, 점 수)의 목록이다."""
+    section: Section
+    grounds: list
+    datum: float
+    top: float
+    center: float = None
+    raw: tuple = None
+    measured: list = field(default_factory=list)
 
 
 def station_name(station, base):
@@ -520,19 +532,30 @@ def interpolate(runs, offset):
     return None
 
 
-def draw_sections(drawn, group, path, with_points):
-    """횡단을 아래에서 위로 쌓고, rows_per_column개마다 오른쪽 열로 넘긴다. 도면 단위는 m다."""
+def draw_sections(sheets, group, path, with_points, grounds=(("KPG_GROUND", 3),)):
+    """횡단을 아래에서 위로 쌓고, rows_per_column개마다 오른쪽 열로 넘긴다. 도면 단위는 m다.
+
+    grounds는 지반선 레이어와 색이다. 둘 이상이면(여러 점군 비교) 도면 왼쪽 아래에 범례를 그린다.
+    """
     rows = int(positive(group.get("rows_per_column", 10), "sections.rows_per_column"))
     text = positive(group.get("text_height_m", 0.3), "sections.text_height_m")
     scale = positive(group.get("vertical_exaggeration", 1), "sections.vertical_exaggeration")
     tick = positive(group.get("offset_tick_m", 5), "sections.offset_tick_m")
     dxf = Dxf()
-    for name, color in (("KPG_GROUND", 3), ("KPG_POINTS", 8), ("KPG_DATUM", 7), ("KPG_CENTER", 1), ("KPG_TEXT", 2),
+    for name, color in (*grounds, ("KPG_POINTS", 8), ("KPG_DATUM", 7), ("KPG_CENTER", 1), ("KPG_TEXT", 2),
                         ("KPG_MEASURED", 6), ("KPG_MEASURED_TEXT", 6)):
         dxf.layer(name, color)
+    if len(grounds) > 1:
+        x = -sheets[0].section.left
+        for name, _ in grounds:
+            label = name.removeprefix("KPG_GROUND_")
+            dxf.line(name, x, -8.5 * text, x + 2, -8.5 * text)
+            dxf.text(name, x + 2 + 0.5 * text, -8.5 * text - 0.5 * text, text, label)
+            x += 2 + (len(label) + 2.5) * text
     x0 = y0 = 0.0
-    column_width = max(item[0].left + item[0].right for item in drawn) + 12 * text + 5
-    for i, (s, runs, lines, raw, datum, top, measured) in enumerate(drawn):
+    column_width = max(sheet.section.left + sheet.section.right for sheet in sheets) + 12 * text + 5
+    for i, sheet in enumerate(sheets):
+        s, raw, datum, top, measured = sheet.section, sheet.raw, sheet.datum, sheet.top, sheet.measured
         if i and i % rows == 0:
             x0, y0 = x0 + column_width, 0.0
 
@@ -554,14 +577,14 @@ def draw_sections(drawn, group, path, with_points):
             dxf.line("KPG_DATUM", x0 - s.left, y0 + (level - datum) * scale, x0 - s.left - 0.5 * text, y0 + (level - datum) * scale)
             dxf.text("KPG_TEXT", x0 - s.left - 5 * text, y0 + (level - datum) * scale - 0.35 * text, 0.7 * text, f"{level:.2f}")
             level += 1
-        center = interpolate(runs, 0.0)
-        if center is not None:
-            dxf.text("KPG_TEXT", x0 + 0.5 * text, y0 + height + 0.5 * text, text, f"GH={center:.3f}")
-        for line in lines:
-            if len(line) >= 2:
-                dxf.polyline("KPG_GROUND", [xy(o, z) for o, z, _ in line])
-            else:
-                dxf.point("KPG_GROUND", *xy(line[0][0], line[0][1]))
+        if sheet.center is not None:
+            dxf.text("KPG_TEXT", x0 + 0.5 * text, y0 + height + 0.5 * text, text, f"GH={sheet.center:.3f}")
+        for layer, lines in sheet.grounds:
+            for line in lines:
+                if len(line) >= 2:
+                    dxf.polyline(layer, [xy(o, z) for o, z, _ in line])
+                else:
+                    dxf.point(layer, *xy(line[0][0], line[0][1]))
         if with_points and raw is not None:
             for o, z in zip(raw[0].tolist(), raw[1].tolist()):
                 dxf.point("KPG_POINTS", *xy(o, z))
@@ -650,6 +673,7 @@ def cross_sections(cfg, run, stage, args):
         row = dict(station=s.name, station_m=round(s.station, 3), center_easting_m=round(s.center[0], 3),
                    center_northing_m=round(s.center[1], 3),
                    azimuth_right_deg=round(degrees(atan2(s.normal[0], s.normal[1])) % 360, 3),
+                   left_m=s.left, right_m=s.right,
                    points=0 if raw is None else len(raw[0]), filled_bins=len(profile), total_bins=total_bins,
                    coverage=round(len(profile) / total_bins, 3), median_points_per_bin=per_bin)
         summary.append(row)
@@ -675,8 +699,8 @@ def cross_sections(cfg, run, stage, args):
             e, n = s.at(o)
             profile_rows.append(dict(station=s.name, offset_m=round(o, 3), elevation_m=round(z, 3), points=count,
                                      easting_m=round(e, 3), northing_m=round(n, 3)))
-        drawn.append((s, runs, [simplify(r, tolerance) for r in runs], raw, datum,
-                      float(ceil(max(elevations_all) + 0.5)), own))
+        drawn.append(Sheet(s, [("KPG_GROUND", [simplify(r, tolerance) for r in runs])], datum,
+                           float(ceil(max(elevations_all) + 0.5)), center, raw, own))
     write_csv(run.path / "section_summary.csv", SUMMARY_FIELDS, summary)
     if not drawn:
         raise InputError("지반선을 만든 횡단이 없습니다")

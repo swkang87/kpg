@@ -8,6 +8,7 @@ from pyproj.exceptions import ProjError
 import yaml
 
 from . import __version__
+from .compare import compare_sections, parse_runs
 from .config import Config, InputError, safe_output
 from .dji_meta import FIELDS, inspect
 from .gcp_writer import make_gcp
@@ -22,7 +23,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m kpg", description="관보 사진측량 A/B 비교시험 입력 도구")
     parser.add_argument("--version", action="version", version=__version__)
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("inspect-photos", "make-gcp", "make-geo", "verify-ab", "odx-report", "cross-sections"):
+    for name in ("inspect-photos", "make-gcp", "make-geo", "verify-ab", "odx-report", "cross-sections", "compare-sections"):
         cmd = commands.add_parser(name)
         cmd.add_argument("--config", type=Path, required=True, help="현장 설정 YAML 파일")
         if name == "verify-ab":
@@ -33,6 +34,9 @@ def main(argv=None):
         elif name == "odx-report":
             cmd.add_argument("--project", type=Path, required=True, help="ODX 처리가 끝난 프로젝트 폴더")
             cmd.add_argument("--verified", type=Path, help="이 입력을 확인한 verify-ab 성공 실행 폴더")
+        elif name == "compare-sections":
+            cmd.add_argument("--run", action="append", metavar="이름=폴더",
+                             help="비교할 cross-sections 실행 폴더와 그 이름(영문). 두 번 이상 쓴다. 첫 번째가 기준")
         elif name not in ("inspect-photos", "cross-sections"):
             cmd.add_argument("--selection", type=Path, help="이전 make-geo 실행 폴더")
             cmd.add_argument("--processing-dir", type=Path, help="ODX에 전달할 실제 images 폴더")
@@ -51,7 +55,10 @@ def main(argv=None):
     try:
         cfg = Config.load(args.config)
         root = safe_output(cfg, args.command, getattr(args, "selection", None), getattr(args, "processing_dir", None))
-        for project in (getattr(args, key, None) for key in ("a", "b", "gcp_run", "project", "verified")):
+        if args.command == "compare-sections":
+            args.run = [(label, Path(folder).resolve()) for label, folder in parse_runs(args.run)]
+        others = [folder for _, folder in args.run] if args.command == "compare-sections" else []
+        for project in (*(getattr(args, key, None) for key in ("a", "b", "gcp_run", "project", "verified")), *others):
             if project is not None and (root.is_relative_to(project) or project.is_relative_to(root / args.command)):
                 raise InputError(f"출력과 대조 대상 경로가 겹칩니다: {root} / {project}")
         run = Run(root, args.command, cfg)
@@ -73,6 +80,8 @@ def main(argv=None):
                 status = odx_report(cfg, run, stage, args)
             elif args.command == "cross-sections":
                 status = cross_sections(cfg, run, stage, args)
+            elif args.command == "compare-sections":
+                status = compare_sections(cfg, run, stage, args)
             else:
                 status = make_geo(cfg, run, stage, args)
             if not run.errors:
