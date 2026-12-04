@@ -26,6 +26,7 @@
 - A와 B에 **같은 geo.txt**를 넣는다. 사진 매칭 조건까지 같게 하기 위해서다. `gps-accuracy`는 지정하지 않는다.
 - 사진 높이는 **현장 측량이 쓴 지오이드 모델**로 정표고 H = h − N을 계산한다. 정확도는 사진별 `RtkStd*` 값을 쓰고, 고정해(RtkFlag=50)가 아닌 사진은 정책(exclude/downweight)으로 처리한다.
 - 기준 ODX 버전: 3.8.7, 커밋 `3730775b092ff9e5753a0ffb1829e81a2b077c65`
+- 기준 PIX4Dmatic 버전: **2.3.0**(2026-12-04 확인, Discovery 표시 있음). 비교시험 중에는 업데이트하지 않는다.
 
 세부 요구사항은 `docs/requirements_phase1.md`(지시서 검토 반영본)에, 1차 개발 기록은 `docs/dev_log_phase1.md`에 있다.
 
