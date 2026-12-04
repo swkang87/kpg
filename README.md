@@ -161,6 +161,31 @@ ODX 3.8.7 검토 커밋은 `3730775b092ff9e5753a0ffb1829e81a2b077c65`다. 설치
 - 두 실행 로그에서 `Updated … image positions`와 `Found … usable images`가 모두 확정 목록 수와 같은지 확인한다. 하나라도 빠지면 원본 위치와 geo 위치가 섞일 수 있다. `Forcing GPS DOP to … for all images`가 있으면 전역 정확도가 사진별 값을 덮어쓴 실행이다. 기존 `images.json`을 불러온 흔적, 위치 갱신 단계 생략, 전 실행의 `opensfm` 산출물이 보이면 새 프로젝트에서 다시 시작한다. 검사점만 남으면 데이터셋 단계가 `force-gps`를 켤 수 있다. [stages/dataset.py](https://github.com/WebODM/ODX/blob/3730775b092ff9e5753a0ffb1829e81a2b077c65/stages/dataset.py) · [modules/config.py](https://github.com/WebODM/ODX/blob/3730775b092ff9e5753a0ffb1829e81a2b077c65/modules/config.py)
 - 다음 묶음에서 `opensfm/config.yaml`의 실효 설정과 `opensfm/ground_control_points.json`의 점별 역할·관측 수를 진단표와 맞춘다. A는 `bundle_use_gcp` 활성과 `bundle_use_gps` 비활성, B는 GCP와 GPS 위치 제약 및 `bundle_compensate_gps_bias` 동작을 기록한다. [modules/osfm.py](https://github.com/WebODM/ODX/blob/3730775b092ff9e5753a0ffb1829e81a2b077c65/modules/osfm.py)
 
+## ODX 결과 검수 (`odx-report`)
+
+ODX 처리가 끝난 프로젝트 폴더 하나를 읽어 비교시험에 필요한 값을 뽑는다. A와 B에 각각 실행한다.
+
+```powershell
+& $py -m kpg odx-report --config $cfg --project "D:\ODX 비교\시험A" --verified "verify-ab 성공 실행 폴더"
+```
+
+| 읽는 파일 | 확인하는 것 |
+|---|---|
+| `log.json` | ODX 버전, 성공 여부, 처리시간, `force_gps`·`use_exif` 옵션, `Updated … image positions` 수 = `Found … usable images` 수, 전역 GPS 정확도 덮어쓰기, `images.json` 재사용, 검사점만 남아 force-gps가 켜진 경우 |
+| `opensfm/config.yaml` | A: `bundle_use_gcp` 켬·`bundle_use_gps` 끔, B: GCP·GPS 제약과 `bundle_compensate_gps_bias` 켬 |
+| `opensfm/ground_control_points.json` | ODX가 읽은 점 역할·관측 수 = `gcp_list.txt` |
+| `opensfm/stats/stats.json` | 점별 오차(동·북·높이), 마킹 재투영 잔차, GPS 오차, **GPS 편향 추정값** |
+
+산출물은 `odx_report.json`(전체 값), `point_errors.csv`(점별 오차), `mark_residuals.csv`(관측별 재투영 잔차 픽셀)다. 시험을 무효로 만드는 문제는 오류로 기록하고 종료 코드 1을 돌려주지만 보고서는 남긴다.
+
+읽는 법
+- **검사점 RMSE**가 독립 정확도다. 오차는 (ODX가 삼각측량한 위치 − 측량 위치)이며 국소 동·북·상 방향의 m다.
+- **높이 기준 오류 찾기**: A에서는 `gps_offset` 경고(사진 위치와 GCP 기준 결과의 일정한 차이)로, B에서는 `gps_bias` 경고(ODX가 추정해 보정한 편향)로 나타난다. B는 편향을 흡수하므로 검사점 오차만 보면 정상처럼 보일 수 있다. 경고 기준은 `odx.bias_warn_m`(기본 0.5 m)이다.
+- **반 픽셀 원점**: 같은 입력을 `marks.pixel_offset_x/y` 0과 −0.5로 각각 처리해 `gcp.mean_residual_x_px`, `mean_residual_y_px`가 0에 가까운 쪽을 고른다.
+- `--verified`를 주면 사용 사진 수, 점 수, `gcp_list.txt`·`geo.txt` 해시가 `verify-ab`로 확인한 입력과 같은지도 대조한다.
+
+**확인 필요**: 파일 형식은 ODX 3.8.7(커밋 `3730775b`)과 그 OpenSfM(`c303f195`) 소스를 읽고 맞췄다. 실제 설치판의 처리 결과로는 아직 대조하지 못했다. 첫 실제 처리 결과가 나오면 `log.json`과 `opensfm/stats/stats.json`으로 먼저 확인한다. WebODM으로 실행하면 프로젝트 폴더가 WebODM 자료 폴더 안에 있으므로 위치를 따로 확인한다.
+
 ## 실행 기록과 실패 판독
 
 결과 위치는 `project.output_dir/명령/UTC시각-고유값/`이다. 이전 실행의 성공 파일은 그 실행 폴더에 있다. 프로세스 종료 코드 0은 성공, 1은 해당 실행의 검증 실패, 2는 명령 인수나 실행 폴더 생성 전 오류다. 출력 경로와 원본이 겹치거나 설정 원문을 해석할 수 없어 안전한 출력 위치를 알 수 없는 경우에는 표준 오류에서 사유를 확인한다.

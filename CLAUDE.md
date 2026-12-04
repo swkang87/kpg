@@ -32,8 +32,9 @@
 
 ## 4. 현재 상태
 
-- KPG 0.1.0: `inspect-photos`, `make-gcp`, `make-geo`, `verify-ab` 네 명령이 구현돼 있다.
-- `python -m pytest -q` 결과: 112개 통과(실제 M4E 원본 검사 1개 포함).
+- KPG 0.1.0: `inspect-photos`, `make-gcp`, `make-geo`, `verify-ab`, `odx-report` 다섯 명령이 구현돼 있다.
+- `odx-report`(2·3단계 일부): ODX 처리 폴더에서 로그 대조, 실효 설정, 검사점 오차, 마킹 잔차, GPS 편향을 뽑는다. 형식은 ODX·OpenSfM 소스로 맞췄고 **실제 처리 결과로는 미검증**이다.
+- `python -m pytest -q` 결과: 124개 통과(실제 M4E 원본 검사 1개 포함).
 - 작업 브랜치: `phase1-review-fixes`. 5절 필수·권장 항목(1~7) 모두 완료(2026-12-04). 남은 것은 실제 자료 검증과 ODX 단계. 재현 검사 파일 `tests/test_probe_review.py`는 모두 정식 검사로 옮기고 지웠다.
 - 2026-12-04: 실제 M4E 원본이 MPO 형식이라 모든 명령이 사진 읽기에서 실패하던 결함을 고쳤다(아래 8절).
 - 실제 M4E 원본 4장으로 `inspect-photos`만 확인했다. 마킹·측량표·지오이드, Windows 실기, ODX 설치판은 아직이다.
@@ -66,7 +67,7 @@
    - 처리 폴더에 `Thumbs.db`·`desktop.ini`가 생기면 폴더 대조가 실패한다. 오류 메시지에 이 가능성을 적어 준다.
    - README의 PowerShell 절차는 배포 폴더에서 실행해야 동작한다. 이 조건을 명시한다.
 
-### ODX 단계에서 확인할 것 (다음 묶음)
+### ODX 단계에서 확인할 것 — `odx-report`로 구현(2026-12-04), 실제 결과로 검증 필요
 
 - **B 시험의 GPS 편향 보정**: `bundle_compensate_gps_bias`가 켜져 있으면 일정한 높이 기준 오류(예: 25 m)가 편향으로 흡수되어 B 결과가 정상처럼 보일 수 있다. 추정된 편향값을 반드시 기록한다.
 - **반 픽셀 원점**: 같은 입력으로 오프셋 0과 −0.5를 각각 처리해, GCP 재투영 잔차의 x·y 평균이 어느 쪽에서 0에 가까운지 비교한다.

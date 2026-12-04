@@ -73,3 +73,6 @@ rtk:  # make-geo 사진별 정확도
   downweight_accuracy_m:  # 하향 가중 사진에 쓸 정확도(m)
     horizontal: 5.0  # 수평
     vertical: 5.0  # 수직
+odx:  # odx-report
+  expected_version: "3.8.7"  # 검토 기준 ODX 버전. 다르면 경고
+  bias_warn_m: 0.5  # GPS 오차 평균(A) 또는 GPS 편향 추정값(B)이 이보다 크면 경고

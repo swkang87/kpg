@@ -12,6 +12,7 @@ from .config import Config, InputError, safe_output
 from .dji_meta import FIELDS, inspect
 from .gcp_writer import make_gcp
 from .geo_writer import DETAIL_FIELDS, make_geo
+from .odx_report import odx_report
 from .report import Run, publish, write_csv
 from .verify_ab import verify_ab
 
@@ -20,7 +21,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m kpg", description="관보 사진측량 A/B 비교시험 입력 도구")
     parser.add_argument("--version", action="version", version=__version__)
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("inspect-photos", "make-gcp", "make-geo", "verify-ab"):
+    for name in ("inspect-photos", "make-gcp", "make-geo", "verify-ab", "odx-report"):
         cmd = commands.add_parser(name)
         cmd.add_argument("--config", type=Path, required=True, help="현장 설정 YAML 파일")
         if name == "verify-ab":
@@ -28,20 +29,23 @@ def main(argv=None):
             cmd.add_argument("--b", type=Path, required=True, help="B 시험 프로젝트 폴더")
             cmd.add_argument("--selection", type=Path, help="make-geo 후보 실행 폴더")
             cmd.add_argument("--gcp-run", type=Path, help="--selection으로 성공한 make-gcp 실행 폴더")
+        elif name == "odx-report":
+            cmd.add_argument("--project", type=Path, required=True, help="ODX 처리가 끝난 프로젝트 폴더")
+            cmd.add_argument("--verified", type=Path, help="이 입력을 확인한 verify-ab 성공 실행 폴더")
         elif name != "inspect-photos":
             cmd.add_argument("--selection", type=Path, help="이전 make-geo 실행 폴더")
             cmd.add_argument("--processing-dir", type=Path, help="ODX에 전달할 실제 images 폴더")
         if name == "make-gcp":
             cmd.add_argument("--preview", action="store_true", help="점별 PNG 검수 이미지 작성")
     args = parser.parse_args(argv)
-    for key in ("selection", "processing_dir", "a", "b", "gcp_run"):
+    for key in ("selection", "processing_dir", "a", "b", "gcp_run", "project", "verified"):
         value = getattr(args, key, None)
         setattr(args, key, value.resolve() if value is not None else None)
     run = None
     try:
         cfg = Config.load(args.config)
-        root = safe_output(cfg, args.command, args.selection, args.processing_dir)
-        for project in (getattr(args, "a", None), getattr(args, "b", None), getattr(args, "gcp_run", None)):
+        root = safe_output(cfg, args.command, getattr(args, "selection", None), getattr(args, "processing_dir", None))
+        for project in (getattr(args, key, None) for key in ("a", "b", "gcp_run", "project", "verified")):
             if project is not None and (root.is_relative_to(project) or project.is_relative_to(root / args.command)):
                 raise InputError(f"출력과 대조 대상 경로가 겹칩니다: {root} / {project}")
         run = Run(root, args.command, cfg)
@@ -59,6 +63,8 @@ def main(argv=None):
                 status = make_gcp(cfg, run, stage, args)
             elif args.command == "verify-ab":
                 status = verify_ab(cfg, run, stage, args)
+            elif args.command == "odx-report":
+                status = odx_report(cfg, run, stage, args)
             else:
                 status = make_geo(cfg, run, stage, args)
             if not run.errors:
