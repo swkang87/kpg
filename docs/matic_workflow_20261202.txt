@@ -33,3 +33,11 @@ PC를 쓸 수 있을 때 붙일 자료
 PIX4Dmatic 작업 화면과 패널  https://support.pix4d.com/hc/en-us/articles/360045523171
 PIX4Dmatic 지상점 및 사진 마킹  https://support.pix4d.com/hc/en-us/articles/360045074152
 비교시험 기준 ODX 엔진  https://github.com/WebODM/ODX/tree/3730775b092ff9e5753a0ffb1829e81a2b077c65
+
+----
+2026-12-04 관찰 기록 (docs/matic_screens/20261204_help_menu.png, 한국어 UI, 시작 화면)
+- 메뉴 막대: 파일(F) / 편집(E) / 프로세스(P) / 보기(V) / 설정 / 도구(T) / 창(W) / 도움말(H)
+- 도움말 메뉴: 픽시에게 질문하기 / 지원 페이지(F1) / 키보드 단축키 / 지원되는 카메라 / 프로젝트 로그 내보내기… / 프로젝트 로그 폴더 열기 / 온보딩 재설정 / 피드백 / 릴리스 노트 / 에 대한
+- 오른쪽 위 표시: "안정적인 출시 가능", "Discovery". 미리보기(Discovery) 채널 사용 중으로 보인다. 정확한 버전은 "에 대한" 창으로 확인 예정.
+- 시작 화면: 검색창, 정렬 기준(마지막 수정), 사진 끌어놓기 영역(파일 선택… / 폴더 선택…)
+- 비교시험 중에는 PIX4Dmatic 버전을 바꾸지 않는다.
