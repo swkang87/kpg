@@ -153,6 +153,15 @@ foreach ($projectDir in $projects) {
 | `--force-gps` | 끔(생략) | 켬 |
 | `--use-exif` | 끔(생략) | 끔(생략) |
 | `--gps-accuracy` | 생략 | 생략 |
+| `--pc-classify` | 켬 | 켬 |
+| `--pc-quality`, `--feature-quality` | 정한 값 | A와 동일 |
+
+**횡단 비교를 위한 점군 옵션**(ODX `modules/config.py`에서 확인한 기본값)
+
+- `--pc-classify`는 기본이 꺼짐이다. 켜야 결과 점군(`odm_georeferencing/odm_georeferenced_model.laz`)에 지면 분류가 들어가 `cross-sections`에서 `classes: [2]`를 쓸 수 있다. 처음부터 켜고 처리해야 다시 처리하지 않는다. `--dtm`을 주면 자동으로 켜진다.
+- 지면 분류는 SMRF 방식이고 기본값은 `--smrf-slope 0.15`, `--smrf-threshold 0.5`(m), `--smrf-window 18`(m), `--smrf-scalar 1.25`다. **이 기본값이 경계석, 측구 벽, 1:1.5 법면을 지면으로 남기는지는 확인하지 못했다.** 첫 실제 점군에서 `classes: all`과 `classes: [2]`로 `cross-sections`를 각각 실행하고 `compare-sections`로 겹쳐 보면, 분류가 깎아 낸 곳이 바로 보인다. 깎였다면 `all`로 비교하거나 SMRF 값을 조정한다.
+- `--pc-quality`는 기본이 `medium`이고 한 단계 올릴 때마다 처리 시간이 약 4배가 된다(`ultra`, `high`, `medium`, `low`, `lowest`). `--feature-quality`는 기본이 `high`다. 경계석처럼 작은 형상은 점군 밀도에 좌우되므로 판정용 처리는 `high`를 권한다. 다만 이 값은 **아직 확정하지 않은 시험 조건**이다. 어느 값을 쓰든 A와 B는 같게 하고, `odx-report`가 기록하는 실효 옵션으로 확인한다.
+- `--pc-filter`(기본 5), `--pc-sample`(기본 0)은 기본값 그대로 둔다.
 
 ODX 3.8.7 검토 커밋은 `3730775b092ff9e5753a0ffb1829e81a2b077c65`다. 설치판에서 아래 파일·옵션의 의미를 다시 확인한다.
 
