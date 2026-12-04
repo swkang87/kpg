@@ -169,3 +169,20 @@ def test_photo_distance_limit_and_missing_position(site):
     out = site.run("make-gcp", ok=False)
     rows = [r for r in csv_rows(out / "gcp_check.csv") if r["code"] == "photo_position"]
     assert [r["image"] for r in rows] == ["나.jpeg"] and "XMP" in rows[0]["message"]
+
+
+def test_check_baseline_recorded_and_weak_geometry_warned(site):
+    from conftest import lonlat
+    site.cfg.pop("height"); site.cfg.pop("rtk")
+    # 검사B를 본 두 사진: 가.JPG는 (200000, 600000), 나.jpeg는 동쪽 6 m. 고도 12.3 m -> 비 0.49
+    lon, lat = lonlat(200006, 600000)
+    jpeg(site.photos / "나.jpeg", {**BASIC, "GpsLongitude": lon, "GpsLatitude": lat})
+    site.marks("가.JPG,기준A,63,45,0.3", "가.JPG,검사B,2,2,0.5", "나.jpeg,검사B,60,45,0.6")
+    out = site.run("make-gcp")
+    row = {r["output"]: r for r in csv_rows(out / "point_name_map.csv")}["CHK-검사B"]
+    assert (row["max_baseline_m"], row["base_height_ratio"]) == ("6.0", "0.49")
+    assert "weak_check_geometry" not in (out / "gcp_check.csv").read_text(encoding="utf-8")
+    site.cfg["marks"]["min_check_base_height_ratio"] = 0.6
+    out = site.run("make-gcp")
+    rows = [r for r in csv_rows(out / "gcp_check.csv") if r["code"] == "weak_check_geometry"]
+    assert [r["point"] for r in rows] == ["CHK-검사B"] and "6.0 m" in rows[0]["message"]

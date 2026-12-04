@@ -1,7 +1,9 @@
 from collections import defaultdict
 from hashlib import sha256
+from itertools import combinations
 import json
 from math import hypot
+from statistics import median
 import ntpath
 from pathlib import PureWindowsPath
 import re
@@ -84,6 +86,22 @@ def verify_gcp(path, header, expected, selected):
 # 측량점과 그 점을 마킹한 사진의 촬영 위치 사이 최대 평면거리(m). 직하 촬영 고도 150 m의
 # 사진 모서리까지 거리(약 0.9 x 고도)에 여유를 둔 값이다. 경사 촬영이 많으면 설정으로 늘린다.
 DEFAULT_PHOTO_DISTANCE_M = 300
+# 검사점 관측 사진 사이 최대 거리(기선)와 촬영 높이의 비. 작으면 높이 방향 교차가 약하다.
+DEFAULT_CHECK_BASE_HEIGHT_RATIO = 0.3
+
+
+def baseline(images, position):
+    """관측 사진 투영 위치 사이 최대 거리(m)와, 그 값을 RelativeAltitude 중앙값으로 나눈 비."""
+    places = [position(photo) for photo, _, _ in images.values()]
+    if len(places) < 2 or any(isinstance(p, Exception) for p in places):
+        return None, None
+    longest = max(hypot(a[0] - b[0], a[1] - b[1]) for a, b in combinations(places, 2))
+    try:
+        heights = [float(number(photo.get("RelativeAltitude"), "RelativeAltitude")) for photo, _, _ in images.values()]
+    except InputError:
+        return longest, None
+    height = median(heights)
+    return longest, (longest / height if height > 0 else None)
 
 
 def photo_positions(plane):
@@ -128,6 +146,8 @@ def make_gcp(cfg, run, stage, args):
     plane = Plane(cfg)
     limit = positive(cfg.section("crs").get("max_photo_distance_m", DEFAULT_PHOTO_DISTANCE_M),
                      "crs.max_photo_distance_m")
+    min_ratio = positive(cfg.section("marks").get("min_check_base_height_ratio", DEFAULT_CHECK_BASE_HEIGHT_RATIO),
+                         "marks.min_check_base_height_ratio")
     # 측량점과 사진 위치를 교차검사하기 위해 XMP 위치까지 읽는다.
     photos = load_photos(cfg, run, metadata=True)
     position = photo_positions(plane)
@@ -205,10 +225,22 @@ def make_gcp(cfg, run, stage, args):
             run.warn("unmarked" if count == 0 else "few_images", f"선정 사진에 남은 마킹 {count}장", point=p.label)
         run.summary(f"{p.label} ({p.role}) 마킹 사진 {count}장")
         farthest = f"{max(distances[key]):.1f}" if distances[key] else ""
+        longest, ratio = baseline(obs[key], position)
+        if p.role == "check" and count >= 2:
+            if ratio is None:
+                run.warn("check_geometry", "RelativeAltitude가 없어 검사점 기선/높이 비를 계산하지 못했습니다", point=p.label)
+            elif ratio < min_ratio:
+                run.warn("weak_check_geometry",
+                         f"관측 사진 사이 최대 거리 {longest:.1f} m, 기선/높이 비 {ratio:.2f} < {min_ratio:g}. "
+                         "높이 방향 검사가 약합니다. 더 떨어진 사진에도 마킹하세요", point=p.label)
         mapping.append(dict(original=p.raw, output=p.label, role=p.role, marked_images=count,
-                            max_photo_distance_m=farthest, preview_dir=dirs[key]))
+                            max_photo_distance_m=farthest,
+                            max_baseline_m=f"{longest:.1f}" if longest is not None else "",
+                            base_height_ratio=f"{ratio:.2f}" if ratio is not None else "",
+                            preview_dir=dirs[key]))
     write_csv(run.path / "point_name_map.csv",
-              ("original", "output", "role", "marked_images", "max_photo_distance_m", "preview_dir"), mapping)
+              ("original", "output", "role", "marked_images", "max_photo_distance_m", "max_baseline_m",
+               "base_height_ratio", "preview_dir"), mapping)
     run.summary(f"마킹된 GCP {totals['gcp']}개, 검사점 {totals['check']}개 (단일 사진 {single}, 2장 이상 {multi})")
     for role, count in totals.items():
         if count == 0:

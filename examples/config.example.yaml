@@ -44,6 +44,7 @@ marks:  # PIX4Dmatic Export marks
     accuracy_px: 5  # 마킹 정확도(px), 진단표에 보존
   pixel_offset_x: 0.0  # 기준이 알려진 수치 검증 전에는 0
   pixel_offset_y: 0.0  # y도 동일
+  min_check_base_height_ratio: 0.3  # 검사점 관측 사진 사이 최대 거리 / RelativeAltitude 중앙값. 미달이면 경고
 names:  # 결합에 쓰는 이름 규칙
   strip_image_path: true  # 마킹에 적힌 Windows/Unix 경로에서 파일명만 추출
   image_case_sensitive: true  # false면 마킹 결합에서만 대소문자를 무시
