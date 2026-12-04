@@ -19,14 +19,19 @@ BASIC = dict(GpsLongitude="+129.0", GpsLatitude="+38.0", AbsoluteAltitude="+100.
              GimbalYawDegree="-12.3", ImageSource="WideCamera", SurveyingMode="1", DewarpFlag="0")
 
 
-def jpeg(path, tags=None, orientation=1, exif=None):
+def jpeg(path, tags=None, orientation=1, exif=None, mpo=False):
     path.parent.mkdir(parents=True, exist_ok=True)
     info = exif if exif is not None else Image.Exif()
     if orientation is not None:
         info[274] = orientation
     info[272] = "Synthetic camera"
     info[306] = "2025:01:02 03:04:05"
-    Image.new("RGB", (128, 96), (80, 100, 110)).save(path, format="JPEG", exif=info)
+    main_image = Image.new("RGB", (128, 96), (80, 100, 110))
+    if mpo:  # M4E 원본처럼 본 영상 + 작은 미리보기 영상
+        main_image.save(path, format="MPO", exif=info, save_all=True,
+                        append_images=[Image.new("RGB", (32, 24), (1, 2, 3))])
+    else:
+        main_image.save(path, format="JPEG", exif=info)
     if tags is None:
         return
     description = ET.Element("{http://www.w3.org/1999/02/22-rdf-syntax-ns#}Description")

@@ -65,7 +65,9 @@ def gps_degrees(gps, coord, ref, directions):
 
 def photo_data(path, metadata=True):
     with Image.open(path) as image:
-        if image.format != "JPEG":
+        # DJI M4E 원본은 본 영상 뒤에 미리보기 영상이 붙은 MPO(CIPA DC-007)다.
+        # Pillow는 이를 "MPO"로 식별하며, 첫 프레임이 본 영상이고 크기·EXIF·XMP도 첫 프레임 것이다.
+        if image.format not in ("JPEG", "MPO"):
             raise InputError("JPG 확장자의 내용이 JPEG가 아닙니다")
         exif = image.getexif()
         row = dict(image=path.name, path=path, width=image.width, height=image.height,

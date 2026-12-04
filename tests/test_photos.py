@@ -29,6 +29,16 @@ def test_dji_app1_and_independent_inspect(site, capsys):
     assert "1이 아닌 사진 1장" in stdout and "최소 / 중앙 / 최대" in stdout
 
 
+def test_m4e_mpo_original_is_read(tmp_path):
+    path = tmp_path / "DJI_0001_V.JPG"
+    jpeg(path, BASIC, mpo=True)
+    with Image.open(path) as image:
+        assert image.format == "MPO" and image.n_frames == 2
+    row = photo_data(path)
+    assert (row["width"], row["height"]) == (128, 96)
+    assert (row["latitude"], row["latitude_source"], row["RtkFlag"]) == ("+38.0", "XMP", "50")
+
+
 def test_exif_gps_and_xmp_priority(site):
     info = Image.Exif()
     rat = TiffImagePlugin.IFDRational

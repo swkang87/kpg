@@ -32,8 +32,9 @@
 ## 4. 현재 상태
 
 - KPG 0.1.0: `inspect-photos`, `make-gcp`, `make-geo` 세 명령이 구현돼 있다.
-- `python -m pytest -q` 결과: 기존 92개 통과, 검토용 `tests/test_probe_review.py` 5개 통과(아래 참조).
-- 아직 실제 M4E 자료, Windows 실기, ODX 설치판으로는 검증하지 않았다.
+- `python -m pytest -q` 결과: 98개 통과(검토용 `tests/test_probe_review.py` 5개 포함, 아래 참조).
+- 2026-12-04: 실제 M4E 원본이 MPO 형식이라 모든 명령이 사진 읽기에서 실패하던 결함을 고쳤다(아래 7절).
+- 실제 M4E 원본 4장으로 `inspect-photos`만 확인했다. 마킹·측량표·지오이드, Windows 실기, ODX 설치판은 아직이다.
 
 ## 5. 바로 할 일 — 2026-12-02 검토에서 나온 수정사항
 
@@ -81,3 +82,15 @@
 2. Export marks의 실제 형식(구분자, 머리글, 열, 정밀도)을 설정에 맞춘다. `--preview` PNG로 마킹 위치를 육안 확인한다.
 3. 측량에 쓴 지오이드 모델 파일과 기준점 h·H 한 쌍으로 `grid_checks`를 채운다.
 4. 필요한 자료: M4E 원본 JPG 전체(메신저를 거치지 않은 것), Export marks, GCP·검사점이 구분된 측량표, 지오이드 모델과 기준점 성과, 실측 횡단도.
+
+## 8. 실제 M4E 원본 확인 결과 (2026-12-04, 사진 4장)
+
+`DJI_20260305143822_0026_V.JPG` ~ `0029_V.JPG`, 2026-03-05 촬영, 부산 부근(위도 35.19, 경도 128.90).
+
+- **파일 형식**: 본 영상 5280×3956 + 미리보기 영상이 붙은 MPO다. Pillow는 `MPO`로 식별한다. 파일 끝은 4096바이트 단위로 채워져 있다. → `dji_meta.photo_data`가 MPO를 받도록 고쳤다.
+- **태그명**: `missing_dji_tags` 없음. KPG가 읽는 태그명은 실제와 일치한다. `Version="1.6"`.
+- **RTK**: 4장 모두 `RtkFlag=50`, `GpsStatus="RTK"`, `SurveyingMode=1`. RtkStd는 m 단위로 보이며 수평 약 0.002~0.0025, 수직 약 0.006이다. 기본 하한 0.01 m가 실제로 적용된다.
+- **높이**: `AltitudeType="RtkAlt"`. AbsoluteAltitude ≈ 89.0, RelativeAltitude ≈ 44.1이다. 이 값이 타원체고인지는 **아직 확인되지 않았다**. 태그만으로 판단하지 말고 현장 기준점(h·H)으로 확인한다.
+  - 참고: 직하 촬영인데 `LRFTargetAbsAlt`(42.400)가 AbsoluteAltitude − `LRFTargetDistance`(89.038 − 42.846 = 46.192)와 약 3.8 m 다르다. 원인은 모른다.
+- **영상 조건**: `DewarpFlag=0`, `ImageSource="WideCamera"`, 카메라 모델 `M4E`, Orientation 1. 짐벌 Pitch −90, Roll +180.
+- **추가로 있는 태그**: `DewarpData`, `CalibratedFocalLength`, `LRFTarget*`, `UTCAtExposure`, `RtkDiffAge` 등. 지금은 진단표의 `unknown_dji_tags`에만 기록된다.
