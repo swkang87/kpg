@@ -1,0 +1,41 @@
+# 올릴 때마다 Windows와 Linux에서 자동 검사를 돌린다. 실제 사용 환경이 Windows라서 넣었다.
+name: tests
+on:
+  push:
+    branches: [phase1-review-fixes, main]
+  workflow_dispatch:
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+        python: ["3.11", "3.13"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - name: 자동 검사
+        run: python -m pytest -q -ra
+        env:
+          PROJ_NETWORK: "OFF"
+      - name: 연습용 자료로 횡단 기능 끝까지 실행 (README 절차, 한글·공백 경로)
+        shell: pwsh
+        env:
+          PROJ_NETWORK: "OFF"
+        run: |
+          $ErrorActionPreference = "Stop"
+          $demo = Join-Path $env:RUNNER_TEMP "KPG 연습"
+          python (Join-Path "examples" "make_demo.py") $demo
+          if ($LASTEXITCODE -ne 0) { throw "make_demo 실패" }
+          python -m kpg cross-sections --config (Join-Path $demo "설정_가.yaml")
+          if ($LASTEXITCODE -ne 0) { throw "cross-sections 가 실패" }
+          python -m kpg cross-sections --config (Join-Path $demo "설정_나.yaml")
+          if ($LASTEXITCODE -ne 0) { throw "cross-sections 나 실패" }
+          $runs = Get-ChildItem (Join-Path $demo "결과/cross-sections") | Sort-Object Name
+          python -m kpg compare-sections --config (Join-Path $demo "설정_가.yaml") --run "PIX4D=$($runs[0].FullName)" --run "ODX=$($runs[1].FullName)"
+          if ($LASTEXITCODE -ne 0) { throw "compare-sections 실패" }
