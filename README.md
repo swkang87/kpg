@@ -139,7 +139,9 @@ foreach ($projectDir in $projects) {
 - images 폴더의 `Thumbs.db`·`desktop.ini`(Windows 탐색기가 만들 수 있다), 사진이 아닌 항목
 - 프로젝트 폴더의 이전 처리 흔적(`opensfm`, `images.json`, `odm_*` 등)
 
-성공하면 `ab_manifest.json`에 두 파일과 사진의 해시, 사진·GCP·검사점·관측 수가 남는다. ODX에 넘기기 직전에 실행한다. 고정 N 출력은 이 절차를 거쳐도 시험 확인용이다.
+`verify-ab`는 **높이 사전 점검**도 한다. 사진별 (geo.txt 높이 − RelativeAltitude)는 이륙 지점 높이이므로 측량점 높이와 대략 같아야 한다. 두 중앙값 차이가 `height.precheck_warn_m`(기본 15 m)를 넘으면 경고한다. 지오이드를 빠뜨리거나 두 번 빼면 국내에서 약 23~32 m 차이가 나는데, B 시험에서는 이런 일정한 높이 오류가 GPS 편향 보정에 흡수되어 결과가 정상처럼 보일 수 있으므로 ODX에 넣기 전에 확인한다. 이륙 지점이 현장보다 크게 높거나 낮아도 경고가 날 수 있다.
+
+성공하면 `ab_manifest.json`에 두 파일과 사진의 해시, 사진·GCP·검사점·관측 수, 높이 사전 점검 값이 남는다. ODX에 넘기기 직전에 실행한다. 고정 N 출력은 이 절차를 거쳐도 시험 확인용이다.
 
 `make-gcp`의 `gcp_manifest.json`에는 설정·마킹·측량표의 경로와 SHA-256, 픽셀 오프셋, 사용한 선정 실행(`selection.json`, `selected_photos.txt`, `geo.txt` 해시), 사용 사진별 해시, `gcp_list.txt` 해시가 기록된다.
 

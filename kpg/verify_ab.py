@@ -7,9 +7,11 @@
 import csv
 import io
 import json
+from statistics import median
 
 from . import __version__
-from .config import InputError
+from .config import InputError, number, positive
+from .dji_meta import photo_data
 from .selection import JUNK, SELECTION_FILES, geo_names
 # 이전 처리 흔적. 남아 있으면 ODX가 images.json 등 이전 결과를 다시 쓸 수 있다.
 ODX_OUTPUTS = ("opensfm", "images.json", "img_list.txt", "odm_georeferencing", "odm_orthophoto",
@@ -139,6 +141,42 @@ def check_gcp_run(run, folder, project, selection_files):
     return manifest
 
 
+# 지오이드 누락·이중 적용은 국내에서 약 23~32 m 차이를 만든다. 현장 지형 차이를 감안한 경고 기준.
+DEFAULT_PRECHECK_WARN_M = 15
+
+
+def height_precheck(cfg, run, folder, project):
+    """geo.txt 높이 - RelativeAltitude(이륙 지점 높이)와 측량점 높이를 비교해 높이 기준 오류를 경고한다."""
+    limit = positive(cfg.section("height").get("precheck_warn_m", DEFAULT_PRECHECK_WARN_M), "height.precheck_warn_m")
+    geo, gcp = project["texts"].get("geo.txt"), project["texts"].get("gcp_list.txt")
+    if not geo or not gcp:
+        return None
+    takeoff = []
+    for line in geo.splitlines()[1:]:
+        fields = line.split()
+        try:
+            row = photo_data(folder / "images" / fields[0])
+            takeoff.append(float(fields[3]) - float(number(row.get("RelativeAltitude"), "RelativeAltitude")))
+        except (OSError, ValueError, IndexError) as exc:
+            run.warn("height_precheck", f"높이 사전 점검을 할 수 없습니다: {exc}", image=fields[0] if fields else "")
+            return None
+    heights = {" ".join(f[6:]): float(f[2]) for f in (l.split() for l in gcp.splitlines()[1:]) if len(f) >= 7}
+    if not takeoff or not heights:
+        return None
+    result = dict(takeoff_median_m=round(median(takeoff), 3), takeoff_min_m=round(min(takeoff), 3),
+                  takeoff_max_m=round(max(takeoff), 3), survey_median_m=round(median(heights.values()), 3))
+    result["difference_m"] = round(result["takeoff_median_m"] - result["survey_median_m"], 3)
+    run.summary(f"높이 사전 점검: 이륙 지점(사진 Z - RelativeAltitude) 중앙값 {result['takeoff_median_m']} m "
+                f"[{result['takeoff_min_m']} ~ {result['takeoff_max_m']}], 측량점 높이 중앙값 {result['survey_median_m']} m, "
+                f"차이 {result['difference_m']} m")
+    if abs(result["difference_m"]) > limit:
+        run.warn("height_reference",
+                 f"사진 높이와 측량점 높이가 {result['difference_m']} m 다릅니다(경고 기준 {limit:g} m). "
+                 "지오이드 누락·이중 적용, 측량 높이 종류(타원체고/표고) 오류를 먼저 확인하세요. "
+                 "이륙 지점이 현장보다 크게 높거나 낮아도 생길 수 있습니다")
+    return result
+
+
 def verify_ab(cfg, run, stage, args):
     a = read_project(run, "A", args.a)
     b = read_project(run, "B", args.b)
@@ -156,7 +194,8 @@ def verify_ab(cfg, run, stage, args):
         run.warn("no_gcp_run", "--gcp-run이 없어 make-gcp 실행 기록과의 대조를 생략했습니다")
     if run.errors:
         return
-    data = dict(version=1, kpg=__version__, projects=dict(A=str(args.a), B=str(args.b)),
+    heights = height_precheck(cfg, run, args.a, a)
+    data = dict(version=1, kpg=__version__, projects=dict(A=str(args.a), B=str(args.b)), height_precheck=heights,
                 selection=str(args.selection) if args.selection else None,
                 gcp_run=str(args.gcp_run) if args.gcp_run else None,
                 files=a["hashes"], images=a["images"], counts=counts)

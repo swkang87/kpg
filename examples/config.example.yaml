@@ -60,6 +60,7 @@ height:  # make-geo 높이 처리
   grid_nodata: null  # 텍스트 격자의 수치형 결측 표지, 예: -9999. 이진 격자는 PROJ 내장 정의 사용
   n_sanity_range: null  # 독립 검증으로 정한 현장 범위 [최소 N, 최대 N](m)
   grid_checks: []  # 같은 모델의 독립 조회값을 1개 이상 입력(격자 모드)
+  precheck_warn_m: 15  # verify-ab: (사진 Z - RelativeAltitude)와 측량점 높이 중앙값 차이가 이보다 크면 경고
   # 각 행의 필수값은 longitude(경도°), latitude(위도°), geoid_n_m(N), tolerance_m(허용차 m)입니다.
   # 예: [{longitude: 129.0, latitude: 38.0, geoid_n_m: 30.0, tolerance_m: 0.01}]
   # 기준점 측량값이 있으면 같은 행에 h_ellipsoid_m(타원체고), H_orthometric_m(현장 표고)도 함께 입력합니다.

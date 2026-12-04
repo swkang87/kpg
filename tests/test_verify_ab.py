@@ -100,3 +100,18 @@ def test_gcp_run_without_selection_is_rejected(ab):
     out = site.run("verify-ab", "--a", a, "--b", b, "--selection", cand, "--gcp-run", standalone, ok=False)
     codes = {r["code"] for r in csv_rows(out / "diagnostics.csv")}
     assert "gcp_run_selection" in codes
+
+
+def test_height_precheck(ab):
+    # 합성 자료: 사진 Z 70 m(= h 100 - N 30), RelativeAltitude 12.3 m -> 이륙 지점 57.7 m.
+    # 측량점 H 71.234, 73 -> 중앙값 72.117, 차이 -14.417 m(기준 15 m 이내)
+    site, cand, a, b, gcp = ab
+    out = site.run("verify-ab", "--a", a, "--b", b, "--selection", cand, "--gcp-run", gcp)
+    m = json.loads((out / "ab_manifest.json").read_text(encoding="utf-8"))
+    assert m["height_precheck"]["takeoff_median_m"] == 57.7
+    assert m["height_precheck"]["difference_m"] == -14.417
+    assert "height_reference" not in (out / "diagnostics.csv").read_text(encoding="utf-8")
+    site.cfg["height"]["precheck_warn_m"] = 10
+    out = site.run("verify-ab", "--a", a, "--b", b, "--selection", cand, "--gcp-run", gcp)
+    rows = [r for r in csv_rows(out / "diagnostics.csv") if r["code"] == "height_reference"]
+    assert len(rows) == 1 and "지오이드" in rows[0]["message"]
