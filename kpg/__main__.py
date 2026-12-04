@@ -14,6 +14,7 @@ from .gcp_writer import make_gcp
 from .geo_writer import DETAIL_FIELDS, make_geo
 from .odx_report import odx_report
 from .report import Run, publish, write_csv
+from .sections import cross_sections
 from .verify_ab import verify_ab
 
 
@@ -21,7 +22,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m kpg", description="관보 사진측량 A/B 비교시험 입력 도구")
     parser.add_argument("--version", action="version", version=__version__)
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("inspect-photos", "make-gcp", "make-geo", "verify-ab", "odx-report"):
+    for name in ("inspect-photos", "make-gcp", "make-geo", "verify-ab", "odx-report", "cross-sections"):
         cmd = commands.add_parser(name)
         cmd.add_argument("--config", type=Path, required=True, help="현장 설정 YAML 파일")
         if name == "verify-ab":
@@ -32,7 +33,7 @@ def main(argv=None):
         elif name == "odx-report":
             cmd.add_argument("--project", type=Path, required=True, help="ODX 처리가 끝난 프로젝트 폴더")
             cmd.add_argument("--verified", type=Path, help="이 입력을 확인한 verify-ab 성공 실행 폴더")
-        elif name != "inspect-photos":
+        elif name not in ("inspect-photos", "cross-sections"):
             cmd.add_argument("--selection", type=Path, help="이전 make-geo 실행 폴더")
             cmd.add_argument("--processing-dir", type=Path, help="ODX에 전달할 실제 images 폴더")
         if name == "make-gcp":
@@ -65,6 +66,8 @@ def main(argv=None):
                 status = verify_ab(cfg, run, stage, args)
             elif args.command == "odx-report":
                 status = odx_report(cfg, run, stage, args)
+            elif args.command == "cross-sections":
+                status = cross_sections(cfg, run, stage, args)
             else:
                 status = make_geo(cfg, run, stage, args)
             if not run.errors:

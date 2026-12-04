@@ -1,4 +1,7 @@
 Pillow>=10.1
 PyYAML>=6
 pyproj>=3.6
+numpy>=1.26
+laspy[lazrs]>=2.5
 pytest>=8
+ezdxf>=1.1

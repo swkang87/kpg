@@ -76,3 +76,31 @@ rtk:  # make-geo 사진별 정확도
 odx:  # odx-report
   expected_version: "3.8.7"  # 검토 기준 ODX 버전. 다르면 경고
   bias_warn_m: 0.5  # GPS 오차 평균(A) 또는 GPS 편향 추정값(B)이 이보다 크면 경고
+pointcloud:  # cross-sections: 횡단을 뽑을 점군
+  file: D:/ODX 비교/시험A/odm_georeferencing/odm_georeferenced_model.laz  # LAS/LAZ 또는 텍스트(E N H [분류])
+  crs: null  # 필수. 점군의 수평 좌표계. ODX 결과는 WGS84 UTM(부산 EPSG:32652), PIX4Dmatic은 프로젝트 좌표계
+  classes: null  # 필수. 사용할 분류 번호 목록(지면은 보통 [2]) 또는 all
+centerline:  # cross-sections: 중심선 꼭짓점 CSV
+  file: D:/현장 자료/시험현장1/중심선.csv
+  has_header: true
+  columns: {x_north: X, y_east: Y}  # 측량표와 같이 X=북, Y=동
+sections:  # cross-sections
+  start_station_m: 0  # 중심선 첫 꼭짓점의 측점 거리(m)
+  interval_m: null  # 필수. 측점 간격(m), 예: 20
+  left_m: null  # 필수. 중심선 왼쪽 폭(m)
+  right_m: null  # 필수. 중심선 오른쪽 폭(m)
+  station_base_m: 20  # 측점 번호 하나의 길이. No.3+10 = 70 m
+  include_ends: true  # 중심선 시작점과 끝점에도 횡단을 낸다
+  extra_stations_m: []  # 추가로 낼 측점 거리(m) 목록
+  band_m: 0.15  # 횡단선 양쪽으로 이 거리 안의 점을 쓴다
+  step_m: 0.05  # 거리 칸 크기
+  statistic: median  # 칸의 대표 높이: median, min, mean
+  min_points_per_bin: 1  # 이보다 점이 적은 칸은 버린다
+  max_gap_m: 0.5  # 이보다 넓게 비면 지반선을 끊는다
+  simplify_m: 0.01  # 도면용 선 단순화 허용차. 0이면 단순화하지 않는다
+  min_coverage: 0.8  # 점이 있는 칸의 비율이 이보다 낮으면 경고
+  dxf_points: true  # 띠 안의 원래 점도 KPG_POINTS 레이어에 그린다
+  rows_per_column: 10  # 한 열에 쌓는 횡단 수
+  text_height_m: 0.3  # 글자 높이(도면 단위 m)
+  vertical_exaggeration: 1  # 높이 과장 배율
+  offset_tick_m: 5  # 거리 눈금 간격
