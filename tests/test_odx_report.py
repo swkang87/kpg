@@ -1,5 +1,6 @@
 # odx-report: ODX 3.8.7이 남기는 파일 형식(소스에서 확인)을 합성해 검수 결과를 시험한다.
 import json
+from math import cos, sin
 
 import pytest
 
@@ -9,7 +10,17 @@ from test_verify_ab import ab, build  # noqa: F401  (fixture)
 W, H = 128, 96   # 합성 사진 크기
 
 
-def odx_outputs(project, force_gps=False, bias_h=0.0, gps_mean_h=0.0, updated=2):
+CAMERA = "v2 dji m4e 128 96 brown 0.85"
+PHOTO_HEIGHT = 89.0
+
+
+def tilted(bias_h, angle=0.05, scale=1.0002):
+    """실제 B 처리에서 나온 것처럼 회전이 섞인 편향. 사진 위치(기준점 바로 위 89 m)에서의 실제 이동은 높이 bias_h뿐이다."""
+    return dict(rotation=[angle, 0, 0], scale=scale,
+                translation=[0.0, scale * PHOTO_HEIGHT * sin(angle), PHOTO_HEIGHT - scale * PHOTO_HEIGHT * cos(angle) + bias_h])
+
+
+def odx_outputs(project, force_gps=False, bias_h=0.0, gps_mean_h=0.0, updated=2, bias=None):
     """ODX가 처리를 끝낸 뒤 남기는 파일을 프로젝트 폴더에 만든다."""
     lines = (project / "gcp_list.txt").read_text(encoding="utf-8").splitlines()[1:]
     points = {}
@@ -20,14 +31,23 @@ def odx_outputs(project, force_gps=False, bias_h=0.0, gps_mean_h=0.0, updated=2)
                startTime="2026-12-07T09:00:00", endTime="2026-12-07T09:05:21",
                options=dict(force_gps=force_gps, use_exif=False, gps_accuracy=3, gcp=str(project / "gcp_list.txt"),
                             geo=str(project / "geo.txt"), pc_quality="high", feature_quality="high", pc_classify=True),
-               stages=[dict(name="dataset", totalTime=1.5, messages=[
+               # 실제 log.json은 단계마다 시작 시각만 있고, 마지막 단계에만 endTime·totalTime이 있다.
+               stages=[dict(name="dataset", startTime="2026-12-07T09:00:01.500000", messages=[
                    dict(message="Found image geolocation file", type="info"),
                    dict(message=f"Updated {updated} image positions", type="info"),
                    dict(message="Found 2 usable images", type="info")]),
-                   dict(name="opensfm", totalTime=300, messages=[])])
+                   dict(name="opensfm", startTime="2026-12-07T09:00:03", messages=[]),
+                   dict(name="odm_postprocess", startTime="2026-12-07T09:05:20.750000",
+                        endTime="2026-12-07T09:05:21", totalTime=0.25, messages=[])])
     (project / "log.json").write_text(json.dumps(log), encoding="utf-8")
     osfm = project / "opensfm"
     (osfm / "stats").mkdir(parents=True)
+    # ODX가 실제로 쓴 사진 위치. 모든 사진을 기준점 바로 위에 둔다.
+    (osfm / "exif").mkdir()
+    (osfm / "reference_lla.json").write_text(json.dumps(dict(latitude=35.19, longitude=128.9, altitude=0.0)), encoding="utf-8")
+    for image in sorted({image for obs in points.values() for image, _, _ in obs}):
+        (osfm / "exif" / f"{image}.exif").write_text(json.dumps(dict(
+            camera=CAMERA, gps=dict(latitude=35.19, longitude=128.9, altitude=PHOTO_HEIGHT))), encoding="utf-8")
     config = ["bundle_use_gcp: yes"] + (["bundle_compensate_gps_bias: yes"] if force_gps else ["bundle_use_gps: no"])
     (osfm / "config.yaml").write_text("\n".join(config), encoding="utf-8")
     gcps = dict(crs="WGS84", points=[
@@ -45,8 +65,7 @@ def odx_outputs(project, force_gps=False, bias_h=0.0, gps_mean_h=0.0, updated=2)
         gcp_errors=dict(details=details),
         gps_errors=dict(mean=dict(x=0.01, y=-0.02, z=gps_mean_h), std=dict(x=0.01, y=0.01, z=0.02),
                         error=dict(x=0.02, y=0.02, z=abs(gps_mean_h) + 0.02), average_error=0.05),
-        camera_errors={"v2 dji m4e 128 96 brown 0.85": dict(
-            bias=dict(rotation=[0, 0, 0], translation=[0.0, 0.0, bias_h], scale=1.0))},
+        camera_errors={CAMERA: dict(bias=bias or dict(rotation=[0, 0, 0], translation=[0.0, 0.0, bias_h], scale=1.0))},
         reconstruction_statistics=dict(components=1, initial_shots_count=2, reconstructed_shots_count=2,
                                        reconstructed_points_count=1000))
     (osfm / "stats" / "stats.json").write_text(json.dumps(stats, ensure_ascii=False), encoding="utf-8")
@@ -66,6 +85,9 @@ def test_report_a(verified):
     report = json.loads((out / "odx_report.json").read_text(encoding="utf-8"))
     assert report["test"] == "A" and report["log"]["total_time_s"] == 321.5
     assert (report["log"]["updated_positions"], report["log"]["usable_images"]) == (2, 2)
+    # 단계별 시간은 다음 단계의 시작 시각과의 차다. 마지막 단계는 로그에 적힌 값을 쓴다.
+    assert [(s["name"], s["seconds"]) for s in report["log"]["stages"]] == [
+        ("dataset", 1.5), ("opensfm", 317.75), ("odm_postprocess", 0.25)]
     assert report["opensfm_config"]["bundle_use_gps"] is False
     check = report["results"]["check"]
     assert (check["points"], check["rmse_horizontal_m"], check["rmse_h_m"], check["rmse_3d_m"]) == (1, 0.05, 0.12, 0.13)
@@ -87,6 +109,67 @@ def test_report_b_shows_hidden_height_bias(verified):
     assert report["test"] == "B" and report["opensfm_config"]["bundle_compensate_gps_bias"] is True
     rows = [r for r in csv_rows(out / "diagnostics.csv") if r["code"] == "gps_bias"]
     assert len(rows) == 1 and "-27.900" in rows[0]["message"]
+    assert report["results"]["gps_bias"][CAMERA]["shift_at_photos_m"] == [0.0, 0.0, -27.9]
+
+
+def test_report_b_reads_bias_at_the_photos_not_its_translation_part(verified):
+    # 실제 B 처리(사진 4장 한 줄): 편향의 이동 성분은 북 4.5 m였지만 사진 위치는 3 mm도 움직이지 않았다.
+    site, a, b, run = verified
+    odx_outputs(b, force_gps=True, bias=tilted(0.0))
+    out = site.run("odx-report", "--project", b, "--verified", run)
+    report = json.loads((out / "odx_report.json").read_text(encoding="utf-8"))
+    bias = report["results"]["gps_bias"][CAMERA]
+    assert bias["translation"][1] == pytest.approx(4.449, abs=0.001)
+    assert bias["shift_at_photos_m"] == pytest.approx([0, 0, 0], abs=1e-4)
+    assert not [r for r in csv_rows(out / "diagnostics.csv") if r["level"] == "WARNING"]
+
+    stats_path = b / "opensfm" / "stats" / "stats.json"
+    stats = json.loads(stats_path.read_text(encoding="utf-8"))
+    stats["camera_errors"][CAMERA]["bias"] = tilted(-27.9)
+    stats_path.write_text(json.dumps(stats), encoding="utf-8")
+    out = site.run("odx-report", "--project", b, "--verified", run)
+    rows = [r for r in csv_rows(out / "diagnostics.csv") if r["level"] == "WARNING"]
+    assert [r["code"] for r in rows] == ["gps_bias"] and "상 -27.900 m" in rows[0]["message"]
+
+    # 사진 위치를 못 읽으면 이동 성분을 그대로 쓰되, 그렇다고 알린다.
+    (b / "opensfm" / "reference_lla.json").unlink()
+    out = site.run("odx-report", "--project", b, "--verified", run)
+    assert {r["code"] for r in csv_rows(out / "diagnostics.csv") if r["level"] == "WARNING"} == {"gps_bias", "bias_center"}
+
+
+def test_report_pair_must_differ_only_in_force_gps(verified):
+    site, a, b, run = verified
+    odx_outputs(a)
+    odx_outputs(b, force_gps=True)
+
+    def errors(*extra, ok=False):
+        out = site.run("odx-report", "--project", b, "--verified", run, *extra, ok=ok)
+        return {r["code"]: r["message"] for r in csv_rows(out / "diagnostics.csv") if r["level"] == "ERROR"}, out
+
+    found, out = errors("--pair", a, ok=True)                   # 실제 로그처럼 name·project_path만 다르다
+    assert not found
+    assert json.loads((out / "odx_report.json").read_text(encoding="utf-8"))["log"]["pair"]["options_differ"] == []
+
+    def edit(project, **changes):
+        log = json.loads((project / "log.json").read_text(encoding="utf-8"))
+        log["options"].update(changes)
+        (project / "log.json").write_text(json.dumps(log), encoding="utf-8")
+
+    edit(a, smrf_window=18.0, name="시험A", project_path="/datasets/시험A", max_concurrency=4)
+    edit(b, smrf_window=9.0, name="시험B", project_path="/datasets/시험B", max_concurrency=16)
+    found, _ = errors("--pair", a)
+    assert set(found) == {"pair_options"} and "smrf_window(이 처리 9.0, 짝 18.0)" in found["pair_options"]
+    assert "max_concurrency" not in found["pair_options"]       # 결과를 바꾸지 않는 값은 달라도 된다
+    edit(b, smrf_window=18.0)
+    edit(a, force_gps=True)
+    assert set(errors("--pair", a)[0]) == {"pair_same_test"}
+    edit(a, force_gps=False)
+    log = json.loads((a / "log.json").read_text(encoding="utf-8"))
+    log.update(version="3.8.8", images=3)
+    (a / "log.json").write_text(json.dumps(log), encoding="utf-8")
+    found, _ = errors("--pair", a)
+    assert set(found) == {"pair_differs"}
+    assert "--pair" in (site.run("odx-report", "--project", b, "--pair", b, ok=False) / "diagnostics.csv").read_text(encoding="utf-8")
 
 
 def test_report_quality_follows_config_and_warns_without_classes(verified):

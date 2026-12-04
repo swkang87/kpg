@@ -34,6 +34,8 @@ def main(argv=None):
         elif name == "odx-report":
             cmd.add_argument("--project", type=Path, required=True, help="ODX 처리가 끝난 프로젝트 폴더")
             cmd.add_argument("--verified", type=Path, help="이 입력을 확인한 verify-ab 성공 실행 폴더")
+            cmd.add_argument("--pair", type=Path, help="짝이 되는 시험(A면 B, B면 A)의 ODX 프로젝트 폴더. "
+                                                       "두 처리의 옵션이 force-gps 말고 같은지 대조한다")
         elif name == "compare-sections":
             cmd.add_argument("--run", action="append", metavar="이름=폴더",
                              help="비교할 cross-sections 실행 폴더와 그 이름(영문). 두 번 이상 쓴다. 첫 번째가 기준")

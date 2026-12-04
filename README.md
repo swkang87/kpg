@@ -160,7 +160,7 @@ foreach ($projectDir in $projects) {
 **횡단 비교를 위한 점군 옵션**(ODX `modules/config.py`에서 확인한 기본값)
 
 - `--pc-classify`는 기본이 꺼짐이다. 켜야 결과 점군(`odm_georeferencing/odm_georeferenced_model.laz`)에 지면 분류가 들어가 `cross-sections`에서 `classes: [2]`를 쓸 수 있다. 처음부터 켜고 처리해야 다시 처리하지 않는다. `--dtm`을 주면 자동으로 켜진다.
-- 지면 분류는 SMRF 방식이고 기본값은 `--smrf-slope 0.15`, `--smrf-threshold 0.5`(m), `--smrf-window 18`(m), `--smrf-scalar 1.25`다. **이 기본값이 경계석, 측구 벽, 1:1.5 법면을 지면으로 남기는지는 확인하지 못했다.** 첫 실제 점군에서 `classes: all`과 `classes: [2]`로 `cross-sections`를 각각 실행하고 `compare-sections`로 겹쳐 보면, 분류가 깎아 낸 곳이 바로 보인다. 깎였다면 `all`로 비교하거나 SMRF 값을 조정한다.
+- 지면 분류는 SMRF 방식이고 기본값은 `--smrf-slope 0.15`, `--smrf-threshold 0.5`(m), `--smrf-window 18`(m), `--smrf-scalar 1.25`다. 실제 M4E 4장 점군에서는 이 기본값으로 높이 1 m쯤의 비탈과 0.4 m 단차가 지면으로 남았고 주차된 차량은 빠졌다. **경계석과 측구 벽을 지면으로 남기는지는 아직 확인하지 못했다.** 첫 본 처리 점군에서 `classes: all`과 `classes: [2]`로 `cross-sections`를 각각 실행하고 `compare-sections`로 겹쳐 보면, 분류가 깎아 낸 곳이 바로 보인다. 깎였다면 `all`로 비교하거나 SMRF 값을 조정한다.
 - `--pc-quality`는 기본이 `medium`이고 한 단계 올릴 때마다 처리 시간이 약 4배가 된다(`ultra`, `high`, `medium`, `low`, `lowest`). `--feature-quality`는 기본이 `high`다. 경계석처럼 작은 형상은 점군 밀도에 좌우되므로 **판정용 처리는 `--pc-quality high`로 정했다**(2026-12-04). `odx-report`는 로그의 두 값이 설정 `odx.expected_pc_quality`, `odx.expected_feature_quality`(기본 둘 다 `high`)와 다르면 오류로 알린다. 흐름만 확인하는 연습 처리를 `medium`으로 했다면 그 실행의 설정에서 기대값을 `medium`으로 바꾼다.
 - `--pc-filter`(기본 5), `--pc-sample`(기본 0)은 기본값 그대로 둔다.
 
@@ -171,30 +171,55 @@ ODX 3.8.7 검토 커밋은 `3730775b092ff9e5753a0ffb1829e81a2b077c65`다. 설치
 - 두 실행 로그에서 `Updated … image positions`와 `Found … usable images`가 모두 확정 목록 수와 같은지 확인한다. 하나라도 빠지면 원본 위치와 geo 위치가 섞일 수 있다. `Forcing GPS DOP to … for all images`가 있으면 전역 정확도가 사진별 값을 덮어쓴 실행이다. 기존 `images.json`을 불러온 흔적, 위치 갱신 단계 생략, 전 실행의 `opensfm` 산출물이 보이면 새 프로젝트에서 다시 시작한다. 검사점만 남으면 데이터셋 단계가 `force-gps`를 켤 수 있다. [stages/dataset.py](https://github.com/WebODM/ODX/blob/3730775b092ff9e5753a0ffb1829e81a2b077c65/stages/dataset.py) · [modules/config.py](https://github.com/WebODM/ODX/blob/3730775b092ff9e5753a0ffb1829e81a2b077c65/modules/config.py)
 - 다음 묶음에서 `opensfm/config.yaml`의 실효 설정과 `opensfm/ground_control_points.json`의 점별 역할·관측 수를 진단표와 맞춘다. A는 `bundle_use_gcp` 활성과 `bundle_use_gps` 비활성, B는 GCP와 GPS 위치 제약 및 `bundle_compensate_gps_bias` 동작을 기록한다. [modules/osfm.py](https://github.com/WebODM/ODX/blob/3730775b092ff9e5753a0ffb1829e81a2b077c65/modules/osfm.py)
 
-## ODX 결과 검수 (`odx-report`)
+### 실제 ODX로 확인한 것 (2026-12-04, 도커판 `webodm/odx` 3.8.7)
 
-ODX 처리가 끝난 프로젝트 폴더 하나를 읽어 비교시험에 필요한 값을 뽑는다. A와 B에 각각 실행한다.
+Linux의 도커에서 `webodm/odx:latest`(다이제스트 `sha256:f3f70cd9…5c949`, 로그의 버전 3.8.7)를 직접 돌려 확인했다. 사무실의 설치 방식(도커, WebODM 화면)과 Windows에서는 아직 확인하지 않았다.
+
+실행한 명령은 아래와 같다. 프로젝트 폴더 바로 아래의 `gcp_list.txt`와 `geo.txt`는 ODX가 스스로 찾으므로 `--gcp`, `--geo`를 주지 않아도 된다(로그의 `gcp`, `geo` 옵션은 `None`으로 남는다). 한글 폴더명과 공백이 든 경로도 통과했다.
 
 ```powershell
-& $py -m kpg odx-report --config $cfg --project "D:\ODX 비교\시험A" --verified "verify-ab 성공 실행 폴더"
+docker run --rm -v "D:\ODX 비교:/datasets" webodm/odx --project-path /datasets 시험A --pc-quality high --pc-classify
+docker run --rm -v "D:\ODX 비교:/datasets" webodm/odx --project-path /datasets 시험B --pc-quality high --pc-classify --force-gps
+```
+
+- **도커 이미지에는 버전 꼬리표가 없다**(`latest`, `gpu` 등뿐). `docker pull`을 다시 하면 버전이 바뀔 수 있으므로 비교시험 중에는 다시 받지 않고, `docker images --digests webodm/odx`로 다이제스트를 적어 둔다. `odx-report`는 로그의 버전이 3.8.7이 아니면 경고한다.
+- **KPG 전체 흐름 통과**: 실제 M4E 사진 4장으로 `make-geo` → `make-gcp`(`pixel_offset -0.5`) → `verify-ab` → ODX A/B → `odx-report --verified --pair`가 오류 없이 끝났다. 측량 좌표(EPSG:5187)에 일부러 넣은 검사점 오차(동 +0.05, 북 -0.03, 높이 +0.10 m)가 `point_errors.csv`에 -0.049, +0.033, -0.100으로 나왔다. 오차의 정의(결과 - 측량)와 축, 좌표계 변환이 맞다는 뜻이다. 기준점과 마킹은 정렬 결과에서 거꾸로 만든 것이라 **정확도 수치 자체는 의미가 없다.**
+- **`geo.txt`**: 로그에 `Updated 4 image positions`가 찍히고, ODX가 쓴 사진 위치(`images.json`)의 정확도가 KPG가 준 값(0.01 m)으로 바뀌었다. `nan nan nan`(자세 없음)도 그대로 읽는다. `geo.txt`가 없으면 ODX는 사진 XMP의 `RtkStd*`를 스스로 읽어 **2배**로 쓴다(이 사진에서는 수평 0.0049, 수직 0.0124 m).
+- **`gcp_list.txt`의 픽셀 기준**: 맨 위 왼쪽 픽셀의 **중심**이 (0, 0)이다. 이 기준으로 만든 마킹은 GCP 재투영 잔차 평균이 0.00 px였다.
+- **B 시험의 편향 보정**: 사진 높이에 일부러 25 m를 더한 `geo.txt`로 처리하니 A에서는 `gps_offset` 경고(상 -25.15 m), B에서는 `gps_bias` 경고(상 -25.16 m)로 드러났고 B의 검사점 오차는 A와 같았다. 높이 기준 오류가 B에서 숨는다는 예상 그대로다.
+- **지면 분류는 두 단계**다. 첫 단계 SMRF가 지면(2)을 정하고, 둘째 단계 OpenPointClass는 **지면이 아닌 점만** 건물·식생·차량으로 다시 나눈다(`pcclassify -u -s 2,64`). 둘째 단계는 처리 중에 GitHub에서 모델 파일을 내려받는데, 인터넷이 막혀 있으면 경고만 남기고 건너뛴다. 지면(2)은 바뀌지 않으므로 `classes: [2]` 횡단에는 영향이 없다.
+- **결과 점군**(`odm_georeferencing/odm_georeferenced_model.laz`)은 LAS 1.4(점 형식 7), WGS84 UTM 52N이고 `cross-sections`가 그대로 읽는다. 주차된 차량은 SMRF가 지면에서 빼 주었다.
+- **`--pc-quality`에 따른 차이**(M4E 4장 한 줄, 고도 약 44 m): `high`는 1 m²에 약 270점, `ultra`는 약 1,000점(3.7배)이고 점군 생성 시간은 76초에서 302초로 4배였다. 다만 사진이 4장뿐이고 횡단 위치가 촬영선에서 34 m 떨어진 가장자리라, 같은 사진을 두 번 처리한 지반선끼리도 3~10 cm 달랐다. **경계석이 살아나는지는 이 자료로 판단할 수 없다.** 본 처리에서 `high` 결과를 본 뒤, 필요하면 같은 입력을 `ultra`로 한 번 더 처리해 `compare-sections`로 겹쳐 본다.
+- **처리시간 기록**: `log.json`의 단계에는 시작 시각만 있다(마지막 단계만 `totalTime`). `odx-report`는 다음 단계 시작 시각과의 차로 단계별 시간을 낸다. 같은 값이 프로젝트 폴더의 `benchmark.txt`에도 있다.
+
+## ODX 결과 검수 (`odx-report`)
+
+ODX 처리가 끝난 프로젝트 폴더 하나를 읽어 비교시험에 필요한 값을 뽑는다. A와 B에 각각 실행한다. `--pair`에 짝이 되는 시험의 프로젝트 폴더를 주면 두 처리의 ODX 옵션이 `force-gps` 말고 같은지도 대조한다.
+
+```powershell
+& $py -m kpg odx-report --config $cfg --project "D:\ODX 비교\시험A" --verified "verify-ab 성공 실행 폴더" --pair "D:\ODX 비교\시험B"
+& $py -m kpg odx-report --config $cfg --project "D:\ODX 비교\시험B" --verified "verify-ab 성공 실행 폴더" --pair "D:\ODX 비교\시험A"
 ```
 
 | 읽는 파일 | 확인하는 것 |
 |---|---|
-| `log.json` | ODX 버전, 성공 여부, 처리시간, `force_gps`·`use_exif` 옵션, `Updated … image positions` 수 = `Found … usable images` 수, 전역 GPS 정확도 덮어쓰기, `images.json` 재사용, 검사점만 남아 force-gps가 켜진 경우 |
+| `log.json` | ODX 버전, 성공 여부, 전체·단계별 처리시간, `force_gps`·`use_exif` 옵션, `Updated … image positions` 수 = `Found … usable images` 수, 전역 GPS 정확도 덮어쓰기, `images.json` 재사용, 검사점만 남아 force-gps가 켜진 경우. 옵션 89개 전체를 `odx_report.json`에 남긴다 |
+| 짝 시험의 `log.json`(`--pair`) | 엔진·버전·사진 수가 같은지, 한쪽만 `force_gps`인지, 그 밖의 옵션이 모두 같은지. 프로젝트 이름·경로, `end_with`, `rerun*`, `max_concurrency`처럼 결과를 바꾸지 않는 값은 달라도 된다 |
 | `opensfm/config.yaml` | A: `bundle_use_gcp` 켬·`bundle_use_gps` 끔, B: GCP·GPS 제약과 `bundle_compensate_gps_bias` 켬 |
 | `opensfm/ground_control_points.json` | ODX가 읽은 점 역할·관측 수 = `gcp_list.txt` |
 | `opensfm/stats/stats.json` | 점별 오차(동·북·높이), 마킹 재투영 잔차, GPS 오차, **GPS 편향 추정값** |
+| `opensfm/exif/*.exif`, `opensfm/reference_lla.json` | ODX가 쓴 사진 위치의 평균. 편향 추정값을 사진 위치에서의 실제 이동량으로 바꾸는 데 쓴다 |
 
 산출물은 `odx_report.json`(전체 값), `point_errors.csv`(점별 오차), `mark_residuals.csv`(관측별 재투영 잔차 픽셀)다. 시험을 무효로 만드는 문제는 오류로 기록하고 종료 코드 1을 돌려주지만 보고서는 남긴다.
 
 읽는 법
 - **검사점 RMSE**가 독립 정확도다. 오차는 (ODX가 삼각측량한 위치 − 측량 위치)이며 국소 동·북·상 방향의 m다.
-- **높이 기준 오류 찾기**: A에서는 `gps_offset` 경고(사진 위치와 GCP 기준 결과의 일정한 차이)로, B에서는 `gps_bias` 경고(ODX가 추정해 보정한 편향)로 나타난다. B는 편향을 흡수하므로 검사점 오차만 보면 정상처럼 보일 수 있다. 경고 기준은 `odx.bias_warn_m`(기본 0.5 m)이다.
-- **반 픽셀 원점**: 같은 입력을 `marks.pixel_offset_x/y` 0과 −0.5로 각각 처리해 `gcp.mean_residual_x_px`, `mean_residual_y_px`가 0에 가까운 쪽을 고른다.
+- **높이 기준 오류 찾기**: A에서는 `gps_offset` 경고(결과 - 사진 위치의 평균)로, B에서는 `gps_bias` 경고(ODX가 편향 보정으로 사진 위치를 옮긴 양)로 나타난다. 둘 다 **상이 음수면 사진 높이가 GCP 기준보다 높았다**는 뜻이다. B는 편향을 흡수하므로 검사점 오차만 보면 정상처럼 보일 수 있다. 경고 기준은 `odx.bias_warn_m`(기본 0.5 m)이다.
+- **B의 편향은 사진 위치에서의 이동량으로 읽는다**: ODX가 추정하는 편향은 회전·축척·이동을 함께 가진 변환이라, `stats.json`의 이동 성분(`translation`)만 읽으면 작은 회전이 사진 높이만큼의 팔 길이로 섞인다. 실제 처리에서 이동 성분은 북 4.5 m였지만 사진 위치는 3 mm도 움직이지 않은 경우가 있었다. `odx-report`는 사진 위치 평균에 그 변환을 적용해 실제 이동량(`gps_bias.…shift_at_photos_m`)을 내고 그 값으로 경고한다. 원래 값(`rotation`, `translation`, `scale`)도 `odx_report.json`에 남긴다.
+- **반 픽셀 원점**: 같은 입력을 `marks.pixel_offset_x/y` 0과 -0.5로 각각 처리해 **검사점** 쪽 `check.mean_residual_x_px`, `mean_residual_y_px`가 0에 가까운 쪽을 고른다. GCP 쪽 평균은 번들조정이 흡수해서 판정에 쓸 수 없다. 실제 엔진에서 모든 마킹을 +0.5 px 밀어 처리하니 GCP 평균은 -0.05, -0.07 px에 그쳤고 검사점 평균은 -0.27, -0.68 px(밀지 않으면 0.01 px)로 드러났다. 검사점 평균이 x·y 모두 음수 쪽으로 약 반 픽셀이면 `pixel_offset`을 -0.5로 한다. 검사점 마킹 수가 적으면 평균이 흔들리므로 마킹 40개 안팎은 있어야 한다. 반 픽셀은 M4E 고도 44 m에서 지상 약 6 mm다.
 - `--verified`를 주면 사용 사진 수, 점 수, `gcp_list.txt`·`geo.txt` 해시가 `verify-ab`로 확인한 입력과 같은지도 대조한다.
 
-**확인 필요**: 파일 형식은 ODX 3.8.7(커밋 `3730775b`)과 그 OpenSfM(`c303f195`) 소스를 읽고 맞췄다. 실제 설치판의 처리 결과로는 아직 대조하지 못했다. 첫 실제 처리 결과가 나오면 `log.json`과 `opensfm/stats/stats.json`으로 먼저 확인한다. WebODM으로 실행하면 프로젝트 폴더가 WebODM 자료 폴더 안에 있으므로 위치를 따로 확인한다.
+**확인한 것과 남은 것**: 파일 형식은 ODX 3.8.7(커밋 `3730775b`)과 그 OpenSfM(`c303f195`) 소스로 맞췄고, 2026-12-04에 도커판 3.8.7의 실제 처리 결과(공개 예제 사진 77장의 A·B, M4E 4장의 A·B)로 대조했다. 남은 것은 사무실 설치판과 Windows다. WebODM 화면으로 실행하면 프로젝트 폴더가 WebODM 자료 폴더 안에 있으므로 위치를 따로 확인한다. 실제 기준점·마킹으로 낸 정확도는 다음 주 자료가 와야 나온다.
 
 ## 횡단 추출 (`cross-sections`)
 
@@ -252,7 +277,7 @@ ODX 처리가 끝난 프로젝트 폴더 하나를 읽어 비교시험에 필요
 
 3천만 점에 실측점 819개를 대조해도 처리 시간은 8초 정도였다(Linux 합성 자료).
 
-**확인 필요**: 합성 점군으로만 시험했다. 실제 ODX·PIX4Dmatic 점군의 밀도와 분류 상태에 맞춰 `band_m`, `step_m`, `classes`를 조정해야 한다. 실측 대조의 `guard_m`, `radius_m`, `break_m`, `planar_m`도 실제 점군의 잡음과 모서리가 뭉개지는 폭을 보고 조정한다. 꺾임선이 중심선과 나란하지 않은 곳(횡단 구조물 등)의 실측점은 좌우로 나눠도 면이 섞이므로 `roughness_m`이 크게 나온다. 수직면(경계석 옆면, 측구 벽)에는 점이 거의 없어 그 구간은 위아래 점을 잇는 선으로 그려진다. ZWCAD에서 DXF를 여는 것은 아직 확인하지 못했다(독립 DXF 판독기 ezdxf로는 확인).
+**확인 필요**: 실제 ODX 점군(M4E 4장, LAS 1.4, UTM 52N, 분류 있음)으로 읽기·좌표 변환·분류 선택·`compare-sections`까지 통과했다(2026-12-04). 실측 대조는 합성 점군으로만 시험했다. 실제 ODX·PIX4Dmatic 점군의 밀도와 분류 상태에 맞춰 `band_m`, `step_m`, `classes`를 조정해야 한다. 실측 대조의 `guard_m`, `radius_m`, `break_m`, `planar_m`도 실제 점군의 잡음과 모서리가 뭉개지는 폭을 보고 조정한다. 꺾임선이 중심선과 나란하지 않은 곳(횡단 구조물 등)의 실측점은 좌우로 나눠도 면이 섞이므로 `roughness_m`이 크게 나온다. 수직면(경계석 옆면, 측구 벽)에는 점이 거의 없어 그 구간은 위아래 점을 잇는 선으로 그려진다. ZWCAD에서 DXF를 여는 것은 아직 확인하지 못했다(독립 DXF 판독기 ezdxf로는 확인).
 
 ## 여러 점군의 횡단 비교 (`compare-sections`)
 
@@ -308,7 +333,7 @@ $runs = Get-ChildItem "$demo\결과\cross-sections" | Sort-Object Name
 
 ## 검증 결과와 현장 인계
 
-**실행 결과**는 Linux x86_64, Python 3.13.18, pytest 9.1.1에서 `144 passed`다(2026-12-04). 이 실행에서 사용한 버전은 Pillow 13.0.0, pyproj 3.8.0(PROJ 9.8.1), PyYAML 6.0.3, numpy 2.5.3, laspy 2.7.0, ezdxf 1.4.5다.
+**실행 결과**는 Linux x86_64, Python 3.13.18, pytest 9.1.1에서 `146 passed`다(2026-12-04). 이 실행에서 사용한 버전은 Pillow 13.0.0, pyproj 3.8.0(PROJ 9.8.1), PyYAML 6.0.3, numpy 2.5.3, laspy 2.7.0, ezdxf 1.4.5다.
 
 **Linux 합성 검증**에는 실제 JPEG에 삽입한 APP1 XMP와 EXIF GPS, 한글·공백 경로에서의 세 CLI, CP949·BOM, 독립 점 좌표와 축 반전, 점 충돌·제외 후 마킹 소실, 원본 해시, 로컬 텍스트·GTX·GeoTIFF, 두 RTK 정책과 실패 재실행을 포함한다. 테스트는 임시 폴더에 자료를 만들고 오프라인에서 실행한다. ODX 파서의 9열 계약은 작성한 파일을 독립적으로 분해해 자세 결측, 0.02/0.03 m 정확도, 역투영 위치·높이를 확인한다.
 

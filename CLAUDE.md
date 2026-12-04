@@ -35,17 +35,17 @@
 ## 4. 현재 상태
 
 - KPG 0.1.0: `inspect-photos`, `make-gcp`, `make-geo`, `verify-ab`, `odx-report`, `cross-sections`, `compare-sections` 일곱 명령이 구현돼 있다.
-- `cross-sections`(4단계 1차): 중심선 CSV + 측점 간격 + 좌우 폭으로 점군에서 횡단 지반선을 뽑아 DXF(R12)·CSV로 낸다. 합성 점군으로만 시험했다. ZWCAD 열기 확인, 실제 점군 조정이 남았다.
+- `cross-sections`(4단계 1차): 중심선 CSV + 측점 간격 + 좌우 폭으로 점군에서 횡단 지반선을 뽑아 DXF(R12)·CSV로 낸다. 실제 ODX 점군(M4E 4장)으로 읽기·좌표 변환·분류 선택까지 통과했다(9절). 실측 대조는 합성 점군으로만 시험했다. ZWCAD 열기 확인, 실제 점군 조정이 남았다.
 - 실측 횡단 대조(`measured.file`, 2026-12-04): GPS 측량 좌표 CSV(점명, X=북, Y=동, H)를 그대로 받아 실측점별 높이 차(점군 − 실측)와 단차 차이를 낸다(`measured_compare.csv`, `measured_steps.csv`, `measured_summary.csv`, DXF 레이어 `KPG_MEASURED`). 실측점이 꺾임선 위에 있는 것을 전제로 **좌우 면을 따로 맞춘다**(`sections.find_sides` → `height_offset` → `resolve`). 주변 점 전체에 평면 하나를 맞추는 방식은 경계석·측구에서 단차의 절반만큼 틀려서 버렸다. 단차 위의 실측점은 **점군 전체의 치우침을 먼저 추정해 뺀 뒤** 가까운 면을 고른다(실측 높이에 그냥 가까운 면을 고르면 점군이 단차의 절반 넘게 밀렸을 때 단차 비교까지 틀린다). 실측점이 놓인 면이 평면으로 안 잡히면 값을 내지 않는다(중앙값 대체 없음). `guard_m`·`radius_m`·`break_m`·`planar_m`은 실제 점군으로 조정해야 한다.
 - 2026-12-04 독립 검토에서 나온 횡단 코드 결함 11건(면 고르기, 잘린 LAS 통과, 위치가 다른 실측 자료 통과, mm 반올림에 따른 측점 중복, 정수 설정값, nan, 틀 밖 점)을 고치고 검사를 추가했다. 면 고르기 규칙을 바꿀 때는 `tests/test_sections.py`의 `test_measured_does_not_report_a_neighbouring_facet`(드문 점군에서 옆 면 높이를 내지 않는지)를 기준으로 삼는다.
-- `compare-sections`(2026-12-04): 점군별 `cross-sections` 실행 폴더를 `--run 이름=폴더`로 받아 한 도면(`sections_compare.dxf`)과 한 표(`compare_summary.csv` 등)로 모은다. PIX4Dmatic·ODX A·ODX B를 실측과 나란히 놓고 보는 최종 판단표다. 합성 자료로만 시험했다.
+- `compare-sections`(2026-12-04): 점군별 `cross-sections` 실행 폴더를 `--run 이름=폴더`로 받아 한 도면(`sections_compare.dxf`)과 한 표(`compare_summary.csv` 등)로 모은다. PIX4Dmatic·ODX A·ODX B를 실측과 나란히 놓고 보는 최종 판단표다. 합성 자료와 실제 ODX 점군 2개(`high`, `ultra`)로 시험했다.
 - **ODX 결과 점군은 WGS84 UTM(부산 EPSG:32652)** 이다(GCP를 UTM으로 바꿔 처리, `modules/types.py`). 현장 좌표계와 비교하려면 변환이 필요하다.
-- `odx-report`(2·3단계 일부): ODX 처리 폴더에서 로그 대조, 실효 설정, 검사점 오차, 마킹 잔차, GPS 편향을 뽑는다. 형식은 ODX·OpenSfM 소스로 맞췄고 **실제 처리 결과로는 미검증**이다.
+- `odx-report`(2·3단계 일부): ODX 처리 폴더에서 로그 대조, 실효 설정, 검사점 오차, 마킹 잔차, GPS 편향을 뽑는다. `--pair`로 A/B 두 처리의 옵션이 `force-gps` 말고 같은지 대조한다. **2026-12-04 도커판 ODX 3.8.7을 직접 돌린 결과로 검증했다**(9절). 사무실 설치판과 Windows는 아직이다.
 - 연습용 자료: `examples/make_demo.py`가 합성 점군 2개(현장 좌표계, UTM+분류)·중심선·실측 CSV·설정을 만든다. 그 결과 DXF가 `examples/demo_output/`에 있다(ZWCAD 열기 확인용).
-- `python -m pytest -q` 결과: 144개 통과(실제 M4E 원본 검사 1개 포함).
+- `python -m pytest -q` 결과: 146개 통과(실제 M4E 원본 검사 1개 포함).
 - 작업 브랜치: `phase1-review-fixes`. 5절 필수·권장 항목(1~7) 모두 완료(2026-12-04). 남은 것은 실제 자료 검증과 ODX 단계. 재현 검사 파일 `tests/test_probe_review.py`는 모두 정식 검사로 옮기고 지웠다.
 - 2026-12-04: 실제 M4E 원본이 MPO 형식이라 모든 명령이 사진 읽기에서 실패하던 결함을 고쳤다(아래 8절).
-- 실제 M4E 원본 4장으로 `inspect-photos`만 확인했다. 마킹·측량표·지오이드, Windows 실기, ODX 설치판은 아직이다.
+- 실제 M4E 원본 4장으로 전체 흐름(입력 생성 → ODX A/B → 보고서 → 횡단)을 한 번 통과시켰다(9절). 이때 마킹과 측량표는 정렬 결과에서 거꾸로 만든 것이다. 실제 마킹·측량표·지오이드, Windows 실기, 사무실 ODX 설치판은 아직이다.
 
 ## 5. 바로 할 일 — 2026-12-02 검토에서 나온 수정사항
 
@@ -75,11 +75,11 @@
    - 처리 폴더에 `Thumbs.db`·`desktop.ini`가 생기면 폴더 대조가 실패한다. 오류 메시지에 이 가능성을 적어 준다.
    - README의 PowerShell 절차는 배포 폴더에서 실행해야 동작한다. 이 조건을 명시한다.
 
-### ODX 단계에서 확인할 것 — `odx-report`로 구현(2026-12-04), 실제 결과로 검증 필요
+### ODX 단계에서 확인할 것 — `odx-report`로 구현, 2026-12-04 실제 엔진으로 검증(9절)
 
-- **B 시험의 GPS 편향 보정**: `bundle_compensate_gps_bias`가 켜져 있으면 일정한 높이 기준 오류(예: 25 m)가 편향으로 흡수되어 B 결과가 정상처럼 보일 수 있다. 추정된 편향값을 반드시 기록한다.
-- **반 픽셀 원점**: 같은 입력으로 오프셋 0과 −0.5를 각각 처리해, GCP 재투영 잔차의 x·y 평균이 어느 쪽에서 0에 가까운지 비교한다.
-- **입력 반영 확인**: 로그의 `Updated … image positions` 수, `Found … usable images` 수, `selected_photos.txt` 행 수가 모두 같은지 대조한다.
+- ✅ **B 시험의 GPS 편향 보정**: 사진 높이에 25 m를 더해 처리하니 B의 검사점 오차는 A와 같았고 편향으로만 드러났다. 편향은 회전·축척이 섞인 변환이므로 이동 성분이 아니라 **사진 위치에서의 실제 이동량**(`shift_at_photos_m`)으로 읽는다.
+- ✅ **반 픽셀 원점**: ODX의 `gcp_list.txt`는 맨 위 왼쪽 픽셀의 중심이 (0, 0)이다. 어긋남은 **검사점** 마킹 잔차 평균에만 드러난다(GCP 쪽은 번들조정이 흡수). PIX4Dmatic Export marks가 어느 기준인지는 실제 파일로 확인해야 한다.
+- ✅ **입력 반영 확인**: `Updated … image positions`, `Found … usable images`가 실제 로그에 그 문구로 찍힌다.
 
 ## 6. 작업 원칙
 
@@ -108,3 +108,16 @@
   - 참고: 직하 촬영인데 `LRFTargetAbsAlt`(42.400)가 AbsoluteAltitude − `LRFTargetDistance`(89.038 − 42.846 = 46.192)와 약 3.8 m 다르다. 원인은 모른다.
 - **영상 조건**: `DewarpFlag=0`, `ImageSource="WideCamera"`, 카메라 모델 `M4E`, Orientation 1. 짐벌 Pitch −90, Roll +180.
 - **추가로 있는 태그**: `DewarpData`, `CalibratedFocalLength`, `LRFTarget*`, `UTCAtExposure`, `RtkDiffAge` 등. 지금은 진단표의 `unknown_dji_tags`에만 기록된다.
+
+## 9. 실제 ODX 실행 확인 결과 (2026-12-04, 도커판)
+
+클라우드 작업 환경의 도커에서 `webodm/odx:latest`(다이제스트 `sha256:f3f70cd9a0c4339eb5c52deb1e5d7e95d4988da69f92b6de3875d01067b5c949`, 버전 3.8.7)를 돌렸다. 도커 허브에 버전 꼬리표가 없으므로 다이제스트로 구분한다.
+
+- **실행**: `docker run --rm -v <상위폴더>:/datasets webodm/odx --project-path /datasets <프로젝트> [옵션]`. 프로젝트 폴더의 `images/`, `gcp_list.txt`, `geo.txt`를 스스로 찾는다. 한글 폴더명·공백 경로 통과(Linux).
+- **자료**: (가) 공개 예제 aukerman 77장(Sony, 일반 GPS). 정렬 결과의 점을 측량점으로, 그 점의 사진 투영을 마킹으로 써서 참값을 아는 GCP 6점·검사점 6점을 만들었다. (나) 저장소의 M4E 4장으로 KPG 전체 흐름(`make-geo` → `make-gcp` → `verify-ab` → ODX A/B → `odx-report --verified --pair`).
+- **부호와 축**: 검사점 측량 좌표에 넣은 오차 (동 +0.30, 북 -0.20, 높이 +0.50)가 `stats.json`에 (-0.302, +0.197, -0.519)로 나왔다. 오차 = 삼각측량 위치 - 측량 위치, 동·북·상.
+- **실제 파일 형식**: `config.yaml`에 A는 `bundle_use_gcp: true`·`bundle_use_gps: false`, B는 `bundle_use_gcp: true`·`bundle_compensate_gps_bias: true`. `stats.json`의 `annotated`는 `gcp_list.txt` 픽셀을 영상 크기로 나눈 값. `camera_errors.<카메라>.bias`는 A에도 있다(이동 0, 축척 1). `log.json` 단계에는 `startTime`만 있고 옵션은 89개.
+- **ODX가 사진에서 직접 읽는 것**: DJI XMP의 위경도·높이·자세, 그리고 `RtkStd*`의 2배를 사진별 정확도로 쓴다. `geo.txt`를 주면 위치와 정확도가 그 값으로 바뀐다.
+- **`--pc-classify`**: SMRF(지면 2) 다음에 OpenPointClass가 지면이 아닌 점만 다시 나눈다. 모델을 GitHub에서 내려받으며 실패해도 지면은 그대로다.
+- **M4E 4장 점군**(고도 44 m, 한 줄): `high` 약 270점/m², `ultra` 약 1,000점/m², 점군 생성 76초 → 302초. 횡단 위치가 촬영선에서 34 m 떨어진 가장자리여서 0.4 m 단차가 0.3~0.5 m 폭으로 뭉개졌고, 같은 사진의 두 처리끼리도 지반선이 3~10 cm 달랐다. **사진 4장으로는 경계석 재현 여부를 판단할 수 없다.** 본 처리 결과가 나오면 `guard_m`·`radius_m`을 그 점군의 뭉개짐 폭에 맞춘다.
+- **확인 도구**: `tools/odx_check/`(정렬 결과에서 참값을 아는 기준점·마킹·`geo.txt`를 만드는 `make_control.py`와 절차). ODX 버전이 바뀌면 이 절차로 다시 확인한다. 처리 결과물 자체는 작업 환경의 임시 폴더에 있어 남지 않는다.
