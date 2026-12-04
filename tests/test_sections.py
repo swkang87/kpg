@@ -320,7 +320,10 @@ def test_measured_height_uses_the_facet_on_each_side():
     assert curb["left_radius_m"] == 0.30
     # 한쪽에만 점이 있으면 그쪽 면을, 점이 모자라면 값을 내지 않는다.
     edge = probe_at(lambda u: 0.02 * u, 0.0, rng, keep=lambda u: u < 0)
-    assert edge["basis"] == "왼쪽" and abs(edge["dh_m"]) < 0.005 and "right_h_m" not in edge
+    assert edge["basis"] == "왼쪽만" and abs(edge["dh_m"]) < 0.005 and "right_h_m" not in edge
+    # 한쪽뿐인 데다 두 높이의 면이 섞여 있으면 높이를 내지 않는다.
+    mixed = probe_at(lambda u: np.where((u * 1000).astype(int) % 2 == 0, 0.0, 0.6), 0.0, rng, density=200, keep=lambda u: u < 0)
+    assert "dh_m" not in mixed and "불확실" in mixed["note"] and mixed["cloud_se_m"] > 0.02
     sparse = probe_at(lambda u: 0 * u, 0.0, rng, density=20)
     assert "dh_m" not in sparse and "10개 이상" in sparse["note"]
 
@@ -408,3 +411,28 @@ def test_compare_sections_rejects_bad_arguments(job, capsys):
     empty.mkdir()
     failed = compare(job, ("A", out), ("B", empty), ok=False)
     assert "성공한 cross-sections 실행 폴더가 아닙니다" in (failed / "diagnostics.csv").read_text(encoding="utf-8")
+
+
+def test_demo_data_runs_through_all_section_commands(tmp_path, capsys):
+    pytest.importorskip("laspy")
+    import importlib.util
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location("make_demo", Path(__file__).resolve().parents[1] / "examples" / "make_demo.py")
+    demo = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(demo)
+    base = tmp_path / "KPG 연습"
+    demo.main(base, density=400)
+    with pytest.raises(SystemExit):
+        demo.main(base)                                   # 비어 있지 않은 폴더에는 쓰지 않는다
+    runs = []
+    for name in ("가", "나"):
+        assert main(["cross-sections", "--config", str(base / f"설정_{name}.yaml")]) == 0
+        runs.append(sorted((base / "결과" / "cross-sections").iterdir())[-1])
+    assert main(["compare-sections", "--config", str(base / "설정_가.yaml"),
+                 "--run", f"PIX4D={runs[0]}", "--run", f"ODX={runs[1]}"]) == 0
+    out = sorted((base / "결과" / "compare-sections").iterdir())[-1]
+    summary = {r["run"]: r for r in csv_rows(out / "compare_summary.csv")}
+    assert int(summary["PIX4D"]["measured_points"]) >= 98 and int(summary["PIX4D"]["steps"]) >= 32
+    # '나' 점군은 측구 바닥이 6 cm 얕게 만들어져 있어 단차 차이가 훨씬 크게 나온다.
+    assert float(summary["PIX4D"]["rmse_step_diff_m"]) < 0.02 < float(summary["ODX"]["rmse_step_diff_m"])
+    assert abs(float(summary["PIX4D"]["mean_dh_m"]) - 0.01) < 0.005

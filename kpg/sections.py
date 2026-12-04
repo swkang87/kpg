@@ -303,7 +303,7 @@ def side_height(u, v, z, radii, min_points, planar):
     return best
 
 
-def evaluate(probe, radius, guard, break_m, planar, min_points):
+def evaluate(probe, radius, guard, break_m, planar, min_points, max_se=0.02):
     """실측점 위치의 점군 높이.
 
     실측점은 경계석 모서리, 측구 구석, 법면 꺾임점처럼 꺾임선 위에 찍는 것이 보통이다. 그래서 주변 점을 한꺼번에
@@ -311,6 +311,7 @@ def evaluate(probe, radius, guard, break_m, planar, min_points):
     - 두 면의 높이가 break_m 안에서 같으면(평지, 꺾임점): 두 값의 평균
     - 다르면(단차): 실측 높이에 가까운 쪽 면. 두 면의 차이는 cloud_step_m에 남긴다.
     꺾임선에서 guard 안쪽의 점은 모서리가 뭉개진 구간이라 쓰지 않는다.
+    구한 높이의 표준오차가 max_se보다 크면(점이 적거나 여러 면이 섞임) 믿을 수 없으므로 높이를 내지 않는다.
     """
     import numpy as np
     result = {}
@@ -336,7 +337,7 @@ def evaluate(probe, radius, guard, break_m, planar, min_points):
         result["note"] = f"반경 {radius:g} m 안에서 한쪽에 점 {min_points}개 이상인 면이 없음"
         return result
     used = list(sides.values())
-    basis = SIDE_NAMES[next(iter(sides))]
+    basis = SIDE_NAMES[next(iter(sides))] + "만"          # 반대쪽 면은 점이 모자라 확인하지 못한 경우
     if len(sides) == 2:
         step = sides["right"]["h"] - sides["left"]["h"]
         result["cloud_step_m"] = step
@@ -346,9 +347,12 @@ def evaluate(probe, radius, guard, break_m, planar, min_points):
             name = min(sides, key=lambda k: abs(sides[k]["h"] - probe.h))
             used, basis = [sides[name]], SIDE_NAMES[name]
     value = sum(s["h"] for s in used) / len(used)
-    result.update(cloud_h_m=value, dh_m=value - probe.h, basis=basis,
-                  cloud_se_m=sum(s["error"] ** 2 for s in used) ** 0.5 / len(used),
-                  roughness_m=max(s["rough"] for s in used))
+    error = sum(s["error"] ** 2 for s in used) ** 0.5 / len(used)
+    result.update(basis=basis, cloud_se_m=error, roughness_m=max(s["rough"] for s in used))
+    if error > max_se:
+        result["note"] = f"점군 높이가 불확실해 대조하지 않음(표준오차 {error:.3f} m, 기준 {max_se:g} m)"
+        return result
+    result.update(cloud_h_m=value, dh_m=value - probe.h)
     if any(s["method"] == "median" for s in used):
         result["note"] = "점이 적어 평면 대신 중앙값 사용"
     return result
@@ -665,7 +669,8 @@ def cross_sections(cfg, run, stage, args):
     for p in probes:
         p.result = evaluate(p, radius, guard, positive(measured.get("break_m", 0.03), "measured.break_m"),
                             positive(measured.get("planar_m", 0.02), "measured.planar_m"),
-                            int(positive(measured.get("min_points", 10), "measured.min_points")))
+                            int(positive(measured.get("min_points", 10), "measured.min_points")),
+                            positive(measured.get("max_se_m", 0.02), "measured.max_se_m"))
     profile_rows, summary, drawn = [], [], []
     for s in sections:
         profile, raw, per_bin = build_profile(s, step, statistic, min_points)

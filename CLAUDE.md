@@ -38,7 +38,8 @@
 - `compare-sections`(2026-12-04): 점군별 `cross-sections` 실행 폴더를 `--run 이름=폴더`로 받아 한 도면(`sections_compare.dxf`)과 한 표(`compare_summary.csv` 등)로 모은다. PIX4Dmatic·ODX A·ODX B를 실측과 나란히 놓고 보는 최종 판단표다. 합성 자료로만 시험했다.
 - **ODX 결과 점군은 WGS84 UTM(부산 EPSG:32652)** 이다(GCP를 UTM으로 바꿔 처리, `modules/types.py`). 현장 좌표계와 비교하려면 변환이 필요하다.
 - `odx-report`(2·3단계 일부): ODX 처리 폴더에서 로그 대조, 실효 설정, 검사점 오차, 마킹 잔차, GPS 편향을 뽑는다. 형식은 ODX·OpenSfM 소스로 맞췄고 **실제 처리 결과로는 미검증**이다.
-- `python -m pytest -q` 결과: 135개 통과(실제 M4E 원본 검사 1개 포함).
+- 연습용 자료: `examples/make_demo.py`가 합성 점군 2개(현장 좌표계, UTM+분류)·중심선·실측 CSV·설정을 만든다. 그 결과 DXF가 `examples/demo_output/`에 있다(ZWCAD 열기 확인용).
+- `python -m pytest -q` 결과: 136개 통과(실제 M4E 원본 검사 1개 포함).
 - 작업 브랜치: `phase1-review-fixes`. 5절 필수·권장 항목(1~7) 모두 완료(2026-12-04). 남은 것은 실제 자료 검증과 ODX 단계. 재현 검사 파일 `tests/test_probe_review.py`는 모두 정식 검사로 옮기고 지웠다.
 - 2026-12-04: 실제 M4E 원본이 MPO 형식이라 모든 명령이 사진 읽기에서 실패하던 결함을 고쳤다(아래 8절).
 - 실제 M4E 원본 4장으로 `inspect-photos`만 확인했다. 마킹·측량표·지오이드, Windows 실기, ODX 설치판은 아직이다.
