@@ -95,8 +95,11 @@ def compare_sections(cfg, run, stage, args):
     with_measured = [d for d in loaded if d["measured"] is not None]
     for other in with_measured[1:]:
         base = with_measured[0]
+        # 점명과 높이만 보면, 좌표가 다른 실측 파일(다른 날 측량, 다른 좌표계)을 같은 자료로 잘못 본다. 위치까지 맞춘다.
         same = other["measured"].keys() == base["measured"].keys() and all(
-            other["measured"][name]["measured_h_m"] == row["measured_h_m"] and other["measured"][name]["station"] == row["station"]
+            other["measured"][name]["station"] == row["station"]
+            and all(abs(float(other["measured"][name][key]) - float(row[key])) <= 0.002
+                    for key in ("measured_h_m", "offset_m", "easting_m", "northing_m"))
             for name, row in base["measured"].items())
         if not same:
             run.error("measured_differ", f"{other['label']}와 {base['label']}의 실측 자료가 다릅니다. 같은 실측 파일로 다시 실행하세요")

@@ -30,6 +30,13 @@ COMPARE_SUMMARY_FIELDS = ("station", "points", "compared", "mean_dh_m", "std_dh_
                           "steps", "rmse_step_diff_m", "max_abs_step_diff_m")
 SIDE_NAMES = dict(left="왼쪽", right="오른쪽")
 CHUNK = 2_000_000
+TOLERANCE = 0.002          # 측점 거리와 꼭짓점이 같은 위치인지 보는 허용차(m). 좌표는 mm 단위로 적히므로 그보다 조금 크게
+
+
+def whole(value, label, minimum=1):
+    if type(value) is not int or value < minimum:
+        raise InputError(f"{label}: {minimum} 이상의 정수가 필요합니다 (입력 {value!r})")
+    return value
 
 
 @dataclass
@@ -66,6 +73,8 @@ class Probe:
     along: float = None
     chainage: float = None
     tangent: tuple = None
+    sides: dict = field(default_factory=dict)       # 평면으로 잡힌 면: {"left"|"right": 맞춤 결과}
+    loose: dict = field(default_factory=dict)       # 평면으로 잡히지 않은 쪽의 대략 높이
     result: dict = field(default_factory=dict)
 
 
@@ -124,27 +133,41 @@ def make_sections(cfg, vertices):
     for d in lengths:
         chain.append(chain[-1] + d)
     total = chain[-1]
-    wanted = {round(k * interval, 3) for k in range(ceil((start - 1e-6) / interval), floor((start + total + 1e-6) / interval) + 1)}
+    # 좌표는 mm로 적히므로 중심선 길이가 측점 간격의 배수에서 1 mm쯤 어긋난다. 그 차이로 끝 측점이 빠지거나
+    # 같은 자리에 측점이 둘 생기지 않게 TOLERANCE 안은 같은 위치로 본다.
+    wanted = {round(k * interval, 3)
+              for k in range(ceil((start - TOLERANCE) / interval), floor((start + total + TOLERANCE) / interval) + 1)}
+
+    def add(value):
+        if not any(abs(value - w) < TOLERANCE for w in wanted):
+            wanted.add(round(value, 3))
     if boolean(group.get("include_ends", True), "sections.include_ends"):
-        wanted |= {round(start, 3), round(start + total, 3)}
+        add(start)
+        add(start + total)
     for value in extra:
         s = float(number(value, "sections.extra_stations_m"))
-        if not start - 1e-6 <= s <= start + total + 1e-6:
+        if not start - TOLERANCE <= s <= start + total + TOLERANCE:
             raise InputError(f"추가 측점 {s} m가 중심선 범위({start} ~ {start + total:.3f}) 밖입니다")
-        wanted.add(round(s, 3))
+        add(s)
+    if not wanted:
+        raise InputError(f"중심선 범위({start:g} ~ {start + total:.3f} m)에 측점이 하나도 없습니다. "
+                         "sections.interval_m, include_ends, extra_stations_m을 확인하세요")
     sections = []
     for s in sorted(wanted):
         c = min(max(s - start, 0.0), total)
-        i = max(j for j in range(len(lengths)) if chain[j] <= c + 1e-9)
-        tangent = tangents[i]
-        if abs(c - chain[i]) < 1e-6 and i > 0:
+        bends = [k for k in range(1, len(vertices) - 1) if abs(c - chain[k]) < TOLERANCE]
+        if bends:
             # 꺾이는 꼭짓점 위의 측점은 앞뒤 방향의 이등분 방향으로 횡단을 낸다.
-            te, tn = tangents[i - 1][0] + tangent[0], tangents[i - 1][1] + tangent[1]
+            k = bends[0]
+            te, tn = tangents[k - 1][0] + tangents[k][0], tangents[k - 1][1] + tangents[k][1]
             norm = hypot(te, tn)
             if norm < 1e-6:
                 raise InputError(f"중심선이 측점 {s} m에서 되돌아갑니다")
-            tangent = (te / norm, tn / norm)
-        center = (vertices[i][0] + (c - chain[i]) * tangents[i][0], vertices[i][1] + (c - chain[i]) * tangents[i][1])
+            tangent, center = (te / norm, tn / norm), vertices[k]
+        else:
+            i = max(j for j in range(len(lengths)) if chain[j] <= c + 1e-9)
+            tangent = tangents[i]
+            center = (vertices[i][0] + (c - chain[i]) * tangent[0], vertices[i][1] + (c - chain[i]) * tangent[1])
         sections.append(Section(station_name(s, base), s, center, tangent, left, right))
     return sections
 
@@ -173,24 +196,34 @@ def read_cloud(cfg, run, cloud_crs):
             import laspy
         except ImportError as exc:
             raise InputError("LAS/LAZ 점군을 읽으려면 laspy가 필요합니다: pip install \"laspy[lazrs]\"") from exc
-        with laspy.open(path) as reader:
-            header = reader.header
-            run.note(f"점군 {path.name}: LAS {header.version}, 점 {header.point_count}개, "
-                     f"범위 E {header.mins[0]:.2f}~{header.maxs[0]:.2f}, N {header.mins[1]:.2f}~{header.maxs[1]:.2f}, "
-                     f"H {header.mins[2]:.2f}~{header.maxs[2]:.2f}")
-            try:
-                stored = header.parse_crs()
-            except Exception as exc:       # 손상된 좌표계 기록은 설정값만으로 진행하되 남긴다
-                stored = None
-                run.warn("cloud_crs", f"점군에 기록된 좌표계를 읽지 못했습니다: {exc}")
-            if stored is None:
-                run.note("점군에 좌표계 기록 없음. pointcloud.crs 설정값을 사용")
-            elif not horizontal(stored).equals(cloud_crs, ignore_axis_order=True):
-                raise InputError(f"점군에 기록된 좌표계 {horizontal(stored).name}와 pointcloud.crs "
-                                 f"{cloud_crs.name}가 다릅니다")
-            for chunk in reader.chunk_iterator(CHUNK):
-                yield (np.asarray(chunk.x, dtype=np.float64), np.asarray(chunk.y, dtype=np.float64),
-                       np.asarray(chunk.z, dtype=np.float64), np.asarray(chunk.classification, dtype=np.int16))
+        try:
+            with laspy.open(path) as reader:
+                header = reader.header
+                run.note(f"점군 {path.name}: LAS {header.version}, 점 {header.point_count}개, "
+                         f"범위 E {header.mins[0]:.2f}~{header.maxs[0]:.2f}, N {header.mins[1]:.2f}~{header.maxs[1]:.2f}, "
+                         f"H {header.mins[2]:.2f}~{header.maxs[2]:.2f}")
+                try:
+                    stored = header.parse_crs()
+                except Exception as exc:       # 손상된 좌표계 기록은 설정값만으로 진행하되 남긴다
+                    stored = None
+                    run.warn("cloud_crs", f"점군에 기록된 좌표계를 읽지 못했습니다: {exc}")
+                if stored is None:
+                    run.note("점군에 좌표계 기록 없음. pointcloud.crs 설정값을 사용")
+                elif not horizontal(stored).equals(cloud_crs, ignore_axis_order=True):
+                    raise InputError(f"점군에 기록된 좌표계 {horizontal(stored).name}와 pointcloud.crs "
+                                     f"{cloud_crs.name}가 다릅니다")
+                total = 0
+                for chunk in reader.chunk_iterator(CHUNK):
+                    total += len(chunk)
+                    yield (np.asarray(chunk.x, dtype=np.float64), np.asarray(chunk.y, dtype=np.float64),
+                           np.asarray(chunk.z, dtype=np.float64), np.asarray(chunk.classification, dtype=np.int16))
+                # 복사가 중간에 끊긴 파일은 앞부분만 읽히고도 오류가 나지 않을 수 있다.
+                if total != header.point_count:
+                    raise InputError(f"점군 파일이 잘렸습니다: 머리글의 점 수 {header.point_count}개, 실제로 읽은 점 {total}개")
+        except InputError:
+            raise
+        except Exception as exc:               # laspy·lazrs가 내는 오류는 종류가 여럿이라 한데 받아 사유를 남긴다
+            raise InputError(f"점군 파일을 읽지 못했습니다(손상되었거나 LAS/LAZ가 아님): {type(exc).__name__}: {exc}") from exc
     elif suffix in (".txt", ".xyz", ".csv"):
         with path.open(encoding="utf-8-sig") as stream:
             first = stream.readline()
@@ -200,7 +233,18 @@ def read_cloud(cfg, run, cloud_crs):
             raise InputError(f"텍스트 점군은 머리글 없이 E N H [분류] 숫자 열이어야 합니다: {exc}") from exc
         if data.shape[1] < 3:
             raise InputError("텍스트 점군에는 E N H 세 열이 필요합니다")
-        yield data[:, 0], data[:, 1], data[:, 2], (data[:, 3].astype(np.int16) if data.shape[1] >= 4 else None)
+        if not np.isfinite(data[:, :3]).all():
+            raise InputError(f"텍스트 점군에 숫자가 아닌 값(nan, inf)이 {int((~np.isfinite(data[:, :3])).any(axis=1).sum())}행 있습니다")
+        classes = None
+        if data.shape[1] == 4:
+            if not (np.isfinite(data[:, 3]).all() and (data[:, 3] == np.round(data[:, 3])).all()
+                    and ((data[:, 3] >= 0) & (data[:, 3] <= 255)).all()):
+                raise InputError("텍스트 점군의 넷째 열은 분류 번호(0~255의 정수)여야 합니다. 색이나 강도라면 그 열을 지우세요")
+            classes = data[:, 3].astype(np.int16)
+        elif data.shape[1] > 4:
+            # E N H R G B 같은 파일의 넷째 열(R)을 분류로 읽으면 R=2인 점만 '지면'으로 남는다.
+            run.note(f"텍스트 점군이 {data.shape[1]}열이라 넷째 열을 분류로 보지 않음 (E N H 분류 네 열일 때만 분류로 읽는다)")
+        yield data[:, 0], data[:, 1], data[:, 2], classes
     else:
         raise InputError(f"지원하지 않는 점군 형식입니다: {path.suffix} (.las .laz .txt .xyz .csv)")
 
@@ -248,76 +292,121 @@ def read_measured(cfg, run, plane, sections, vertices, start, max_distance):
 
 
 def fit_plane(u, v, z):
-    """평면 z = a + b·u + c·v를 맞춘다. (원점 높이 a, 잔차 표준편차, a의 표준오차, 방법, 버린 점 비율)을 돌려준다.
+    """평면 z = a + b·u + c·v를 맞춘다. 원점 높이 a, 잔차 표준편차, a의 표준오차, 버린 점 비율, 계수를 돌려준다.
 
-    점이 10개 이상이면 평면에서 크게 벗어난 점(잔차가 강건 표준편차의 3배 또는 1 cm 중 큰 값 초과)을 버리고 다시 맞춘다.
-    모서리가 뭉개진 구간의 점 몇 개가 평면을 기울이는 것을 막기 위해서다.
-    점이 적거나 한 줄로 늘어서 원점 높이가 불안정하면(표준오차 2 cm 초과) 중앙값을 쓴다.
+    점이 20개 이상이면 평면에서 크게 벗어난 점(잔차가 강건 표준편차의 3배 또는 1 cm 중 큰 값 초과)을 버리고 다시 맞춘다.
+    모서리가 뭉개진 구간의 점 몇 개가 평면을 기울이는 것을 막기 위해서다. 점이 그보다 적을 때 버리면 남은 점에
+    평면이 지나치게 잘 맞아 표준오차가 실제보다 작게 나오므로 버리지 않는다.
+    점이 한 줄로 늘어서 평면이 정해지지 않으면 None이다. 그런 곳의 중앙값은 경사만큼 틀리므로 대신 쓰지 않는다.
+    stepped는 그 점들이 평면보다 단차(높이 두 개)에 훨씬 잘 맞는다는 표시다.
     """
     import numpy as np
     count = len(z)
-    if count >= 6:
-        design = np.column_stack([np.ones(count), u, v])
-        keep = np.ones(count, dtype=bool)
-        for _ in range(6):
-            solution, _, rank, _ = np.linalg.lstsq(design[keep], z[keep], rcond=None)
-            if rank < 3 or count < 10:
-                break
-            residual = np.abs(z - design @ solution)
-            wanted = residual <= max(3 * 1.4826 * float(np.median(residual[keep])), 0.01)
-            if wanted.sum() < 6 or (wanted == keep).all():
-                break
-            keep = wanted
-        used = int(keep.sum())
-        if rank == 3 and used > 3:
-            residual = z[keep] - design[keep] @ solution
-            rough = float(np.sqrt(residual @ residual / (used - 3)))
-            error = rough * float(np.sqrt(np.linalg.inv(design[keep].T @ design[keep])[0, 0]))
-            if error <= 0.02:
-                return float(solution[0]), rough, error, "plane", 1 - used / count
-    middle = float(np.median(z))
-    rough = float(np.sqrt(((z - middle) ** 2).sum() / max(count - 1, 1)))
-    return middle, rough, rough / count ** 0.5, "median", 0.0
+    if count < 6:
+        return None
+    design = np.column_stack([np.ones(count), u, v])
+    keep = np.ones(count, dtype=bool)
+
+    def solve():
+        solution, _, rank, _ = np.linalg.lstsq(design[keep], z[keep], rcond=None)
+        return solution if rank == 3 else None
+    for _ in range(6):
+        solution = solve()
+        if solution is None or count < 20:
+            break
+        residual = np.abs(z - design @ solution)
+        used = int(keep.sum())                # 맞춤이 잔차를 줄이는 만큼(자유도 3) 기준을 넓힌다
+        wanted = residual <= max(3 * 1.4826 * float(np.median(residual[keep])) * (used / (used - 3)) ** 0.5, 0.01)
+        if wanted.sum() < 6 or (wanted == keep).all():
+            break
+        keep = wanted
+    else:
+        solution = solve()                 # 마지막에 바뀐 점 집합으로 한 번 더 맞춘다
+    used = int(keep.sum())
+    if solution is None or used <= 3:
+        return None
+    residual = z[keep] - design[keep] @ solution
+    rough = float(np.sqrt(residual @ residual / (used - 3)))
+    # 높이가 다른 두 면에 걸친 점들은 기울어진 평면 하나로도 그럴듯하게 맞는다(늘인 높이는 두 면 어느 쪽도 아니다).
+    # 횡단 방향으로 둘로 갈라 높이 두 개로 맞춘 쪽이 훨씬(잔차 제곱합 1/4 미만) 잘 맞으면 평면이 아니라 단차다.
+    stepped = False
+    if used >= 6:
+        order = np.argsort(u[keep], kind="stable")
+        level = (z[keep] - solution[2] * v[keep])[order]
+        total, squares, k = np.cumsum(level), np.cumsum(level ** 2), np.arange(3, used - 2)
+        split = (squares[k - 1] - total[k - 1] ** 2 / k
+                 + squares[-1] - squares[k - 1] - (total[-1] - total[k - 1]) ** 2 / (used - k))
+        stepped = float(split.min()) < 0.25 * float(residual @ residual)
+    # 점이 적으면 잔차 표준편차 자체가 부정확하다. 그만큼(자유도 used-3의 t 분포 95% 폭에 맞춰) 표준오차를 키운다.
+    error = rough * float(np.sqrt(np.linalg.inv(design[keep].T @ design[keep])[0, 0])) * (1 + 1.5 / (used - 3))
+    return dict(h=float(solution[0]), rough=rough, error=error, dropped=1 - used / count, plane=solution, stepped=stepped)
 
 
 def side_height(u, v, z, radii, min_points, planar):
-    """꺾임선 한쪽 면의 높이. 실측점 가까이에서 시작해, 한 평면으로 볼 수 있는 동안 반경을 넓힌다.
+    """꺾임선 한쪽 면의 높이. 실측점에 가장 가까운 점들에서 시작해 반경을 넓히며 평면을 맞춘다.
 
-    반경을 넓혔을 때 잔차가 커지거나 버린 점이 1/4을 넘으면(다른 면이 섞이면) 거기서 멈추고 직전 결과를 쓴다.
-    넓은 면에서는 많은 점을 쓰고, 경계석 윗면처럼 좁은 면에서는 가까운 점만 쓰게 된다.
+    - 잔차 표준편차가 planar 이하, 버린 점이 1/4 이하이고 단차로 보이지 않는(fit_plane) 첫 반경의 평면을 받아들인다.
+    - 그 뒤로 넓힌 맞춤은 정밀도를 높이려는 것이다. 잔차가 처음의 3배(또는 1 cm)를 넘거나, 처음에 평면 위에 있던
+      가까운 점들이 새 평면에서 그만큼 벗어나면 다른 면이 섞이기 시작한 것이므로 그 전 반경에서 멈춘다.
+      3배인 까닭: 점 10개로 구한 처음 잔차는 우연히 작게 나올 수 있어, 2배로는 멀쩡한 면에서도 자주 멈춘다.
+    (맞춤 결과 또는 None, 평면으로 잡히지 않았을 때 가까운 점들의 대략 높이 또는 None)을 돌려준다.
+    맞춤 결과의 stray는 실측점에 가장 가까운 min_points개 가운데 평면에서 벗어난 점들의 잔차다. 그 점들이
+    모서리의 뭉개진 구간인지, 잡지 못한 다른 면인지는 반대쪽 면을 알아야 가릴 수 있어 find_sides가 판정한다.
     """
     import numpy as np
     distance = np.hypot(u, v)
-    best = base = None
-    for radius in radii:
+    order = np.argsort(distance, kind="stable")
+    nearest = order[distance[order] <= radii[-1]][:min_points]
+    if len(nearest) < min_points:
+        return None, (float(np.median(z[nearest])) if len(nearest) >= 3 else None)
+    start = float(distance[nearest[-1]])
+    best = limit = on_plane = None
+
+    def off(plane, index):
+        return z[index] - (plane[0] + plane[1] * u[index] + plane[2] * v[index])
+    for radius in [start] + [r for r in radii if r > start]:
         inside = distance <= radius
-        count = int(inside.sum())
-        if count < min_points:
+        fit = fit_plane(u[inside], v[inside], z[inside])
+        accepted = fit is not None and fit["rough"] <= planar and fit["dropped"] <= 0.25 and not fit["stepped"]
+        if accepted and best is not None:
+            accepted = fit["rough"] <= limit and float(np.sqrt((off(fit["plane"], on_plane) ** 2).mean())) <= limit
+        if not accepted:
+            if best is not None:
+                break
             continue
-        value, rough, error, method, dropped = fit_plane(u[inside], v[inside], z[inside])
-        if best is not None and (rough > max(planar, 2 * base) or dropped > 0.25):
-            break
         if best is None:
-            base = rough
-        best = dict(h=value, rough=rough, error=error, method=method, points=count, radius=radius)
-    return best
+            limit = max(3 * fit["rough"], 0.01)
+            residual = off(fit["plane"], nearest)
+            on_plane = nearest[np.abs(residual) <= limit]
+            if len(on_plane) < 3:              # 가까운 점이 거의 다 평면 밖이면 이 평면은 실측점 옆의 면이 아니다
+                break
+            stray = residual[np.abs(residual) > limit]
+        best = dict(h=fit["h"], rough=fit["rough"], error=fit["error"], points=int(inside.sum()), radius=radius, stray=stray)
+    if best is None:
+        return None, float(np.median(z[nearest]))
+    best["near"] = float(np.median(z[nearest]))
+    return best, None
 
 
-def evaluate(probe, radius, guard, break_m, planar, min_points, max_se=0.02):
-    """실측점 위치의 점군 높이.
+def find_sides(probe, radius, guard, planar, min_points):
+    """실측점의 왼쪽 면과 오른쪽 면을 따로 맞춰 실측점 위치의 높이 후보를 구한다(probe.sides, probe.loose).
 
-    실측점은 경계석 모서리, 측구 구석, 법면 꺾임점처럼 꺾임선 위에 찍는 것이 보통이다. 그래서 주변 점을 한꺼번에
-    쓰지 않고, 중심선과 나란한 꺾임선을 가정해 실측점의 왼쪽 면과 오른쪽 면을 따로 맞춰 실측점 위치로 늘인다.
-    - 두 면의 높이가 break_m 안에서 같으면(평지, 꺾임점): 두 값의 평균
-    - 다르면(단차): 실측 높이에 가까운 쪽 면. 두 면의 차이는 cloud_step_m에 남긴다.
-    꺾임선에서 guard 안쪽의 점은 모서리가 뭉개진 구간이라 쓰지 않는다.
-    구한 높이의 표준오차가 max_se보다 크면(점이 적거나 여러 면이 섞임) 믿을 수 없으므로 높이를 내지 않는다.
+    실측점은 경계석 모서리, 측구 구석, 법면 꺾임점처럼 꺾임선 위에 찍는 것이 보통이다. 주변 점을 한꺼번에 쓰면
+    위아래 면이 섞이므로, 중심선과 나란한 꺾임선을 가정해 좌우로 나눈다. 꺾임선에서 guard 안쪽의 점은 모서리가
+    뭉개진 구간이라 쓰지 않는다.
+
+    가까운 점들이 평면에서 벗어나 있을 때(stray)의 판정:
+    - 벗어난 점이 반대쪽 면을 향해, 두 면의 높이 차 안에서 벗어나 있으면 모서리가 guard보다 넓게 뭉개진 것이다. 쓴다.
+    - 그렇지 않은 점이 30%를 넘으면, 맞춘 평면은 실측점 옆의 면이 아니라 그 너머의 면이다(점이 드문 좁은 면을
+      건너뛴 경우). 그 쪽은 평면으로 잡지 못한 것으로 친다.
+    점은 있는데 평면으로 잡히지 않은 쪽은 가까운 점들의 중앙값을 대략 높이로 남긴다(loose). 그 값은 대조에 쓰지 않고,
+    실측점이 어느 쪽 면에 놓였는지 가리는 데만 쓴다.
     """
     import numpy as np
-    result = {}
+    probe.sides, probe.loose, probe.result = {}, {}, {}
     if not probe.parts:
-        result["note"] = "주변에 점 없음"
-        return result
+        probe.result["note"] = "주변에 점 없음"
+        return
     de, dn, h = (np.concatenate([part[i] for part in probe.parts]) for i in range(3))
     tangent = probe.tangent
     u = de * tangent[1] - dn * tangent[0]              # 횡단 방향(오른쪽 +)
@@ -327,35 +416,121 @@ def evaluate(probe, radius, guard, break_m, planar, min_points, max_se=0.02):
         radii.append(r)
         r *= 1.5
     radii.append(radius)
-    sides = {}
+    found = {}
     for name, mask in (("left", u < -guard), ("right", u > guard)):
-        found = side_height(u[mask], v[mask], h[mask], radii, min_points, planar)
-        if found:
-            sides[name] = found
-            result.update({f"{name}_h_m": found["h"], f"{name}_points": found["points"], f"{name}_radius_m": found["radius"]})
+        found[name], level = side_height(u[mask], v[mask], h[mask], radii, min_points, planar)
+        if level is not None:
+            probe.loose[name] = level
+    for name, other in (("left", "right"), ("right", "left")):
+        side = found[name]
+        if side is None:
+            continue
+        stray = side.pop("stray")
+        toward = found[other]["h"] - side["h"] if found[other] else probe.loose.get(other, side["h"]) - side["h"]
+        slack = max(3 * side["rough"], 0.01)
+        blurred = (stray * np.sign(toward) > 0) & (np.abs(stray) <= abs(toward) + slack)
+        if (~blurred).sum() > 0.3 * min_points:
+            probe.loose[name] = side["near"]
+        else:
+            probe.sides[name] = side
+            probe.result.update({f"{name}_h_m": side["h"], f"{name}_points": side["points"],
+                                 f"{name}_radius_m": side["radius"]})
+    if not probe.sides:
+        probe.result["note"] = (f"실측점 옆의 점들이 한 평면을 이루지 않음(잔차 기준 {planar:g} m)" if probe.loose
+                                else f"반경 {radius:g} m 안에 점이 거의 없음")
+
+
+def candidates_of(probe, break_m):
+    """실측점 위치의 점군 높이 후보. 평면으로 잡힌 면이 먼저 오고, 서로 break_m 안에서 같은 높이는 하나로 친다."""
+    heights = [side["h"] for side in probe.sides.values()]
+    if len(heights) == 2 and abs(heights[1] - heights[0]) <= break_m:
+        heights = [sum(heights) / 2]
+    if heights:
+        heights += [level for level in probe.loose.values() if all(abs(level - value) > break_m for value in heights)]
+    return heights
+
+
+def height_offset(probes, break_m, window=0.10):
+    """점군 전체가 실측보다 얼마나 높은가(치우침, m)와 그 값에 동의하는 실측점 수.
+
+    단차 위의 실측점은 위 면과 아래 면 중 어느 것과 비교할지 정해야 한다. 실측 높이에 그냥 가까운 쪽을 고르면,
+    점군 전체가 단차의 절반 넘게 위아래로 밀려 있을 때(지오이드, 기준점 문제) 모든 점에서 같은 쪽 면이 뽑혀
+    단차까지 틀리게 나온다. 그래서 먼저 치우침을 구한다. 실측점마다 후보(이어진 면이면 하나, 단차면 둘)를 내고,
+    폭 window 안에 가장 많은 실측점의 후보가 모이는 값을 고른다. 같은 수면 0에 가까운 쪽이다.
+    """
+    candidates = [(value - p.h, index) for index, p in enumerate(probes) for value in candidates_of(p, break_m)]
+    if not candidates:
+        return None, 0
+    grouped = {}
+    for value, index in candidates:
+        grouped.setdefault(index, []).append(value)
+    candidates.sort()
+    best, start, inside = None, 0, {}
+    for value, index in candidates:
+        inside[index] = inside.get(index, 0) + 1
+        while value - candidates[start][0] > window:
+            left = candidates[start][1]
+            inside[left] -= 1
+            if not inside[left]:
+                del inside[left]
+            start += 1
+        middle = (value + candidates[start][0]) / 2
+        if best is None or (len(inside), -abs(middle)) > (best[0], -abs(best[1])):
+            best = (len(inside), middle, value)
+    count, offset, _ = best
+    # 창의 가운데에서 시작해, 실측점마다 가장 가까운 후보 하나만 골라 그 중앙값으로 다듬는다.
+    for _ in range(3):
+        picked = sorted(min((abs(value - offset), value) for value in values)[1] for values in grouped.values())
+        offset = picked[len(picked) // 2] if len(picked) % 2 else (picked[len(picked) // 2 - 1] + picked[len(picked) // 2]) / 2
+    return offset, count
+
+
+def resolve(probe, offset, break_m, max_se):
+    """좌우 후보에서 실측점과 비교할 점군 높이를 정한다.
+
+    - 두 면의 높이가 break_m 안에서 같으면(평지, 꺾임점): 두 값의 평균
+    - 다르면(단차): 점군 전체의 치우침 offset을 뺀 뒤 실측 높이에 가까운 쪽 면. 두 면의 차이는 cloud_step_m에 남긴다.
+    - 한쪽 면만 평면으로 잡혔으면 그 면. 다만 반대쪽에 높이가 다른 점들이 있고 실측 높이가 그쪽에 더 가까우면,
+      실측점이 놓인 면을 잡지 못한 것이므로 높이를 내지 않는다(엉뚱한 면과 비교하지 않는다).
+    구한 높이의 표준오차가 max_se보다 크면 믿을 수 없으므로 높이를 내지 않는다.
+    """
+    sides, result = probe.sides, probe.result
     if not sides:
-        result["note"] = f"반경 {radius:g} m 안에서 한쪽에 점 {min_points}개 이상인 면이 없음"
-        return result
+        return
     used = list(sides.values())
-    basis = SIDE_NAMES[next(iter(sides))] + "만"          # 반대쪽 면은 점이 모자라 확인하지 못한 경우
+    name = next(iter(sides))
+    basis = SIDE_NAMES[name] + "만"
     if len(sides) == 2:
         step = sides["right"]["h"] - sides["left"]["h"]
         result["cloud_step_m"] = step
         if abs(step) <= break_m:
             basis = "양쪽"
         else:
-            name = min(sides, key=lambda k: abs(sides[k]["h"] - probe.h))
+            name = min(sides, key=lambda k: abs(sides[k]["h"] - offset - probe.h))
             used, basis = [sides[name]], SIDE_NAMES[name]
+    else:
+        other = "right" if name == "left" else "left"
+        level = probe.loose.get(other)
+        if level is not None and abs(level - used[0]["h"]) > break_m:
+            if abs(level - offset - probe.h) < abs(used[0]["h"] - offset - probe.h):
+                result.update(basis="", note=f"실측점이 놓인 {SIDE_NAMES[other]} 면(대략 {level:.2f} m)이 평면으로 잡히지 않아 "
+                                             "대조하지 않음")
+                return
+            result["note"] = f"{SIDE_NAMES[other]}은 평면으로 잡히지 않음(대략 {level - used[0]['h']:+.2f} m)"
     value = sum(s["h"] for s in used) / len(used)
     error = sum(s["error"] ** 2 for s in used) ** 0.5 / len(used)
     result.update(basis=basis, cloud_se_m=error, roughness_m=max(s["rough"] for s in used))
     if error > max_se:
         result["note"] = f"점군 높이가 불확실해 대조하지 않음(표준오차 {error:.3f} m, 기준 {max_se:g} m)"
-        return result
+        return
     result.update(cloud_h_m=value, dh_m=value - probe.h)
-    if any(s["method"] == "median" for s in used):
-        result["note"] = "점이 적어 평면 대신 중앙값 사용"
-    return result
+
+
+def evaluate(probe, radius, guard, break_m, planar, min_points, max_se=0.02, offset=0.0):
+    """실측점 하나의 점군 높이(검사용). 여러 점을 다룰 때는 find_sides, height_offset, resolve 순서로 쓴다."""
+    find_sides(probe, radius, guard, planar, min_points)
+    resolve(probe, offset, break_m, max_se)
+    return probe.result
 
 
 def collect(cfg, run, plane, sections, band, probes=(), reach=0.0):
@@ -541,7 +716,7 @@ def draw_sections(sheets, group, path, with_points, grounds=(("KPG_GROUND", 3),)
 
     grounds는 지반선 레이어와 색이다. 둘 이상이면(여러 점군 비교) 도면 왼쪽 아래에 범례를 그린다.
     """
-    rows = int(positive(group.get("rows_per_column", 10), "sections.rows_per_column"))
+    rows = whole(group.get("rows_per_column", 10), "sections.rows_per_column")
     text = positive(group.get("text_height_m", 0.3), "sections.text_height_m")
     scale = positive(group.get("vertical_exaggeration", 1), "sections.vertical_exaggeration")
     tick = positive(group.get("offset_tick_m", 5), "sections.offset_tick_m")
@@ -591,7 +766,8 @@ def draw_sections(sheets, group, path, with_points, grounds=(("KPG_GROUND", 3),)
                     dxf.point(layer, *xy(line[0][0], line[0][1]))
         if with_points and raw is not None:
             for o, z in zip(raw[0].tolist(), raw[1].tolist()):
-                dxf.point("KPG_POINTS", *xy(o, z))
+                if datum <= z <= top:          # 틀 밖으로 튄 점(공중의 잡점)은 위아래 횡단을 덮으므로 그리지 않는다
+                    dxf.point("KPG_POINTS", *xy(o, z))
         # 실측점: 거리 순으로 이은 선, 점마다 원, 높이 차이(점군 - 실측, m)
         if len(measured) >= 2:
             dxf.polyline("KPG_MEASURED", [xy(p.offset, p.h) for p in measured])
@@ -638,7 +814,8 @@ def cross_sections(cfg, run, stage, args):
     band = positive(group.get("band_m", 0.15), "sections.band_m")
     step = positive(group.get("step_m", 0.05), "sections.step_m")
     statistic = choice(group.get("statistic", "median"), ("median", "min", "mean"), "sections.statistic")
-    min_points = int(positive(group.get("min_points_per_bin", 1), "sections.min_points_per_bin"))
+    min_points = whole(group.get("min_points_per_bin", 1), "sections.min_points_per_bin")
+    whole(group.get("rows_per_column", 10), "sections.rows_per_column")        # 도면을 그릴 때 쓰지만 점군을 읽기 전에 걸러 둔다
     tolerance = float(number(group.get("simplify_m", 0.01), "sections.simplify_m"))
     max_gap = positive(group.get("max_gap_m", 0.5), "sections.max_gap_m")
     min_coverage = positive(group.get("min_coverage", 0.8), "sections.min_coverage")
@@ -657,24 +834,40 @@ def cross_sections(cfg, run, stage, args):
         guard = positive(measured.get("guard_m", 0.03), "measured.guard_m")
         if radius < 3 * guard:
             raise InputError("measured.radius_m은 guard_m의 3배 이상이어야 합니다")
+        break_m = positive(measured.get("break_m", 0.03), "measured.break_m")
+        planar = positive(measured.get("planar_m", 0.03), "measured.planar_m")
+        max_se = positive(measured.get("max_se_m", 0.02), "measured.max_se_m")
+        probe_points = whole(measured.get("min_points", 10), "measured.min_points", 6)
         probes = read_measured(cfg, run, plane, sections, vertices,
                                float(number(group.get("start_station_m", 0), "sections.start_station_m")),
                                positive(measured.get("max_line_distance_m", 1.0), "measured.max_line_distance_m"))
         if run.errors:
             return
+        if not probes:
+            raise InputError("실측 파일에 자료 행이 없습니다. 대조하지 않으려면 measured.file을 비우세요")
     try:
         collect(cfg, run, plane, sections, band, probes, radius)
     except ProjError as exc:
         raise InputError(f"점군 좌표 변환 실패: {exc}") from exc
-    for p in probes:
-        p.result = evaluate(p, radius, guard, positive(measured.get("break_m", 0.03), "measured.break_m"),
-                            positive(measured.get("planar_m", 0.02), "measured.planar_m"),
-                            int(positive(measured.get("min_points", 10), "measured.min_points")),
-                            positive(measured.get("max_se_m", 0.02), "measured.max_se_m"))
-    if probes and not any(p.result.get("dh_m") is not None for p in probes):
-        # 축이 바뀌었거나 좌표계가 다른 실측 파일이면 모든 점이 점군 밖에 놓인다. 경고만 하고 넘어가면 안 된다.
-        raise InputError(f"실측점 {len(probes)}개 중 점군 높이를 구한 점이 하나도 없습니다. 실측 파일의 X(북)·Y(동) 열 순서와 "
-                         "좌표계, 점군의 밀도를 확인하세요")
+    if probes:
+        for p in probes:
+            find_sides(p, radius, guard, planar, probe_points)
+        offset, agreed = height_offset(probes, break_m)
+        with_sides = sum(bool(p.sides) for p in probes)
+        if offset is None:
+            # 축이 바뀌었거나 좌표계가 다른 실측 파일이면 모든 점이 점군 밖에 놓인다. 경고만 하고 넘어가면 안 된다.
+            raise InputError(f"실측점 {len(probes)}개 중 점군 높이를 구한 점이 하나도 없습니다. 실측 파일의 X(북)·Y(동) 열 순서와 "
+                             "좌표계, 점군의 밀도를 확인하세요")
+        run.note(f"점군 전체의 높이 치우침 추정 {offset:+.3f} m (실측점 {agreed}/{with_sides}개가 0.1 m 폭 안에서 동의). "
+                 "단차 위의 실측점은 이 값을 뺀 뒤 가까운 쪽 면과 비교")
+        if agreed * 2 < with_sides:
+            run.warn("measured_offset_unclear", f"점군과 실측의 높이 차가 한 값으로 모이지 않습니다(가장 많이 모인 {offset:+.3f} m에 "
+                     f"{agreed}/{with_sides}점). 단차 위 실측점에서 위·아래 면을 잘못 골랐을 수 있습니다")
+        for p in probes:
+            resolve(p, offset, break_m, max_se)
+        if not any(p.result.get("dh_m") is not None for p in probes):
+            raise InputError(f"실측점 {len(probes)}개 모두 점군 높이가 불확실해 대조하지 못했습니다. measured_compare.csv 대신 "
+                             "점군의 밀도와 measured.planar_m, max_se_m을 확인하세요")
     profile_rows, summary, drawn = [], [], []
     for s in sections:
         profile, raw, per_bin = build_profile(s, step, statistic, min_points)

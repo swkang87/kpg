@@ -97,12 +97,12 @@ sections:  # cross-sections
   band_m: 0.15  # 횡단선 양쪽으로 이 거리 안의 점을 쓴다
   step_m: 0.05  # 거리 칸 크기
   statistic: median  # 칸의 대표 높이: median, min, mean
-  min_points_per_bin: 1  # 이보다 점이 적은 칸은 버린다
+  min_points_per_bin: 1  # 이보다 점이 적은 칸은 버린다(정수)
   max_gap_m: 0.5  # 이보다 넓게 비면 지반선을 끊는다
   simplify_m: 0.01  # 도면용 선 단순화 허용차. 0이면 단순화하지 않는다
   min_coverage: 0.8  # 점이 있는 칸의 비율이 이보다 낮으면 경고
   dxf_points: true  # 띠 안의 원래 점도 KPG_POINTS 레이어에 그린다
-  rows_per_column: 10  # 한 열에 쌓는 횡단 수
+  rows_per_column: 10  # 한 열에 쌓는 횡단 수(정수)
   text_height_m: 0.3  # 글자 높이(도면 단위 m)
   vertical_exaggeration: 1  # 높이 과장 배율
   offset_tick_m: 5  # 거리 눈금 간격
@@ -114,8 +114,8 @@ measured:  # cross-sections: 실측 횡단 대조(선택). file을 비우면 대
   radius_m: 0.30  # 실측점 좌우 면을 맞출 때 넓히는 최대 반경
   guard_m: 0.03  # 실측점 좌우로 이 폭 안의 점은 쓰지 않는다(모서리가 뭉개진 구간)
   break_m: 0.03  # 좌우 면의 높이가 이보다 더 다르면 단차로 본다
-  planar_m: 0.02  # 한 평면으로 인정하는 잔차 표준편차
-  min_points: 10  # 한쪽 면을 맞추는 데 필요한 최소 점 수
+  planar_m: 0.03  # 한 평면으로 인정하는 잔차 표준편차. 점군 잡음의 1.5~2배로 둔다
+  min_points: 10  # 한쪽 면을 맞추는 데 필요한 최소 점 수(6 이상의 정수)
   max_se_m: 0.02  # 구한 점군 높이의 표준오차가 이보다 크면 대조에서 뺀다
   step_min_m: 0.05  # 단차 대조: 두 실측점의 높이 차가 이 이상
   step_max_width_m: 0.5  # 단차 대조: 두 실측점의 수평 간격이 이 이하

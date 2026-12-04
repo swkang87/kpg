@@ -1,11 +1,16 @@
 # cross-sections: 경계석·측구·법면이 있는 합성 도로 점군에서 횡단 지반선을 뽑는다.
+import re
+
 import numpy as np
 import pytest
 import yaml
 
 from conftest import csv_rows
 from kpg.__main__ import main
-from kpg.sections import Probe, evaluate, interpolate, simplify, split_runs, station_name
+from kpg.config import InputError
+from kpg.dxf import Dxf
+from kpg.sections import (Probe, evaluate, find_sides, fit_plane, height_offset, interpolate, resolve, simplify, split_runs,
+                          station_name)
 
 E0, N0 = 206800.0, 293000.0     # 중심선 시작점(EPSG:5187), 북쪽으로 진행
 LENGTH = 50.0
@@ -180,6 +185,98 @@ def test_bent_centerline_uses_bisector(job):
     assert (summary["No.1"]["azimuth_right_deg"], summary["No.2"]["azimuth_right_deg"]) == ("135.0", "180.0")
 
 
+def test_stations_tolerate_millimetre_rounding(job):
+    """좌표를 mm로 적으면 길이가 측점 간격의 배수에서 1 mm쯤 어긋난다. 그 차이로 횡단 방향이나 측점 수가 바뀌면 안 된다."""
+    a, b = np.radians(37.0), np.radians(52.0)
+    v1 = (round(E0 + 20 * np.sin(a), 3), round(N0 + 20 * np.cos(a), 3))                 # 첫 구간 20.00005 m
+    v2 = (round(v1[0] + 40.0006 * np.sin(b), 3), round(v1[1] + 40.0006 * np.cos(b), 3))  # 전체 60.0007 m
+    assert abs(np.hypot(v1[0] - E0, v1[1] - N0) - 20) > 1e-5
+    (job.base / "중심선.csv").write_text(f"X,Y\n{N0},{E0}\n{v1[1]},{v1[0]}\n{v2[1]},{v2[0]}\n", encoding="utf-8")
+    job.cfg["sections"].update(left_m=3, right_m=3)
+    summary = csv_rows(job.run() / "section_summary.csv")
+    # 꼭짓점 위의 No.1은 앞뒤 방향(37도, 52도)의 이등분 방향 + 90도. 끝점(60.0007 m)은 No.3과 같은 자리라 따로 만들지 않는다.
+    assert [r["station"] for r in summary] == ["No.0", "No.1", "No.2", "No.3"]
+    assert float(summary[1]["azimuth_right_deg"]) == pytest.approx(134.5, abs=0.01)
+    assert (float(summary[1]["center_easting_m"]), float(summary[1]["center_northing_m"])) == v1
+    # 간격에 맞지 않는 끝점(60.001 m)은 그대로 측점이 된다.
+    job.cfg["sections"]["interval_m"] = 25
+    assert [r["station_m"] for r in csv_rows(job.run() / "section_summary.csv")] == ["0.0", "25.0", "50.0", "60.001"]
+
+
+def test_bad_settings_and_damaged_clouds_stop_with_a_message(job):
+    laspy = pytest.importorskip("laspy")
+
+    def message(**changes):
+        saved = yaml.safe_dump(job.cfg, allow_unicode=True)
+        for path, value in changes.items():
+            group, key = path.split("__")
+            job.cfg.setdefault(group, {})[key] = value
+        text = (job.run(ok=False) / "diagnostics.csv").read_text(encoding="utf-8-sig")
+        job.cfg = yaml.safe_load(saved)
+        return text
+    # 정수여야 하는 값에 소수를 넣으면 예전에는 0으로 나누기 오류로 죽거나 조용히 버림되었다.
+    assert "rows_per_column: 1 이상의 정수" in message(sections__rows_per_column=0.5)
+    assert "min_points_per_bin: 1 이상의 정수" in message(sections__min_points_per_bin=2.7)
+    write_measured(job)
+    assert "measured.min_points: 6 이상의 정수" in message(measured__min_points=0.5)
+    assert "measured.min_points: 6 이상의 정수" in message(measured__min_points=3)
+    del job.cfg["measured"]
+    # 측점이 하나도 생기지 않는 설정
+    assert "측점이 하나도 없습니다" in message(sections__start_station_m=5, sections__interval_m=100, sections__include_ends=False)
+    # 숫자가 아닌 값이 든 텍스트 점군
+    e, n, h = make_cloud(np.random.default_rng(2), density=20)
+    h[::50] = np.nan
+    np.savetxt(job.base / "구멍.txt", np.column_stack([e, n, h]), fmt="%.3f")
+    assert "숫자가 아닌 값(nan, inf)이" in message(pointcloud__file="구멍.txt")
+    # E N H R G B: 넷째 열(R)을 분류로 읽지 않는다. 분류를 고르면 분류 열이 없다고 멈춘다.
+    h = np.nan_to_num(h, nan=50.0)
+    np.savetxt(job.base / "색.txt", np.column_stack([e, n, h, e * 0 + 2, e * 0 + 9, e * 0 + 9]), fmt="%.3f")
+    assert "분류 열이 없습니다" in message(pointcloud__file="색.txt", pointcloud__classes=[2])
+    np.savetxt(job.base / "강도.txt", np.column_stack([e, n, h, e * 0 + 0.5]), fmt="%.3f")
+    assert "넷째 열은 분류 번호" in message(pointcloud__file="강도.txt")
+    # 복사가 중간에 끊긴 LAS: 점 기록 경계에서 잘리면 laspy는 오류 없이 앞부분만 준다.
+    header = laspy.LasHeader(point_format=3, version="1.2")
+    header.offsets, header.scales = [E0, N0, 0.0], [0.001, 0.001, 0.001]
+    las = laspy.LasData(header)
+    order = np.argsort(n)
+    las.x, las.y, las.z = e[order], n[order], h[order]
+    las.write(job.base / "온전.las")
+    raw = (job.base / "온전.las").read_bytes()
+    with laspy.open(job.base / "온전.las") as reader:
+        start, size, total = reader.header.offset_to_point_data, reader.header.point_format.size, reader.header.point_count
+    (job.base / "잘림.las").write_bytes(raw[:start + int(total * 0.6) * size])
+    assert f"잘렸습니다: 머리글의 점 수 {total}개, 실제로 읽은 점 {int(total * 0.6)}개" in message(pointcloud__file="잘림.las")
+    (job.base / "중간.las").write_bytes(raw[:start + int(total * 0.6) * size + 7])
+    assert "점군 파일을 읽지 못했습니다" in message(pointcloud__file="중간.las")
+    (job.base / "가짜.laz").write_bytes(b"this is not a point cloud " * 40)
+    assert "점군 파일을 읽지 못했습니다" in message(pointcloud__file="가짜.laz")
+    job.cfg["pointcloud"]["file"] = "온전.las"
+    job.run()
+    # 도면에는 nan이나 inf를 쓰지 않는다.
+    with pytest.raises(InputError):
+        Dxf().line("0", 0.0, float("nan"), 1.0, 1.0)
+
+
+def test_stray_points_stay_inside_their_own_sheet(job):
+    ezdxf = pytest.importorskip("ezdxf")
+    # 분류하지 않은 점군의 공중 잡점(지면 위 8~15 m)은 도면에서 위쪽 횡단의 틀 안에 찍히면 안 된다.
+    rng = np.random.default_rng(4)
+    e, n, h = make_cloud(rng)
+    stray = rng.random(len(h)) < 0.01
+    h[stray] += rng.uniform(8, 15, int(stray.sum()))
+    np.savetxt(job.base / "점군.txt", np.column_stack([e, n, h]), fmt="%.3f")
+    job.cfg["sections"]["rows_per_column"] = 2
+    out = job.run()
+    summary = csv_rows(out / "section_summary.csv")
+    space = ezdxf.readfile(out / "sections.dxf").modelspace()
+    frames = sorted((e.dxf.start.x, e.dxf.start.y, e.dxf.end.y) for e in space if (e.dxftype(), e.dxf.layer) == ("LINE", "KPG_CENTER"))
+    points = [e.dxf.location for e in space if e.dxftype() == "POINT"]
+    assert len(frames) == 4 and len(points) > 1000
+    assert sum(int(r["points"]) for r in summary) > len(points)                     # 틀 밖의 잡점은 그리지 않았다
+    # 예전에는 아래 횡단의 잡점이 틀 사이의 빈 곳과 위쪽 횡단의 틀 안에 찍혔다. 이제 모든 점이 어느 한 틀 안에 있다.
+    assert all(any(abs(p.x - x) <= 10.001 and low - 1e-6 <= p.y <= high + 1e-6 for x, low, high in frames) for p in points)
+
+
 # ---- 실측 횡단 대조 ----
 
 # 꺾임선(경계석 ±3.5, 측구 벽 ±5.5·±6.0)에서 3 cm 떨어진 점을 포함한다. 실측은 꺾임선에 찍는 것이 보통이다.
@@ -275,6 +372,20 @@ def test_measured_shows_height_bias_and_rejects_bad_rows(job):
     total = {r["station"]: r for r in csv_rows(out / "measured_summary.csv")}["전체"]
     assert abs(float(total["mean_dh_m"]) - 0.05) < 0.003 and float(total["std_dh_m"]) < 0.006
     assert float(total["rmse_dh_m"]) > 0.045 and float(total["rmse_step_diff_m"]) < 0.008
+    # 점군이 단차(0.20, 0.63 m)의 절반 넘게 밀려 있어도 단차 위의 실측점은 자기 면과 비교된다.
+    # 예전에는 실측 높이에 그냥 가까운 면을 골라, 0.40 m 밀리면 단차 차이 RMSE가 0.5 m로 나왔다.
+    for shift in (-0.40, 25.0):
+        write_measured(job, shift=shift)
+        out = job.run()
+        total = {r["station"]: r for r in csv_rows(out / "measured_summary.csv")}["전체"]
+        assert abs(float(total["mean_dh_m"]) + shift) < 0.003 and float(total["std_dh_m"]) < 0.006
+        assert float(total["rmse_step_diff_m"]) < 0.008 and total["compared"] == "21"
+        noted = re.search(r"높이 치우침 추정 ([+-][0-9.]+) m \(실측점 21/21개", (out / "run_log.txt").read_text(encoding="utf-8"))
+        assert float(noted.group(1)) == pytest.approx(-shift, abs=0.005)
+    # 머리글만 있는 실측 파일은 대조 없이 성공하지 않고 멈춘다.
+    (job.base / "실측.csv").write_text("점명,X,Y,H\n", encoding="utf-8")
+    out = job.run(ok=False)
+    assert "자료 행이 없습니다" in (out / "diagnostics.csv").read_text(encoding="utf-8")
     # 숫자가 아닌 높이, 중복 점명은 오류로 멈춘다.
     write_measured(job, extra=["P01,293020.0,206800.0,50.0", "Q1,293020.0,206801.0,높이"])
     out = job.run(ok=False)
@@ -298,15 +409,20 @@ def test_measured_shows_height_bias_and_rejects_bad_rows(job):
     assert "하나도 없습니다" in (out / "diagnostics.csv").read_text(encoding="utf-8")
 
 
-def probe_at(surface, height, rng, density=5000, keep=None):
-    """원점에 실측점이 있고 진행 방향이 북쪽인 0.8 m 정사각형 점군 조각. surface(u)는 횡단 방향 거리의 함수다."""
-    count = int(density * 0.64)
+def patch(surface, rng, density=5000, keep=None, noise=0.005):
+    """원점 둘레 0.8 m 정사각형 점군 조각(진행 방향은 북쪽). surface(u)는 횡단 방향 거리의 함수다."""
+    count = int(rng.poisson(density * 0.64))
     u, v = rng.uniform(-0.4, 0.4, count), rng.uniform(-0.4, 0.4, count)
-    z = surface(u) + rng.normal(0, 0.005, count)
+    z = surface(u) + rng.normal(0, noise, count)
     if keep is not None:
         u, v, z = u[keep(u)], v[keep(u)], z[keep(u)]
-    probe = Probe("p", 0.0, 0.0, height, parts=[(u, v, z)], tangent=(0.0, 1.0))
-    return evaluate(probe, 0.30, 0.03, 0.03, 0.02, 10)
+    return u, v, z
+
+
+def probe_at(surface, height, rng, **options):
+    """원점에 놓인 실측점 하나의 대조 결과."""
+    probe = Probe("p", 0.0, 0.0, height, parts=[patch(surface, rng, **options)], tangent=(0.0, 1.0))
+    return evaluate(probe, 0.30, 0.03, 0.03, 0.03, 10)
 
 
 def test_measured_height_uses_the_facet_on_each_side():
@@ -328,9 +444,63 @@ def test_measured_height_uses_the_facet_on_each_side():
     assert edge["basis"] == "왼쪽만" and abs(edge["dh_m"]) < 0.005 and "right_h_m" not in edge
     # 한쪽뿐인 데다 두 높이의 면이 섞여 있으면 높이를 내지 않는다.
     mixed = probe_at(lambda u: np.where((u * 1000).astype(int) % 2 == 0, 0.0, 0.6), 0.0, rng, density=200, keep=lambda u: u < 0)
-    assert "dh_m" not in mixed and "불확실" in mixed["note"] and mixed["cloud_se_m"] > 0.02
-    sparse = probe_at(lambda u: 0 * u, 0.0, rng, density=20)
-    assert "dh_m" not in sparse and "10개 이상" in sparse["note"]
+    assert "dh_m" not in mixed and "한 평면을 이루지 않음" in mixed["note"]
+    # 평면은 잡혔지만 실측점에서 멀리 떨어진 점들뿐이라 늘인 높이가 불확실하면 내지 않는다.
+    far = probe_at(lambda u: u / 1.5, 0.0, rng, density=2000, keep=lambda u: u < -0.25, noise=0.01)
+    assert "dh_m" not in far and "불확실" in far["note"] and far["cloud_se_m"] > 0.02
+    sparse = probe_at(lambda u: 0 * u, 0.0, rng, density=10)
+    assert "dh_m" not in sparse and "점이 거의 없음" in sparse["note"]
+
+
+def test_measured_does_not_report_a_neighbouring_facet():
+    """독립 검토(2026-12-04)에서 나온 경우들. 점이 드물어 실측점이 놓인 면이 안 잡히면 값을 내지 않아야 한다."""
+    rng = np.random.default_rng(5)
+    kerb = lambda u: np.where(u < 0, 0.0, np.where(u < 0.15, 0.20, 0.05))     # 폭 15 cm 경계석 윗면, 실측은 윗면 모서리
+    for density, least in ((1000, 195), (500, 170), (300, 80)):
+        results = [probe_at(kerb, 0.20, rng, density=density) for _ in range(200)]
+        reported = [r for r in results if "dh_m" in r]
+        # 예전에는 500점/m2에서 10개 중 3~4개가 +6 cm(윗면과 그 너머 면이 섞인 평면)나 -20 cm(차도 면)로 나왔다.
+        assert sum(abs(r["dh_m"]) > 0.03 for r in reported) <= 4 and len(reported) >= least, density
+        assert all("평면으로 잡히지 않아" in r["note"] or "불확실" in r["note"] for r in results if "dh_m" not in r)
+    # 잡음이 큰 드문 점군의 법면: 중앙값으로 대신하지 않으므로(경사만큼 틀린다) 낸 값은 표준오차 범위 안에 있다.
+    results = [probe_at(lambda u: u / 1.5, 0.0, rng, density=150, noise=0.02) for _ in range(200)]
+    reported = [r for r in results if "dh_m" in r]
+    assert len(reported) > 120 and sum(abs(r["dh_m"]) > 0.05 for r in reported) <= 2
+    assert all(r["cloud_se_m"] <= 0.02 for r in reported)
+    # 한 줄로 늘어선 점에는 평면이 정해지지 않는다.
+    line = np.linspace(0.05, 0.25, 12)
+    assert fit_plane(line, 2 * line, 0.1 * line) is None and fit_plane(line[:5], line[:5] ** 2, line[:5]) is None
+    # 걸러 내기가 여섯 번째 반복에서 끝나도 돌려주는 평면은 남긴 점에 맞춘 것이다(잔차 표준편차가 그 평면의 것).
+    u, v = rng.uniform(-0.3, 0.3, 400), rng.uniform(-0.3, 0.3, 400)
+    z = 0.1 * u + np.where(rng.random(400) < 0.3, rng.uniform(0.02, 0.5, 400), rng.normal(0, 0.004, 400))
+    fit = fit_plane(u, v, z)
+    residual = np.abs(z - np.column_stack([np.ones(400), u, v]) @ fit["plane"])
+    kept = np.sort(residual)[:round(400 * (1 - fit["dropped"]))]
+    assert fit["rough"] == pytest.approx(float(np.sqrt((kept ** 2).sum() / (len(kept) - 3))), rel=0.02)
+
+
+def test_height_offset_keeps_steps_independent_of_a_vertical_shift():
+    """점군 전체가 단차의 절반 넘게 위아래로 밀려 있어도 단차 위 실측점은 자기 면과 비교한다."""
+    step = lambda u: np.where(u > 0, 0.20, 0.0)
+    for shift in (0.0, 0.15, -0.15, 0.40, -25.0):
+        rng = np.random.default_rng(8)
+        probes = []
+        for k, (surface, height) in enumerate(((step, 0.20), (step, 0.0), (lambda u: 0.02 * u, 0.0), (lambda u: 0 * u, 0.0)) * 3):
+            u, v, z = patch(surface, rng, density=2000)
+            probes.append(Probe(f"p{k}", 0.0, 0.0, height, parts=[(u, v, z + shift)], tangent=(0.0, 1.0)))
+            find_sides(probes[-1], 0.30, 0.03, 0.03, 10)
+        offset, agreed = height_offset(probes, 0.03)
+        assert offset == pytest.approx(shift, abs=0.005) and agreed == 12
+        for p in probes:
+            resolve(p, offset, 0.03, 0.02)
+        assert [p.result["basis"] for p in probes] == ["오른쪽", "왼쪽", "양쪽", "양쪽"] * 3
+        assert all(abs(p.result["dh_m"] - shift) < 0.005 for p in probes)
+    # 모든 실측점이 같은 단차의 위쪽에만 있으면 두 값이 같은 수로 모인다. 그때는 0에 가까운 쪽을 고른다.
+    probes = [Probe(f"p{k}", 0.0, 0.0, 0.20, parts=[patch(step, rng, density=2000)], tangent=(0.0, 1.0)) for k in range(4)]
+    for p in probes:
+        find_sides(p, 0.30, 0.03, 0.03, 10)
+    assert height_offset(probes, 0.03)[0] == pytest.approx(0.0, abs=0.005)
+    assert height_offset([Probe("빈", 0.0, 0.0, 0.0)], 0.03) == (None, 0)
 
 
 # ---- 여러 점군의 횡단 비교 (compare-sections) ----
@@ -395,6 +565,14 @@ def test_compare_sections_of_two_clouds(job, capsys):
     other = job.run()
     out = compare(job, ("PIX4D", first), ("ODX_A", other), ok=False)
     assert "measured_differ" in (out / "diagnostics.csv").read_text(encoding="utf-8")
+    # 점명과 높이는 같고 위치만 다른 실측 파일(동쪽으로 20 cm)도 다른 자료다.
+    write_measured(job)
+    lines = (job.base / "실측.csv").read_text(encoding="utf-8").splitlines()
+    moved = [",".join([name, x, f"{float(y) + 0.2:.3f}", h]) for name, x, y, h in (line.split(",") for line in lines[1:])]
+    (job.base / "실측.csv").write_text("\n".join(lines[:1] + moved) + "\n", encoding="utf-8")
+    other = job.run()
+    out = compare(job, ("PIX4D", first), ("ODX_A", other), ok=False)
+    assert "measured_differ" in (out / "diagnostics.csv").read_text(encoding="utf-8")
     # 실측 대조가 없는 실행은 지반선만 비교한다.
     del job.cfg["measured"]
     other = job.run()
@@ -437,7 +615,8 @@ def test_demo_data_runs_through_all_section_commands(tmp_path, capsys):
                  "--run", f"PIX4D={runs[0]}", "--run", f"ODX={runs[1]}"]) == 0
     out = sorted((base / "결과" / "compare-sections").iterdir())[-1]
     summary = {r["run"]: r for r in csv_rows(out / "compare_summary.csv")}
-    assert int(summary["PIX4D"]["measured_points"]) >= 98 and int(summary["PIX4D"]["steps"]) >= 32
+    # '나'는 모서리가 12 cm 폭으로 뭉개지고 잡음이 2 cm라, 꺾임선 위의 실측점 일부는 면이 안 잡혀 대조에서 빠진다.
+    assert int(summary["PIX4D"]["measured_points"]) >= 85 and int(summary["PIX4D"]["steps"]) >= 24
     # '나' 점군은 측구 바닥이 6 cm 얕게 만들어져 있어 단차 차이가 훨씬 크게 나온다.
     assert float(summary["PIX4D"]["rmse_step_diff_m"]) < 0.02 < float(summary["ODX"]["rmse_step_diff_m"])
     assert abs(float(summary["PIX4D"]["mean_dh_m"]) - 0.01) < 0.005

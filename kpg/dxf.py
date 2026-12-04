@@ -3,10 +3,13 @@
 선(LINE), 2차원 폴리선(POLYLINE), 원(CIRCLE), 글자(TEXT), 점(POINT)만 쓴다. 글자와 레이어 이름은 ASCII만 허용한다.
 R12에는 유니코드 규정이 없어 한글은 CAD의 코드페이지 설정에 따라 깨질 수 있기 때문이다.
 """
+import math
 from .config import InputError
 
 
 def _number(value):
+    if not math.isfinite(value):           # nan이 들어간 DXF는 CAD가 열지 못하거나 도면 범위가 망가진다
+        raise InputError(f"DXF에 쓸 수 없는 수치입니다: {value}")
     return f"{value:.4f}"
 
 
