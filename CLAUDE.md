@@ -31,9 +31,9 @@
 
 ## 4. 현재 상태
 
-- KPG 0.1.0: `inspect-photos`, `make-gcp`, `make-geo` 세 명령이 구현돼 있다.
-- `python -m pytest -q` 결과: 101개 통과(검토용 `tests/test_probe_review.py`에 남은 P4·P5 재현 2개, 실제 M4E 원본 검사 1개 포함).
-- 작업 브랜치: `phase1-review-fixes`. P1·P2·P3 완료(2026-12-04).
+- KPG 0.1.0: `inspect-photos`, `make-gcp`, `make-geo`, `verify-ab` 네 명령이 구현돼 있다.
+- `python -m pytest -q` 결과: 109개 통과(실제 M4E 원본 검사 1개 포함).
+- 작업 브랜치: `phase1-review-fixes`. P1~P5 완료(2026-12-04). 재현 검사 파일 `tests/test_probe_review.py`는 모두 정식 검사로 옮기고 지웠다.
 - 2026-12-04: 실제 M4E 원본이 MPO 형식이라 모든 명령이 사진 읽기에서 실패하던 결함을 고쳤다(아래 8절).
 - 실제 M4E 원본 4장으로 `inspect-photos`만 확인했다. 마킹·측량표·지오이드, Windows 실기, ODX 설치판은 아직이다.
 
@@ -56,7 +56,7 @@
 ### 권장
 
 3. ✅ **완료**(`dji_meta.check_camera`, 오류 코드 `dewarp`, `camera_mix`) — **카메라·영상 조건 혼합 검사 (P3)**: 선정 사진에서 `DewarpFlag`가 0이 아니거나, `ImageSource`·카메라 모델·영상 크기가 섞여 있으면 오류로 멈춘다.
-4. **A/B 입력 동일성 자동 확인 (P4, P5)**
+4. ✅ **완료**(`gcp_manifest.json`, `kpg/verify_ab.py`) — **A/B 입력 동일성 자동 확인 (P4, P5)**
    - make-gcp가 마킹·측량표·선정 기록·출력 파일의 SHA-256을 담은 manifest를 남기게 한다.
    - `verify-ab` 명령을 추가해 A/B 두 프로젝트의 images 집합, gcp_list, geo 해시를 대조한다.
 5. **검사점 기하 기록**: 검사점별 관측 사진 사이의 최대 거리(촬영 기선)를 기록하고, 기준에 못 미치면 경고한다. 1번 작업 후에 하면 된다.

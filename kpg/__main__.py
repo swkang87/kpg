@@ -8,33 +8,42 @@ from pyproj.exceptions import ProjError
 import yaml
 
 from . import __version__
-from .config import Config, safe_output
+from .config import Config, InputError, safe_output
 from .dji_meta import FIELDS, inspect
 from .gcp_writer import make_gcp
 from .geo_writer import DETAIL_FIELDS, make_geo
 from .report import Run, publish, write_csv
+from .verify_ab import verify_ab
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m kpg", description="관보 사진측량 A/B 비교시험 입력 도구")
     parser.add_argument("--version", action="version", version=__version__)
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("inspect-photos", "make-gcp", "make-geo"):
+    for name in ("inspect-photos", "make-gcp", "make-geo", "verify-ab"):
         cmd = commands.add_parser(name)
         cmd.add_argument("--config", type=Path, required=True, help="현장 설정 YAML 파일")
-        if name != "inspect-photos":
+        if name == "verify-ab":
+            cmd.add_argument("--a", type=Path, required=True, help="A 시험 프로젝트 폴더(images, gcp_list.txt, geo.txt)")
+            cmd.add_argument("--b", type=Path, required=True, help="B 시험 프로젝트 폴더")
+            cmd.add_argument("--selection", type=Path, help="make-geo 후보 실행 폴더")
+            cmd.add_argument("--gcp-run", type=Path, help="--selection으로 성공한 make-gcp 실행 폴더")
+        elif name != "inspect-photos":
             cmd.add_argument("--selection", type=Path, help="이전 make-geo 실행 폴더")
             cmd.add_argument("--processing-dir", type=Path, help="ODX에 전달할 실제 images 폴더")
         if name == "make-gcp":
             cmd.add_argument("--preview", action="store_true", help="점별 PNG 검수 이미지 작성")
     args = parser.parse_args(argv)
-    for key in ("selection", "processing_dir"):
+    for key in ("selection", "processing_dir", "a", "b", "gcp_run"):
         value = getattr(args, key, None)
         setattr(args, key, value.resolve() if value is not None else None)
     run = None
     try:
         cfg = Config.load(args.config)
         root = safe_output(cfg, args.command, args.selection, args.processing_dir)
+        for project in (getattr(args, "a", None), getattr(args, "b", None), getattr(args, "gcp_run", None)):
+            if project is not None and (root.is_relative_to(project) or project.is_relative_to(root / args.command)):
+                raise InputError(f"출력과 대조 대상 경로가 겹칩니다: {root} / {project}")
         run = Run(root, args.command, cfg)
         run.summary(f"실행 폴더 {run.path}")
         if args.command == "inspect-photos":
@@ -48,6 +57,8 @@ def main(argv=None):
                 status = "사진 메타데이터 점검"
             elif args.command == "make-gcp":
                 status = make_gcp(cfg, run, stage, args)
+            elif args.command == "verify-ab":
+                status = verify_ab(cfg, run, stage, args)
             else:
                 status = make_geo(cfg, run, stage, args)
             if not run.errors:

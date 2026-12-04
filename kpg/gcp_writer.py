@@ -1,5 +1,6 @@
 from collections import defaultdict
 from hashlib import sha256
+import json
 from math import hypot
 import ntpath
 from pathlib import PureWindowsPath
@@ -13,7 +14,8 @@ from .config import InputError, number, positive
 from .crs import Plane
 from .dji_meta import check_camera, coordinates, load_photos
 from .marks import Names, marks
-from .report import write_csv, write_lines
+from . import __version__
+from .report import sha256 as file_sha256, write_csv, write_lines
 from .selection import Selection
 from .survey import read_survey
 
@@ -97,6 +99,28 @@ def photo_positions(plane):
                 cache[name] = exc
         return cache[name]
     return position
+
+
+def write_gcp_manifest(cfg, run, stage, plane, args, selection, used):
+    """gcp_list.txt를 만든 입력의 SHA-256 기록. verify-ab가 A/B 프로젝트와 대조한다."""
+    def entry(path):
+        return {"path": str(path), "sha256": run.digest(path)}
+    group = cfg.section("marks")
+    chosen = None
+    if selection:
+        chosen = {name: run.digest(args.selection / name) for name in ("selection.json", "selected_photos.txt", "geo.txt")}
+        chosen["folder"] = str(args.selection)
+    data = dict(
+        version=1, kpg=__version__, horizontal=plane.header,
+        config=entry(cfg.path), marks=entry(cfg.file("marks", "file")), survey=entry(cfg.file("survey", "file")),
+        pixel_offset=[str(group.get("pixel_offset_x", 0.0)), str(group.get("pixel_offset_y", 0.0))],
+        selection=chosen, processing_dir=str(args.processing_dir) if args.processing_dir else None,
+        images={name: run.digest(photo["path"]) for name, photo in sorted(used.items())},
+        outputs={"gcp_list.txt": file_sha256(stage / "gcp_list.txt")},
+    )
+    (stage / "gcp_manifest.json").write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n",
+                                             encoding="utf-8", newline="\n")
+    run.note(f"gcp_list.txt SHA256={data['outputs']['gcp_list.txt']}")
 
 
 def make_gcp(cfg, run, stage, args):
@@ -198,6 +222,8 @@ def make_gcp(cfg, run, stage, args):
         return
     write_lines(stage / "gcp_list.txt", [plane.header, *lines])
     verify_gcp(stage / "gcp_list.txt", plane.header, expected, selected)
+    write_gcp_manifest(cfg, run, stage, plane, args, selection,
+                       {p["image"]: p for p in photos if p["image"] in selected})
     if args.preview:
         previews(stage, obs, points, dirs)
     if selection and selection.mode == "constant_n":

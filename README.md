@@ -5,7 +5,7 @@ KPG 0.1.0은 DJI Matrice 4E 원본 JPG, PIX4Dmatic에서 내보낸 픽셀 마킹
 | 명령 | 주 산출물 | 쓰임 |
 |---|---|---|
 | `inspect-photos` | `photos_meta.csv` | 사진별 좌표 출처, 절대·상대 높이, RTK, 자세, 방향, 누락 태그 점검 |
-| `make-gcp` | `gcp_list.txt`, `gcp_check.csv`, `point_name_map.csv` | 측량점과 마킹 결합, 검사점 분리, 남은 관측 수 확인 |
+| `make-gcp` | `gcp_list.txt`, `gcp_check.csv`, `point_name_map.csv`, `gcp_manifest.json` | 측량점과 마킹 결합, 검사점 분리, 남은 관측 수 확인, 입력 해시 기록 |
 | `make-geo` | `geo.txt`, `geo_detail.csv`, `selected_photos.txt`, `excluded_photos.txt`, `selection.json` | 현장 높이 기준과 RTK 정책을 적용한 사진 위치 및 공통 처리 목록 생성 |
 
 ## 설치와 첫 실행
@@ -120,7 +120,24 @@ foreach ($projectDir in $projects) {
 }
 ```
 
-양쪽 성공 폴더에서 `Get-FileHash -Algorithm SHA256 -LiteralPath "실제 파일 경로"`로 `geo.txt`, `gcp_list.txt`, `selected_photos.txt` 각각의 A/B 해시가 같은지 확인한다. 최종 두 시험에 같은 GCP·geo 파일 쌍을 지정한다. 고정 N 출력은 이 절차를 거쳐도 시험 확인용이다.
+4. 각 프로젝트 폴더 바로 아래에 성공한 실행의 `gcp_list.txt`와 `geo.txt`를 복사한다. 프로젝트 폴더는 `images\`, `gcp_list.txt`, `geo.txt`만 있는 상태여야 한다.
+5. `verify-ab`로 두 프로젝트를 대조한다. `--gcp-run`에는 A 쪽 `make-gcp` 성공 실행 폴더를 준다.
+
+```powershell
+& $py -m kpg verify-ab --config $cfg --a "D:\ODX 비교\시험A" --b "D:\ODX 비교\시험B" --selection $cand --gcp-run "A의 make-gcp 성공 실행 폴더"
+```
+
+`verify-ab`는 다음이 하나라도 어긋나면 실패한다.
+- A/B의 images 사진 이름 집합과 각 사진의 SHA-256, `gcp_list.txt`와 `geo.txt`의 바이트 내용
+- 각 프로젝트 안에서 geo 사진 = images 사진, gcp 사진 ⊂ images 사진, 두 파일의 CRS 첫 줄
+- `--selection`: geo.txt가 선정 실행의 geo와 같고, images가 선정 목록·원본 해시와 같은지
+- `--gcp-run`: gcp_list.txt가 그 실행 결과와 같고, 그 실행이 `--selection`과 같은 선정으로, 같은 사진으로 만들어졌는지(`gcp_manifest.json`)
+- images 폴더의 `Thumbs.db`·`desktop.ini`(Windows 탐색기가 만들 수 있다), 사진이 아닌 항목
+- 프로젝트 폴더의 이전 처리 흔적(`opensfm`, `images.json`, `odm_*` 등)
+
+성공하면 `ab_manifest.json`에 두 파일과 사진의 해시, 사진·GCP·검사점·관측 수가 남는다. ODX에 넘기기 직전에 실행한다. 고정 N 출력은 이 절차를 거쳐도 시험 확인용이다.
+
+`make-gcp`의 `gcp_manifest.json`에는 설정·마킹·측량표의 경로와 SHA-256, 픽셀 오프셋, 사용한 선정 실행(`selection.json`, `selected_photos.txt`, `geo.txt` 해시), 사용 사진별 해시, `gcp_list.txt` 해시가 기록된다.
 
 ## ODX에서 비교할 조건
 
