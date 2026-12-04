@@ -275,7 +275,7 @@ def odx_report(cfg, run, stage, args):
     (run.path / "odx_report.json").write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n",
                                               encoding="utf-8", newline="\n")
     if log:
-        run.summary(f"시험 {test} — ODX {log['version']}, 처리시간 {log['total_time_s']}초, 사용 사진 {log['usable_images']}장, "
+        run.summary(f"시험 {test}: ODX {log['version']}, 처리시간 {log['total_time_s']}초, 사용 사진 {log['usable_images']}장, "
                     f"위치 갱신 {log['updated_positions']}장")
     if stats:
         for role, label in (("check", "검사점"), ("gcp", "GCP")):

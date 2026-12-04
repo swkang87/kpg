@@ -53,7 +53,7 @@ def lonlat(e, n, crs="EPSG:5187"):
 
 
 def csv_rows(path):
-    with path.open(encoding="utf-8", newline="") as stream:
+    with path.open(encoding="utf-8-sig", newline="") as stream:
         return list(csv.DictReader(stream))
 
 

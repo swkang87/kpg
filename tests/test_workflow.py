@@ -1,4 +1,5 @@
 import hashlib
+import os
 import shutil
 from pathlib import Path
 import subprocess
@@ -32,12 +33,25 @@ def test_common_selection_and_read_only_hashes(site):
     excluded = [r for r in csv_rows(gcp / "gcp_check.csv") if r["level"] == "EXCLUDED"]
     assert len(excluded) == 1 and excluded[0]["image"] == "다.jpg" and "34" in excluded[0]["message"]
     assert csv_rows(gcp / "point_name_map.csv")[1]["marked_images"] == "2"
+    # ODX가 읽는 파일에는 BOM이 없고, Excel로 여는 CSV에는 BOM이 있다(없으면 Excel에서 한글이 깨진다).
+    bom = b"\xef\xbb\xbf"
+    assert not any(p.read_bytes().startswith(bom) for p in (geo / "geo.txt", gcp / "gcp_list.txt", geo / "selected_photos.txt"))
+    assert all(p.read_bytes().startswith(bom) for p in (gcp / "gcp_check.csv", gcp / "point_name_map.csv", geo / "geo_detail.csv"))
     assert all(digest(p) == initial for p, initial in before.items())
     # Re-read by the package's real CLI in a fresh process for each command.
+    # 한국어 Windows에서 출력을 파일로 넘길 때처럼 CP949로 쓰게 한다. 안내문은 CP949 글자만으로 되어 있어야 한다.
     for cmd in ("inspect-photos", "make-geo", "make-gcp"):
         result = subprocess.run([sys.executable, "-m", "kpg", cmd, "--config", str(cfg)],
-                                cwd=Path(__file__).resolve().parents[1], capture_output=True)
+                                cwd=Path(__file__).resolve().parents[1], capture_output=True,
+                                env={**os.environ, "PYTHONIOENCODING": "cp949"})
         assert result.returncode == 0, result.stderr
+        printed = result.stdout.decode("cp949")
+        assert "성공: " in printed and "\\u" not in printed and "\\x" not in printed
+    # CP949에 없는 글자가 섞여도 출력에서 죽지 않고 \uXXXX로 바꿔 쓴다.
+    result = subprocess.run([sys.executable, "-m", "kpg", "make-geo", "--config", str(site.base / "없는—설정.yaml")],
+                            cwd=Path(__file__).resolve().parents[1], capture_output=True,
+                            env={**os.environ, "PYTHONIOENCODING": "cp949"})
+    assert result.returncode == 2 and "\\u2014" in result.stderr.decode("cp949") and b"Traceback" not in result.stderr
 
 
 @pytest.mark.parametrize("fault", ["missing", "extra", "extra_tif", "case", "different_bytes", "original_changed",

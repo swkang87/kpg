@@ -129,7 +129,7 @@ class Heights:
             if "h_ellipsoid_m" in control or "H_orthometric_m" in control:
                 h, H = (float(number(required(control, k), k)) for k in ("h_ellipsoid_m", "H_orthometric_m"))
                 if abs((h - H) - actual) > tol:
-                    raise InputError(f"기준점 h−H={h-H}와 모델 N={actual} m 불일치")
+                    raise InputError(f"기준점 h-H={h-H}와 모델 N={actual} m 불일치")
 
     def undulation(self, lon, lat):
         n = self.grid.at(lon, lat) if self.grid is not None else self.constant
@@ -146,5 +146,5 @@ class Heights:
         if self.mode == "ellipsoidal":
             return h, None, None, h
         n = self.undulation(lon, lat)
-        H = float(number(h - n, "H = h − N"))
+        H = float(number(h - n, "H = h - N"))
         return h, n, H, H

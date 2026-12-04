@@ -47,7 +47,7 @@ JUNK = {"thumbs.db", "desktop.ini", ".ds_store"}
 def junk_hint(names):
     junk = sorted(n for n in names if n.casefold() in JUNK)
     if junk:
-        return (f" — {', '.join(junk)}는 Windows 탐색기의 미리보기·폴더 설정이 자동으로 만든 파일일 수 있습니다. "
+        return (f". {', '.join(junk)}는 Windows 탐색기의 미리보기·폴더 설정이 자동으로 만든 파일일 수 있습니다. "
                 "삭제한 뒤 다시 실행하세요")
     return ""
 

@@ -14,7 +14,9 @@ def sha256(path):
 
 
 def write_csv(path, fields, rows):
-    with path.open("w", encoding="utf-8", newline="") as stream:
+    # CSV는 사람이 Excel로 여는 표다. BOM이 없으면 한국어 Windows의 Excel이 CP949로 읽어 한글이 깨진다.
+    # ODX 입력(gcp_list.txt, geo.txt)과 TXT·JSON은 write_lines 등으로 BOM 없이 쓴다.
+    with path.open("w", encoding="utf-8-sig", newline="") as stream:
         writer = csv.DictWriter(stream, fields, extrasaction="ignore", lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)

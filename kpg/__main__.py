@@ -39,6 +39,11 @@ def main(argv=None):
         if name == "make-gcp":
             cmd.add_argument("--preview", action="store_true", help="점별 PNG 검수 이미지 작성")
     args = parser.parse_args(argv)
+    # 한국어 Windows에서 출력을 파일이나 다른 프로그램으로 넘기면 CP949로 쓴다. CP949에 없는 글자(사진명·경로에 섞일 수
+    # 있다)가 하나라도 있으면 처리가 다 끝난 뒤에 출력에서 죽으므로, 그런 글자는 \uXXXX로 바꿔 쓴다.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
     for key in ("selection", "processing_dir", "a", "b", "gcp_run", "project", "verified"):
         value = getattr(args, key, None)
         setattr(args, key, value.resolve() if value is not None else None)
@@ -75,18 +80,18 @@ def main(argv=None):
                 run.diagnostics()
                 publish(run, stage)
                 warnings = sum(row["level"] == "WARNING" for row in run.rows)
-                run.summary(f"성공 — {status} (경고 {warnings}건)")
+                run.summary(f"성공: {status} (경고 {warnings}건)")
                 return 0
     except (OSError, ValueError, csv.Error, yaml.YAMLError, ProjError) as exc:
         if run is None:
-            print(f"오류 — {exc}", file=sys.stderr)
+            print(f"오류: {exc}", file=sys.stderr)
             return 2
         run.error("input_error", exc)
     run.diagnostics()
     for row in run.rows:
         if row["level"] == "ERROR":
             print(f"오류 [{row['code']}] {row.get('image') or row.get('point') or ''} {row['message']}", file=sys.stderr)
-    run.summary(f"실패 — 오류 {run.errors}개. 이번 실행의 진단표와 run_log.txt를 확인하세요")
+    run.summary(f"실패: 오류 {run.errors}개. 이번 실행의 진단표와 run_log.txt를 확인하세요")
     return 1
 
 
