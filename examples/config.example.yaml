@@ -104,3 +104,16 @@ sections:  # cross-sections
   text_height_m: 0.3  # 글자 높이(도면 단위 m)
   vertical_exaggeration: 1  # 높이 과장 배율
   offset_tick_m: 5  # 거리 눈금 간격
+measured:  # cross-sections: 실측 횡단 대조(선택). file을 비우면 대조하지 않는다
+  file: null  # GPS 측량기에서 내보낸 좌표 CSV. 예: D:/현장 자료/시험현장1/실측횡단.csv
+  has_header: true
+  columns: {name: 점명, x_north: X, y_east: Y, h: H}  # 측량표와 같이 X=북, Y=동. 머리글이 없으면 열 번호
+  max_line_distance_m: 1.0  # 횡단선에서 이 거리 안의 실측점을 그 횡단에 그린다
+  radius_m: 0.30  # 실측점 좌우 면을 맞출 때 넓히는 최대 반경
+  guard_m: 0.03  # 실측점 좌우로 이 폭 안의 점은 쓰지 않는다(모서리가 뭉개진 구간)
+  break_m: 0.03  # 좌우 면의 높이가 이보다 더 다르면 단차로 본다
+  planar_m: 0.02  # 한 평면으로 인정하는 잔차 표준편차
+  min_points: 10  # 한쪽 면을 맞추는 데 필요한 최소 점 수
+  step_min_m: 0.05  # 단차 대조: 두 실측점의 높이 차가 이 이상
+  step_max_width_m: 0.5  # 단차 대조: 두 실측점의 수평 간격이 이 이하
+  step_min_slope: 1.0  # 단차 대조: 높이 차/간격이 이 이상(1:1보다 급함)

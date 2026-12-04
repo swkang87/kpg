@@ -1,6 +1,6 @@
 """가장 단순한 DXF(R12, AC1009) 쓰기. ZWCAD·AutoCAD가 모두 읽는 형식이며 외부 라이브러리가 필요 없다.
 
-선(LINE), 2차원 폴리선(POLYLINE), 글자(TEXT), 점(POINT)만 쓴다. 글자와 레이어 이름은 ASCII만 허용한다.
+선(LINE), 2차원 폴리선(POLYLINE), 원(CIRCLE), 글자(TEXT), 점(POINT)만 쓴다. 글자와 레이어 이름은 ASCII만 허용한다.
 R12에는 유니코드 규정이 없어 한글은 CAD의 코드페이지 설정에 따라 깨질 수 있기 때문이다.
 """
 from .config import InputError
@@ -37,9 +37,13 @@ class Dxf:
     def point(self, layer, x, y):
         self._add("POINT", layer, (10, _number(x)), (20, _number(y)), (30, "0.0"))
 
-    def text(self, layer, x, y, height, value):
+    def circle(self, layer, x, y, radius):
+        self._add("CIRCLE", layer, (10, _number(x)), (20, _number(y)), (30, "0.0"), (40, _number(radius)))
+
+    def text(self, layer, x, y, height, value, rotation=0):
+        """rotation은 도(°), 반시계 방향. 90이면 아래에서 위로 읽는 세로쓰기."""
         self._add("TEXT", layer, (10, _number(x)), (20, _number(y)), (30, "0.0"), (40, _number(height)),
-                  (1, self._ascii(value)))
+                  (1, self._ascii(value)), *([(50, _number(rotation))] if rotation else []))
 
     def polyline(self, layer, points):
         self._add("POLYLINE", layer, (66, 1), (10, "0.0"), (20, "0.0"), (30, "0.0"), (70, 0))

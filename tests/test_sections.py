@@ -5,7 +5,7 @@ import yaml
 
 from conftest import csv_rows
 from kpg.__main__ import main
-from kpg.sections import interpolate, simplify, split_runs, station_name
+from kpg.sections import Probe, evaluate, interpolate, simplify, split_runs, station_name
 
 E0, N0 = 206800.0, 293000.0     # 중심선 시작점(EPSG:5187), 북쪽으로 진행
 LENGTH = 50.0
@@ -178,3 +178,148 @@ def test_bent_centerline_uses_bisector(job):
     summary = {r["station"]: r for r in csv_rows(out / "section_summary.csv")}
     assert list(summary) == ["No.0", "No.1", "No.2"]
     assert (summary["No.1"]["azimuth_right_deg"], summary["No.2"]["azimuth_right_deg"]) == ("135.0", "180.0")
+
+
+# ---- 실측 횡단 대조 ----
+
+# 꺾임선(경계석 ±3.5, 측구 벽 ±5.5·±6.0)에서 3 cm 떨어진 점을 포함한다. 실측은 꺾임선에 찍는 것이 보통이다.
+MEASURED_OFFSETS = (-9.0, -6.03, -5.97, -5.75, -5.53, -5.47, -4.5, -3.53, -3.47, -2.0, 0.0,
+                    2.0, 3.47, 3.53, 4.5, 5.47, 5.53, 5.75, 5.97, 6.03, 9.0)
+NAMES = [f"P{i:02d}" for i in range(1, len(MEASURED_OFFSETS) + 1)]
+
+
+def own_side(offset):
+    """그 실측점이 놓인 면이 어느 쪽에 있는가. 꺾임선에서 먼 점은 양쪽이 같은 면이다."""
+    for edge in (3.5, 5.5, 6.0):
+        if abs(abs(offset) - edge) < 0.05:
+            return "왼쪽" if offset < (edge if offset > 0 else -edge) else "오른쪽"
+    return "양쪽"
+
+
+def write_measured(job, extra=(), shift=0.0, station=20.0):
+    """측점 20 m(No.1) 횡단을 GPS로 잰 것처럼 만든다. 횡단선에서 앞뒤로 0.3 m씩 벗어나게 한다."""
+    lines = ["점명,X,Y,H"]
+    for i, (name, offset) in enumerate(zip(NAMES, MEASURED_OFFSETS)):
+        along = station + (0.3 if i % 2 else -0.3)
+        height = float(road_height(np.array(offset), along)) + shift
+        lines.append(f"{name},{N0 + along:.3f},{E0 + offset:.3f},{height:.3f}")
+    lines += list(extra)
+    (job.base / "실측.csv").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    job.cfg["measured"] = {"file": "실측.csv"}
+
+
+def test_measured_points_match_cloud_and_are_drawn(job, capsys):
+    ezdxf = pytest.importorskip("ezdxf")
+    write_measured(job, extra=[
+        f"밖1,{N0 + 30:.3f},{E0 + 2:.3f},{float(road_height(np.array(2.0), 30.0)):.3f}",    # 횡단선 사이
+        f"밖2,{N0 + 20:.3f},{E0 + 30:.3f},60.000",                                          # 점군 밖
+    ])
+    out = job.run()
+    rows = {r["point"]: r for r in csv_rows(out / "measured_compare.csv")}
+    assert len(rows) == 23
+    for name, offset in zip(NAMES, MEASURED_OFFSETS):
+        r = rows[name]
+        assert r["station"] == "No.1" and float(r["offset_m"]) == pytest.approx(offset)
+        assert abs(float(r["line_distance_m"])) == pytest.approx(0.3)
+        assert float(r["centerline_station_m"]) == pytest.approx(20.0, abs=0.31)
+        # 꺾임선 옆의 점도 자기 면의 높이와 비교되므로 높이 차가 1 cm 안이다(점 잡음 5 mm).
+        assert abs(float(r["dh_m"])) < 0.01 and r["basis"] == own_side(offset), (name, r)
+        assert float(r["cloud_se_m"]) < 0.005
+    assert abs(abs(float(rows["P08"]["cloud_step_m"])) - 0.20) < 0.015          # 경계석 양쪽 면의 높이 차
+    # 횡단선에서 먼 점은 높이만 대조하고, 점군 밖의 점은 경고한다.
+    assert rows["밖1"]["station"] == "" and abs(float(rows["밖1"]["dh_m"])) < 0.01
+    assert float(rows["밖1"]["centerline_station_m"]) == pytest.approx(30.0)
+    assert rows["밖2"]["dh_m"] == "" and rows["밖2"]["note"] == "주변에 점 없음"
+    warnings = {r["code"]: r["message"] for r in csv_rows(out / "diagnostics.csv")}
+    assert "extra_stations_m" in warnings["measured_unassigned"] and "20, 30 m" in warnings["measured_unassigned"]
+    assert "measured_no_cloud" in warnings
+    # 단차: 경계석 2곳(0.20 m)과 측구 벽 4곳(0.63, 0.65 m)
+    steps = csv_rows(out / "measured_steps.csv")
+    assert [(r["left_point"], r["right_point"]) for r in steps] == [
+        ("P02", "P03"), ("P05", "P06"), ("P08", "P09"), ("P13", "P14"), ("P16", "P17"), ("P19", "P20")]
+    # 실측 단차 = 오른쪽 점 높이 - 왼쪽 점 높이 (두 점이 횡단선 앞뒤로 0.6 m 떨어져 종단 1%만큼 6 mm가 더해진다)
+    assert all(float(r["measured_step_m"]) == pytest.approx(
+        float(rows[r["right_point"]]["measured_h_m"]) - float(rows[r["left_point"]]["measured_h_m"])) for r in steps)
+    assert [round(abs(float(r["measured_step_m"])), 1) for r in steps] == [0.7, 0.6, 0.2, 0.2, 0.6, 0.7]
+    assert all(abs(float(r["diff_m"])) < 0.012 and float(r["width_m"]) == pytest.approx(0.06) for r in steps)
+    summary = {r["station"]: r for r in csv_rows(out / "measured_summary.csv")}
+    assert list(summary) == ["No.1", "(횡단 밖)", "전체"]
+    assert (summary["No.1"]["points"], summary["No.1"]["compared"], summary["No.1"]["steps"]) == ("21", "21", "6")
+    assert (summary["전체"]["points"], summary["전체"]["compared"]) == ("23", "22")
+    assert float(summary["전체"]["rmse_dh_m"]) < 0.006 and float(summary["전체"]["rmse_step_diff_m"]) < 0.008
+    printed = capsys.readouterr().out
+    assert "실측 대조 22/23점" in printed and "단차 대조 6곳" in printed
+    # 도면: No.1에 실측선 1개, 실측점마다 원과 세로로 쓴 높이 차
+    kinds = {}
+    for entity in ezdxf.readfile(out / "sections.dxf").modelspace():
+        kinds.setdefault((entity.dxftype(), entity.dxf.layer), []).append(entity)
+    line, = kinds[("POLYLINE", "KPG_MEASURED")]
+    points = [(v.dxf.location.x, v.dxf.location.y) for v in line.vertices]
+    datum = float({r["station"]: r for r in csv_rows(out / "section_summary.csv")}["No.1"]["datum_m"])
+    center = kinds[("LINE", "KPG_CENTER")][1].dxf.start               # 두 번째 횡단(No.1)의 (중심, 기준고)
+    assert [round(x - center.x, 3) for x, _ in points] == list(MEASURED_OFFSETS)
+    assert [round(y - center.y + datum, 3) for _, y in points] == [float(rows[n]["measured_h_m"]) for n in NAMES]
+    assert len(kinds[("CIRCLE", "KPG_MEASURED")]) == 21
+    labels = kinds[("TEXT", "KPG_MEASURED_TEXT")]
+    assert len(labels) == 21 and all(e.dxf.text[0] in "+-" and e.dxf.rotation == 90 for e in labels)
+    # 6 cm 간격으로 붙은 두 점의 글자는 하나를 점 아래에 써서 겹치지 않게 한다.
+    assert labels[7].dxf.insert.y > points[7][1] and labels[8].dxf.insert.y < points[8][1]
+
+
+def test_measured_shows_height_bias_and_rejects_bad_rows(job):
+    # 실측이 점군보다 5 cm 낮으면(점군이 5 cm 높으면) 평균 차가 +0.05로 나오고, 모양 차(표준편차)와 단차는 그대로다.
+    write_measured(job, shift=-0.05)
+    out = job.run()
+    rows = {r["point"]: r for r in csv_rows(out / "measured_compare.csv")}
+    assert all(abs(float(r["dh_m"]) - 0.05) < 0.01 for r in rows.values())
+    total = {r["station"]: r for r in csv_rows(out / "measured_summary.csv")}["전체"]
+    assert abs(float(total["mean_dh_m"]) - 0.05) < 0.003 and float(total["std_dh_m"]) < 0.006
+    assert float(total["rmse_dh_m"]) > 0.045 and float(total["rmse_step_diff_m"]) < 0.008
+    # 숫자가 아닌 높이, 중복 점명은 오류로 멈춘다.
+    write_measured(job, extra=["P01,293020.0,206800.0,50.0", "Q1,293020.0,206801.0,높이"])
+    out = job.run(ok=False)
+    errors = [r for r in csv_rows(out / "diagnostics.csv") if r["code"] == "measured_row"]
+    assert len(errors) == 2 and not (out / "measured_compare.csv").exists()
+    # 열 이름이 다른 내보내기는 설정으로 맞춘다(번호 지정, 머리글 없음, 공백 구분).
+    (job.base / "실측.csv").write_text(f"1 {N0 + 20:.3f} {E0:.3f} 50.200 CL\n", encoding="utf-8")
+    job.cfg["measured"].update(has_header=False, delimiter=" ", field_count=5,
+                               columns={"name": 1, "x_north": 2, "y_east": 3, "h": 4})
+    out = job.run()
+    row, = csv_rows(out / "measured_compare.csv")
+    assert row["station"] == "No.1" and abs(float(row["dh_m"])) < 0.01 and row["basis"] == "양쪽"
+    assert csv_rows(out / "measured_steps.csv") == []
+    job.cfg["measured"].update(radius_m=0.08)
+    out = job.run(ok=False)
+    assert "guard_m의 3배" in (out / "diagnostics.csv").read_text(encoding="utf-8")
+
+
+def probe_at(surface, height, rng, density=5000, keep=None):
+    """원점에 실측점이 있고 진행 방향이 북쪽인 0.8 m 정사각형 점군 조각. surface(u)는 횡단 방향 거리의 함수다."""
+    count = int(density * 0.64)
+    u, v = rng.uniform(-0.4, 0.4, count), rng.uniform(-0.4, 0.4, count)
+    z = surface(u) + rng.normal(0, 0.005, count)
+    if keep is not None:
+        u, v, z = u[keep(u)], v[keep(u)], z[keep(u)]
+    probe = Probe("p", 0.0, 0.0, height, parts=[(u, v, z)], tangent=(0.0, 1.0))
+    return evaluate(probe, 0.30, 0.03, 0.03, 0.02, 10)
+
+
+def test_measured_height_uses_the_facet_on_each_side():
+    rng = np.random.default_rng(21)
+    # 모서리가 4 cm 폭으로 뭉개진 0.20 m 단차. 위에서 재면 오른쪽 면, 아래에서 재면 왼쪽 면과 비교한다.
+    step = lambda u: np.clip((u + 0.02) / 0.04, 0, 1) * 0.20
+    top, bottom = probe_at(step, 0.20, rng), probe_at(step, 0.0, rng)
+    assert top["basis"] == "오른쪽" and abs(top["dh_m"]) < 0.005 and abs(top["cloud_step_m"] - 0.20) < 0.01
+    assert bottom["basis"] == "왼쪽" and abs(bottom["dh_m"]) < 0.005
+    # 법면 끝(평지에서 1:1.5 경사로 꺾임): 양쪽 면을 실측점까지 늘이면 같은 높이다. 한 평면으로 맞추면 2 cm쯤 뜬다.
+    toe = probe_at(lambda u: np.where(u > 0, u / 1.5, 0.0), 0.0, rng)
+    assert toe["basis"] == "양쪽" and abs(toe["dh_m"]) < 0.005
+    # 폭 15 cm인 경계석 윗면: 그 너머의 다른 높이 면이 섞이기 전에 반경 넓히기를 멈춘다.
+    curb = probe_at(lambda u: np.where(u < 0, 0.0, np.where(u < 0.15, 0.20, 0.05)), 0.20, rng)
+    assert curb["basis"] == "오른쪽" and abs(curb["dh_m"]) < 0.005 and curb["right_radius_m"] <= 0.135
+    assert curb["left_radius_m"] == 0.30
+    # 한쪽에만 점이 있으면 그쪽 면을, 점이 모자라면 값을 내지 않는다.
+    edge = probe_at(lambda u: 0.02 * u, 0.0, rng, keep=lambda u: u < 0)
+    assert edge["basis"] == "왼쪽" and abs(edge["dh_m"]) < 0.005 and "right_h_m" not in edge
+    sparse = probe_at(lambda u: 0 * u, 0.0, rng, density=20)
+    assert "dh_m" not in sparse and "10개 이상" in sparse["note"]

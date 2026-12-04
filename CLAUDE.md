@@ -33,10 +33,11 @@
 ## 4. 현재 상태
 
 - KPG 0.1.0: `inspect-photos`, `make-gcp`, `make-geo`, `verify-ab`, `odx-report`, `cross-sections` 여섯 명령이 구현돼 있다.
-- `cross-sections`(4단계 1차): 중심선 CSV + 측점 간격 + 좌우 폭으로 점군에서 횡단 지반선을 뽑아 DXF(R12)·CSV로 낸다. 합성 점군으로만 시험했다. 실측 횡단과의 수치 대조, ZWCAD 열기 확인, 실제 점군 조정이 남았다.
+- `cross-sections`(4단계 1차): 중심선 CSV + 측점 간격 + 좌우 폭으로 점군에서 횡단 지반선을 뽑아 DXF(R12)·CSV로 낸다. 합성 점군으로만 시험했다. ZWCAD 열기 확인, 실제 점군 조정이 남았다.
+- 실측 횡단 대조(`measured.file`, 2026-12-04): GPS 측량 좌표 CSV(점명, X=북, Y=동, H)를 그대로 받아 실측점별 높이 차(점군 − 실측)와 단차 차이를 낸다(`measured_compare.csv`, `measured_steps.csv`, `measured_summary.csv`, DXF 레이어 `KPG_MEASURED`). 실측점이 꺾임선 위에 있는 것을 전제로 **좌우 면을 따로 맞춘다**(`sections.evaluate`). 주변 점 전체에 평면 하나를 맞추는 방식은 경계석·측구에서 단차의 절반만큼 틀려서 버렸다. `guard_m`·`radius_m`·`break_m`은 실제 점군으로 조정해야 한다.
 - **ODX 결과 점군은 WGS84 UTM(부산 EPSG:32652)** 이다(GCP를 UTM으로 바꿔 처리, `modules/types.py`). 현장 좌표계와 비교하려면 변환이 필요하다.
 - `odx-report`(2·3단계 일부): ODX 처리 폴더에서 로그 대조, 실효 설정, 검사점 오차, 마킹 잔차, GPS 편향을 뽑는다. 형식은 ODX·OpenSfM 소스로 맞췄고 **실제 처리 결과로는 미검증**이다.
-- `python -m pytest -q` 결과: 130개 통과(실제 M4E 원본 검사 1개 포함).
+- `python -m pytest -q` 결과: 133개 통과(실제 M4E 원본 검사 1개 포함).
 - 작업 브랜치: `phase1-review-fixes`. 5절 필수·권장 항목(1~7) 모두 완료(2026-12-04). 남은 것은 실제 자료 검증과 ODX 단계. 재현 검사 파일 `tests/test_probe_review.py`는 모두 정식 검사로 옮기고 지웠다.
 - 2026-12-04: 실제 M4E 원본이 MPO 형식이라 모든 명령이 사진 읽기에서 실패하던 결함을 고쳤다(아래 8절).
 - 실제 M4E 원본 4장으로 `inspect-photos`만 확인했다. 마킹·측량표·지오이드, Windows 실기, ODX 설치판은 아직이다.
