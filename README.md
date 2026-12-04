@@ -194,7 +194,7 @@ docker run --rm -v "D:\ODX 비교:/datasets" webodm/odx --project-path /datasets
 
 ## ODX 결과 검수 (`odx-report`)
 
-ODX 처리가 끝난 프로젝트 폴더 하나를 읽어 비교시험에 필요한 값을 뽑는다. A와 B에 각각 실행한다. `--pair`에 짝이 되는 시험의 프로젝트 폴더를 주면 두 처리의 ODX 옵션이 `force-gps` 말고 같은지도 대조한다.
+ODX 처리가 끝난 프로젝트 폴더 하나를 읽어 비교시험에 필요한 값을 뽑는다. A와 B에 각각 실행한다. `--pair`에 짝이 되는 시험의 프로젝트 폴더를 주면 짝도 같은 기준으로 읽어, 두 처리가 `force-gps` 말고 같은 조건이고 둘 다 유효한 처리인지 대조한다.
 
 ```powershell
 & $py -m kpg odx-report --config $cfg --project "D:\ODX 비교\시험A" --verified "verify-ab 성공 실행 폴더" --pair "D:\ODX 비교\시험B"
@@ -203,11 +203,11 @@ ODX 처리가 끝난 프로젝트 폴더 하나를 읽어 비교시험에 필요
 
 | 읽는 파일 | 확인하는 것 |
 |---|---|
-| `log.json` | ODX 버전, 성공 여부, 전체·단계별 처리시간, `force_gps`·`use_exif` 옵션, `Updated … image positions` 수 = `Found … usable images` 수, 전역 GPS 정확도 덮어쓰기, `images.json` 재사용, 검사점만 남아 force-gps가 켜진 경우. 옵션 89개 전체를 `odx_report.json`에 남긴다 |
-| 짝 시험의 `log.json`(`--pair`) | 엔진·버전·사진 수가 같은지, 한쪽만 `force_gps`인지, 그 밖의 옵션이 모두 같은지. 프로젝트 이름·경로, `end_with`, `rerun*`, `max_concurrency`처럼 결과를 바꾸지 않는 값은 달라도 된다 |
+| `log.json` | ODX 버전, 성공 여부, 전체·단계별 처리시간, `force_gps`·`use_exif` 옵션, `Updated … image positions` 수 = `Found … usable images` 수, 전역 GPS 정확도 덮어쓰기, 검사점만 남아 force-gps가 켜진 경우, **이전 실행의 결과물을 다시 쓴 흔적**(`images.json`, OpenSfM 설정·특징점·정합·재구성·통계 등 ODX가 "이미 있어 건너뛴다"고 남긴 메시지), 재구성이 여러 덩어리로 나뉘어 ODX가 합친 경우, `--gcp`·`--geo`로 프로젝트 폴더 밖의 파일을 읽은 경우. 옵션 89개 전체를 `odx_report.json`에 남긴다 |
+| 짝 시험의 폴더 전체(`--pair`) | 엔진·버전·사진 수·재구성한 사진 수가 같은지, 한쪽만 `force_gps`인지, 그 밖의 옵션이 모두 같은지. 프로젝트 이름·경로, `end_with`, `rerun*`, `max_concurrency`처럼 결과를 바꾸지 않는 값은 달라도 된다. 짝에도 이 표의 검사를 모두 적용해, 짝이 실패했거나 입력이 다르거나 이전 결과물을 다시 쓴 처리면 `pair_invalid` 오류로 그 오류 코드를 알려 준다 |
 | `opensfm/config.yaml` | A: `bundle_use_gcp` 켬·`bundle_use_gps` 끔, B: GCP·GPS 제약과 `bundle_compensate_gps_bias` 켬 |
-| `opensfm/ground_control_points.json` | ODX가 읽은 점 역할·관측 수 = `gcp_list.txt` |
-| `opensfm/stats/stats.json` | 점별 오차(동·북·높이), 마킹 재투영 잔차, GPS 오차, **GPS 편향 추정값** |
+| `opensfm/ground_control_points.json` | ODX가 실제로 읽은 점이 프로젝트 폴더의 `gcp_list.txt`와 **값까지** 같은지: 점 역할, 관측 수, 좌표(2 mm 이내), 마킹 픽셀(0.01 px 이내). `gcp_list.txt`를 고친 뒤 ODX를 다시 돌리지 않은 처리를 잡는다 |
+| `opensfm/stats/stats.json` | 점별 오차(동·북·높이), 마킹 재투영 잔차, GPS 오차, **GPS 편향 추정값**, 재구성 덩어리 수와 빠진 사진 수. ODX가 읽은 점인데 통계에 없는 점 |
 | `opensfm/exif/*.exif`, `opensfm/reference_lla.json` | ODX가 쓴 사진 위치의 평균. 편향 추정값을 사진 위치에서의 실제 이동량으로 바꾸는 데 쓴다 |
 
 산출물은 `odx_report.json`(전체 값), `point_errors.csv`(점별 오차), `mark_residuals.csv`(관측별 재투영 잔차 픽셀)다. 시험을 무효로 만드는 문제는 오류로 기록하고 종료 코드 1을 돌려주지만 보고서는 남긴다.
@@ -217,9 +217,14 @@ ODX 처리가 끝난 프로젝트 폴더 하나를 읽어 비교시험에 필요
 - **높이 기준 오류 찾기**: A에서는 `gps_offset` 경고(결과 - 사진 위치의 평균)로, B에서는 `gps_bias` 경고(ODX가 편향 보정으로 사진 위치를 옮긴 양)로 나타난다. 둘 다 **상이 음수면 사진 높이가 GCP 기준보다 높았다**는 뜻이다. B는 편향을 흡수하므로 검사점 오차만 보면 정상처럼 보일 수 있다. 경고 기준은 `odx.bias_warn_m`(기본 0.5 m)이다.
 - **B의 편향은 사진 위치에서의 이동량으로 읽는다**: ODX가 추정하는 편향은 회전·축척·이동을 함께 가진 변환이라, `stats.json`의 이동 성분(`translation`)만 읽으면 작은 회전이 사진 높이만큼의 팔 길이로 섞인다. 실제 처리에서 이동 성분은 북 4.5 m였지만 사진 위치는 3 mm도 움직이지 않은 경우가 있었다. `odx-report`는 사진 위치 평균에 그 변환을 적용해 실제 이동량(`gps_bias.…shift_at_photos_m`)을 내고 그 값으로 경고한다. 원래 값(`rotation`, `translation`, `scale`)도 `odx_report.json`에 남긴다.
 - **반 픽셀 원점**: 같은 입력을 `marks.pixel_offset_x/y` 0과 -0.5로 각각 처리해 **검사점** 쪽 `check.mean_residual_x_px`, `mean_residual_y_px`가 0에 가까운 쪽을 고른다. GCP 쪽 평균은 번들조정이 흡수해서 판정에 쓸 수 없다. 실제 엔진에서 모든 마킹을 +0.5 px 밀어 처리하니 GCP 평균은 -0.05, -0.07 px에 그쳤고 검사점 평균은 -0.27, -0.68 px(밀지 않으면 0.01 px)로 드러났다. 검사점 평균이 x·y 모두 음수 쪽으로 약 반 픽셀이면 `pixel_offset`을 -0.5로 한다. 검사점 마킹 수가 적으면 평균이 흔들리므로 마킹 40개 안팎은 있어야 한다. 반 픽셀은 M4E 고도 44 m에서 지상 약 6 mm다.
-- `--verified`를 주면 사용 사진 수, 점 수, `gcp_list.txt`·`geo.txt` 해시가 `verify-ab`로 확인한 입력과 같은지도 대조한다.
+- **B인데 편향이 없으면 B 시험이 아니다**: B의 `stats.json`에 편향이 추정되지 않은 채(회전 0, 이동 0, 축척 1) 적혀 있으면 `bias_missing` 오류다. ODX가 나뉜 재구성을 합치면 편향 추정값이 사라져, 사진 높이가 25 m 틀려도 "0 m 옮김"으로 보인다. B는 편향 보정 뒤의 값이라 결과 - 사진 위치의 평균이 0에 가까워야 하므로(실제 처리: 편향 -25.2 m일 때 평균 -0.002 m), 이 평균이 `odx.bias_warn_m`을 넘으면 B에서는 경고가 아니라 `gps_offset` 오류다.
+- **새 폴더에서 처음부터 한 번에 처리한다**: 같은 폴더에서 다시 돌리거나 다른 처리의 `opensfm` 폴더를 가져다 쓰면 ODX는 있는 결과물을 그대로 쓰고 로그에 경고 한 줄만 남긴다. 그 결과는 이번 입력으로 만든 것이 아닐 수 있고 처리시간도 비교할 수 없으므로 `outputs_reused` 오류로 처리한다.
+- **빠진 사진과 나뉜 재구성은 오류다**: 재구성이 한 덩어리가 아니면 `components`, 재구성되지 않은 사진이 있으면 `shots_lost` 오류다. 빠진 사진이 횡단 구간과 상관없어 받아들일 수 있으면 설정 `odx.max_lost_photos`에 그 수를 적는다(그러면 경고). 그래도 A와 B가 재구성한 사진 수는 같아야 한다.
+- **ODX는 프로젝트 폴더의 `gcp_list.txt`·`geo.txt`를 읽어야 한다**: `--gcp`, `--geo`로 다른 경로를 주어 처리했으면 `input_path` 오류다. KPG와 `verify-ab`가 대조하는 파일이 ODX가 읽은 파일이 아니기 때문이다.
+- `--verified`를 주면 사용 사진 수, 점 수, `gcp_list.txt`·`geo.txt` 해시가 `verify-ab`로 확인한 입력과 같은지도 대조한다. `--pair`를 함께 주면 짝의 입력도 같은 확인본과 대조한다.
+- 결과 파일의 구조가 예상과 다르면(ODX 버전이 바뀌었거나 파일이 잘림) `odx_format` 오류를 내고, 읽을 수 있는 나머지 값은 보고서에 남긴다. `log.json`을 읽지 못하면 A인지 B인지 알 수 없으므로 시험별 판정은 하지 않는다.
 
-**확인한 것과 남은 것**: 파일 형식은 ODX 3.8.7(커밋 `3730775b`)과 그 OpenSfM(`c303f195`) 소스로 맞췄고, 2026-12-04에 도커판 3.8.7의 실제 처리 결과(공개 예제 사진 77장의 A·B, M4E 4장의 A·B)로 대조했다. 남은 것은 사무실 설치판과 Windows다. WebODM 화면으로 실행하면 프로젝트 폴더가 WebODM 자료 폴더 안에 있으므로 위치를 따로 확인한다. 실제 기준점·마킹으로 낸 정확도는 다음 주 자료가 와야 나온다.
+**확인한 것과 남은 것**: 파일 형식은 ODX 3.8.7(커밋 `3730775b`)과 그 OpenSfM(`c303f195`) 소스로 맞췄고, 2026-12-04에 도커판 3.8.7의 실제 처리 결과(공개 예제 사진 77장의 A·B, M4E 4장의 A·B)로 대조했다. 남은 것은 사무실 설치판과 Windows다. WebODM 화면으로 실행하면 프로젝트 폴더가 WebODM 자료 폴더 안에 있고 GCP 파일을 `--gcp` 경로로 넘기므로 지금 기준으로는 `input_path` 오류가 난다. 사무실에서 WebODM 화면을 쓰기로 하면 그 폴더 구조에 맞춰 고친다. 실제 기준점·마킹으로 낸 정확도는 다음 주 자료가 와야 나온다.
 
 ## 횡단 추출 (`cross-sections`)
 
@@ -333,7 +338,7 @@ $runs = Get-ChildItem "$demo\결과\cross-sections" | Sort-Object Name
 
 ## 검증 결과와 현장 인계
 
-**실행 결과**는 Linux x86_64, Python 3.13.18, pytest 9.1.1에서 `153 passed`다(2026-12-04). 올릴 때마다 GitHub Actions가 Windows와 Linux, Python 3.11과 3.13에서 같은 검사와 아래 "연습용 자료" 절차를 돌린다(`.github/workflows/tests.yml`). 1억 점 LAZ(677 MB, 횡단 51개)는 Linux 4코어에서 47초, 메모리 0.5 GB로 처리됐다. 이 실행에서 사용한 버전은 Pillow 13.0.0, pyproj 3.8.0(PROJ 9.8.1), PyYAML 6.0.3, numpy 2.5.3, laspy 2.7.0, ezdxf 1.4.5다.
+**실행 결과**는 Linux x86_64, Python 3.13.18, pytest 9.1.1에서 `215 passed`다(2026-12-04). 올릴 때마다 GitHub Actions가 Windows와 Linux, Python 3.11과 3.13에서 같은 검사와 아래 "연습용 자료" 절차를 돌린다(`.github/workflows/tests.yml`). 1억 점 LAZ(677 MB, 횡단 51개)는 Linux 4코어에서 47초, 메모리 0.5 GB로 처리됐다. 이 실행에서 사용한 버전은 Pillow 13.0.0, pyproj 3.8.0(PROJ 9.8.1), PyYAML 6.0.3, numpy 2.5.3, laspy 2.7.0, ezdxf 1.4.5다.
 
 **Linux 합성 검증**에는 실제 JPEG에 삽입한 APP1 XMP와 EXIF GPS, 한글·공백 경로에서의 세 CLI, CP949·BOM, 독립 점 좌표와 축 반전, 점 충돌·제외 후 마킹 소실, 원본 해시, 로컬 텍스트·GTX·GeoTIFF, 두 RTK 정책과 실패 재실행을 포함한다. 테스트는 임시 폴더에 자료를 만들고 오프라인에서 실행한다. ODX 파서의 9열 계약은 작성한 파일을 독립적으로 분해해 자세 결측, 0.02/0.03 m 정확도, 역투영 위치·높이를 확인한다.
 

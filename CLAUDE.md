@@ -40,9 +40,11 @@
 - 2026-12-04 독립 검토에서 나온 횡단 코드 결함 11건(면 고르기, 잘린 LAS 통과, 위치가 다른 실측 자료 통과, mm 반올림에 따른 측점 중복, 정수 설정값, nan, 틀 밖 점)을 고치고 검사를 추가했다. 면 고르기 규칙을 바꿀 때는 `tests/test_sections.py`의 `test_measured_does_not_report_a_neighbouring_facet`(드문 점군에서 옆 면 높이를 내지 않는지)를 기준으로 삼는다.
 - `compare-sections`(2026-12-04): 점군별 `cross-sections` 실행 폴더를 `--run 이름=폴더`로 받아 한 도면(`sections_compare.dxf`)과 한 표(`compare_summary.csv` 등)로 모은다. PIX4Dmatic·ODX A·ODX B를 실측과 나란히 놓고 보는 최종 판단표다. 합성 자료와 실제 ODX 점군 2개(`high`, `ultra`)로 시험했다.
 - **ODX 결과 점군은 WGS84 UTM(부산 EPSG:32652)** 이다(GCP를 UTM으로 바꿔 처리, `modules/types.py`). 현장 좌표계와 비교하려면 변환이 필요하다.
-- `odx-report`(2·3단계 일부): ODX 처리 폴더에서 로그 대조, 실효 설정, 검사점 오차, 마킹 잔차, GPS 편향을 뽑는다. `--pair`로 A/B 두 처리의 옵션이 `force-gps` 말고 같은지 대조한다. **2026-12-04 도커판 ODX 3.8.7을 직접 돌린 결과로 검증했다**(9절). 사무실 설치판과 Windows는 아직이다.
+- `odx-report`(2·3단계 일부): ODX 처리 폴더에서 로그 대조, 실효 설정, 검사점 오차, 마킹 잔차, GPS 편향을 뽑는다. `--pair`로 짝 시험을 같은 기준으로 읽어, 두 처리가 `force-gps` 말고 같은 조건이고 둘 다 유효한지 대조한다. **2026-12-04 도커판 ODX 3.8.7을 직접 돌린 결과로 검증했다**(9절). 사무실 설치판과 Windows는 아직이다.
+- 2026-12-04 `odx-report` 독립 검토 결함 7건을 고쳤다. 계산식(좌표 변환, 편향 환산, 부호)은 맞았고, 고친 것은 **무효인 처리를 통과시키던 빈틈**이다: (1) B인데 편향이 추정되지 않은 처리(`bias_missing`, B의 `gps_offset`은 오류), (2) ODX가 프로젝트 폴더 밖의 GCP·geo를 읽은 처리(`input_path`)와 `gcp_list.txt`와 값이 다른 점(좌표·픽셀까지 대조), (3) 이전 결과물 재사용(`outputs_reused`, 문구는 `REUSED`), (4) 무효인 짝(`pair_invalid`: 짝에도 같은 검사를 `Quiet`로 돌린다), (5) 나뉜 재구성·빠진 사진은 오류(`odx.max_lost_photos`로만 받아들임), (6) 구조가 다른 결과 파일은 추적 오류 대신 `odx_format`(`tolerant`), `log.json`을 못 읽으면 A/B를 짐작하지 않음, (7) 검사 보강. 검사를 고칠 때는 변형 검사(코드를 한 줄씩 망가뜨려 검사가 잡는지 확인)로 81가지를 모두 잡는 것을 확인했다. 새 검사를 넣을 때도 그 검사를 지우면 실패하는 시험을 함께 넣는다.
+- WebODM/NodeODM은 GCP 파일을 `--gcp <작업폴더>/gcp/…` 경로로 넘기므로 지금의 `input_path` 검사에 걸린다. 사무실에서 WebODM 화면으로 실행하기로 하면(실장 답 대기) 그 구조를 받아들이도록 고친다.
 - 연습용 자료: `examples/make_demo.py`가 합성 점군 2개(현장 좌표계, UTM+분류)·중심선·실측 CSV·설정을 만든다. 그 결과 DXF가 `examples/demo_output/`에 있다(ZWCAD 열기 확인용).
-- `python -m pytest -q` 결과: 153개 통과(실제 M4E 원본 검사 1개 포함). 2026-12-04부터 GitHub Actions(`.github/workflows/tests.yml`)가 올릴 때마다 **Windows**와 Linux에서 검사와 연습용 자료 절차를 돌린다. 결과는 `gh api repos/swkang87/kpg/actions/runs`로 본다.
+- `python -m pytest -q` 결과: 215개 통과(실제 M4E 원본 검사 1개 포함). 2026-12-04부터 GitHub Actions(`.github/workflows/tests.yml`)가 올릴 때마다 **Windows**와 Linux에서 검사와 연습용 자료 절차를 돌린다. 결과는 `gh api repos/swkang87/kpg/actions/runs`로 본다.
 - LAS에 기록된 좌표계는 글자가 아니라 좌표로 견준다(`sections.plane_gap`). LAS의 WKT1 표기에는 축 순서가 없어, 글자로 견주면 같은 EPSG:5187 점군(PIX4D가 낼 형식)을 다르다며 멈췄다(2026-12-04 수정).
 - 큰 점군: 1억 점 LAZ를 47초, 메모리 0.5 GB로 처리한다(조각 읽기).
 - 작업 브랜치: `phase1-review-fixes`. 5절 필수·권장 항목(1~7) 모두 완료(2026-12-04). 남은 것은 실제 자료 검증과 ODX 단계. 재현 검사 파일 `tests/test_probe_review.py`는 모두 정식 검사로 옮기고 지웠다.

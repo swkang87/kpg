@@ -60,7 +60,7 @@ def main(argv=None):
         if args.command == "compare-sections":
             args.run = [(label, Path(folder).resolve()) for label, folder in parse_runs(args.run)]
         others = [folder for _, folder in args.run] if args.command == "compare-sections" else []
-        for project in (*(getattr(args, key, None) for key in ("a", "b", "gcp_run", "project", "verified")), *others):
+        for project in (*(getattr(args, key, None) for key in ("a", "b", "gcp_run", "project", "verified", "pair")), *others):
             if project is not None and (root.is_relative_to(project) or project.is_relative_to(root / args.command)):
                 raise InputError(f"출력과 대조 대상 경로가 겹칩니다: {root} / {project}")
         run = Run(root, args.command, cfg)

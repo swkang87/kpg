@@ -77,7 +77,8 @@ odx:  # odx-report
   expected_version: "3.8.7"  # 검토 기준 ODX 버전. 다르면 경고
   expected_pc_quality: high  # 시험 조건인 --pc-quality. 로그의 값과 다르면 오류
   expected_feature_quality: high  # 시험 조건인 --feature-quality(ODX 기본값). 다르면 오류
-  bias_warn_m: 0.5  # GPS 오차 평균(A) 또는 GPS 편향 추정값(B)이 이보다 크면 경고
+  bias_warn_m: 0.5  # GPS 오차 평균(A) 또는 GPS 편향 추정값(B)이 이보다 크면 경고. B에서 편향 보정 뒤 평균이 이보다 크면 오류
+  max_lost_photos: 0  # 재구성되지 않은 사진을 몇 장까지 받아들일지. 넘으면 오류. 빠진 사진을 확인한 뒤에만 올린다
 pointcloud:  # cross-sections: 횡단을 뽑을 점군
   file: D:/ODX 비교/시험A/odm_georeferencing/odm_georeferenced_model.laz  # LAS/LAZ 또는 텍스트(E N H [분류])
   crs: null  # 필수. 점군의 수평 좌표계. ODX 결과는 WGS84 UTM(부산 EPSG:32652), PIX4Dmatic은 프로젝트 좌표계

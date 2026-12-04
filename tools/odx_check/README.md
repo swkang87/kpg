@@ -20,6 +20,8 @@ python -m kpg odx-report --config 설정.yaml --project <작업폴더>/시험A -
 python -m kpg odx-report --config 설정.yaml --project <작업폴더>/시험B --pair <작업폴더>/시험A
 ```
 
+A, B는 **새 폴더에서 처음부터** 돌린다. 시간을 줄이려고 정렬 폴더의 `opensfm/features` 등을 복사해 넣으면 값은 같게 나오지만 `odx-report`가 `outputs_reused` 오류를 낸다(이전 결과물을 다시 쓴 처리).
+
 기대하는 결과(2026-12-04, ODX 3.8.7에서 확인)
 
 - `point_errors.csv`의 `CHK-P02`가 (동 -0.30, 북 +0.20, 높이 -0.50) 부근. 나머지 검사점은 cm 이하.
