@@ -104,6 +104,10 @@ def main(target, density=800):
 
 
 if __name__ == "__main__":
+    # 한글을 못 쓰는 출력(영문 Windows에서 파일·다른 프로그램으로 넘길 때)에서도 죽지 않게 한다.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
     if len(sys.argv) != 2:
         raise SystemExit(__doc__)
     main(sys.argv[1])

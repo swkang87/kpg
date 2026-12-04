@@ -42,7 +42,9 @@
 - **ODX 결과 점군은 WGS84 UTM(부산 EPSG:32652)** 이다(GCP를 UTM으로 바꿔 처리, `modules/types.py`). 현장 좌표계와 비교하려면 변환이 필요하다.
 - `odx-report`(2·3단계 일부): ODX 처리 폴더에서 로그 대조, 실효 설정, 검사점 오차, 마킹 잔차, GPS 편향을 뽑는다. `--pair`로 A/B 두 처리의 옵션이 `force-gps` 말고 같은지 대조한다. **2026-12-04 도커판 ODX 3.8.7을 직접 돌린 결과로 검증했다**(9절). 사무실 설치판과 Windows는 아직이다.
 - 연습용 자료: `examples/make_demo.py`가 합성 점군 2개(현장 좌표계, UTM+분류)·중심선·실측 CSV·설정을 만든다. 그 결과 DXF가 `examples/demo_output/`에 있다(ZWCAD 열기 확인용).
-- `python -m pytest -q` 결과: 146개 통과(실제 M4E 원본 검사 1개 포함).
+- `python -m pytest -q` 결과: 153개 통과(실제 M4E 원본 검사 1개 포함). 2026-12-04부터 GitHub Actions(`.github/workflows/tests.yml`)가 올릴 때마다 **Windows**와 Linux에서 검사와 연습용 자료 절차를 돌린다. 결과는 `gh api repos/swkang87/kpg/actions/runs`로 본다.
+- LAS에 기록된 좌표계는 글자가 아니라 좌표로 견준다(`sections.plane_gap`). LAS의 WKT1 표기에는 축 순서가 없어, 글자로 견주면 같은 EPSG:5187 점군(PIX4D가 낼 형식)을 다르다며 멈췄다(2026-12-04 수정).
+- 큰 점군: 1억 점 LAZ를 47초, 메모리 0.5 GB로 처리한다(조각 읽기).
 - 작업 브랜치: `phase1-review-fixes`. 5절 필수·권장 항목(1~7) 모두 완료(2026-12-04). 남은 것은 실제 자료 검증과 ODX 단계. 재현 검사 파일 `tests/test_probe_review.py`는 모두 정식 검사로 옮기고 지웠다.
 - 2026-12-04: 실제 M4E 원본이 MPO 형식이라 모든 명령이 사진 읽기에서 실패하던 결함을 고쳤다(아래 8절).
 - 실제 M4E 원본 4장으로 전체 흐름(입력 생성 → ODX A/B → 보고서 → 횡단)을 한 번 통과시켰다(9절). 이때 마킹과 측량표는 정렬 결과에서 거꾸로 만든 것이다. 실제 마킹·측량표·지오이드, Windows 실기, 사무실 ODX 설치판은 아직이다.

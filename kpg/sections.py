@@ -185,6 +185,22 @@ def horizontal(crs):
     return crs.sub_crs_list[0] if crs.is_compound else crs
 
 
+def plane_gap(stored, wanted, corners):
+    """LAS에 기록된 좌표계와 설정한 좌표계가 같은 평면 좌표를 주는지 본다. 파일 범위의 점을 한쪽에서 다른 쪽으로
+    변환했을 때 움직이는 최대 거리(m)를 돌려준다. 0이면 같은 좌표계다. 견줄 수 없으면(지역 좌표계 등) None.
+
+    이름이나 정의를 글자로 견주면 안 된다. LAS는 좌표계를 옛 표기(WKT1)로 적는데, 그 표기에는 축 순서가 없어서
+    EPSG:5187(북, 동 순서로 정의됨)을 적었다 읽으면 pyproj가 '다른 좌표계'라고 답한다."""
+    if stored.equals(wanted, ignore_axis_order=True):
+        return 0.0
+    try:
+        transformer = Transformer.from_crs(stored, wanted, always_xy=True)
+        return max(hypot(mx - x, my - y) for (x, y), (mx, my) in
+                   ((corner, transformer.transform(*corner, errcheck=True)) for corner in corners))
+    except (ProjError, ValueError, OverflowError):
+        return None
+
+
 def read_cloud(cfg, run, cloud_crs):
     """점군을 (E, N, H, 분류) numpy 배열 조각으로 내놓는다. 분류가 없는 자료는 None."""
     import numpy as np
@@ -209,9 +225,21 @@ def read_cloud(cfg, run, cloud_crs):
                     run.warn("cloud_crs", f"점군에 기록된 좌표계를 읽지 못했습니다: {exc}")
                 if stored is None:
                     run.note("점군에 좌표계 기록 없음. pointcloud.crs 설정값을 사용")
-                elif not horizontal(stored).equals(cloud_crs, ignore_axis_order=True):
-                    raise InputError(f"점군에 기록된 좌표계 {horizontal(stored).name}와 pointcloud.crs "
-                                     f"{cloud_crs.name}가 다릅니다")
+                else:
+                    low, high = header.mins, header.maxs
+                    gap = plane_gap(horizontal(stored), cloud_crs, [
+                        (low[0], low[1]), (high[0], high[1]), ((low[0] + high[0]) / 2, (low[1] + high[1]) / 2)])
+                    if gap is None and (horizontal(stored).is_projected or horizontal(stored).is_geographic):
+                        raise InputError(f"점군에 기록된 좌표계 {horizontal(stored).name}의 좌표를 pointcloud.crs "
+                                         f"{cloud_crs.name}로 바꿔 볼 수 없습니다. 점군의 좌표계와 좌표 범위를 확인하세요")
+                    if gap is None:
+                        run.warn("cloud_crs", f"점군에 기록된 좌표계({horizontal(stored).name})가 지역 좌표계라 pointcloud.crs와 "
+                                 "견줄 수 없습니다. 설정값을 사용합니다")
+                    elif gap > 0.001:
+                        raise InputError(f"점군에 기록된 좌표계 {horizontal(stored).name}와 pointcloud.crs "
+                                         f"{cloud_crs.name}가 다릅니다(이 점군 범위에서 좌표가 {gap:.3f} m 차이)")
+                    elif not horizontal(stored).equals(cloud_crs, ignore_axis_order=True):
+                        run.note(f"점군에 기록된 좌표계 {horizontal(stored).name}: 표기는 다르지만 pointcloud.crs와 같은 좌표를 줌")
                 total = 0
                 for chunk in reader.chunk_iterator(CHUNK):
                     total += len(chunk)

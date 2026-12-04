@@ -19,10 +19,14 @@ import argparse
 import json
 import math
 from pathlib import Path
+import sys
 
 import numpy as np
 from pyproj import Transformer
 
+for stream in (sys.stdout, sys.stderr):            # 한글을 못 쓰는 출력에서도 죽지 않게
+    if hasattr(stream, "reconfigure"):
+        stream.reconfigure(errors="backslashreplace")
 parser = argparse.ArgumentParser()
 parser.add_argument("project", type=Path)
 parser.add_argument("target", type=Path)

@@ -50,7 +50,7 @@ def main(argv=None):
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="backslashreplace")
-    for key in ("selection", "processing_dir", "a", "b", "gcp_run", "project", "verified"):
+    for key in ("selection", "processing_dir", "a", "b", "gcp_run", "project", "verified", "pair"):
         value = getattr(args, key, None)
         setattr(args, key, value.resolve() if value is not None else None)
     run = None

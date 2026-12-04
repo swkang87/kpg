@@ -233,7 +233,7 @@ ODX 처리가 끝난 프로젝트 폴더 하나를 읽어 비교시험에 필요
 
 **입력**
 - `pointcloud.file`: LAS/LAZ, 또는 머리글 없는 텍스트(`E N H` 세 열이나 `E N H 분류` 네 열. 열이 더 있으면 넷째 열을 분류로 보지 않는다). 머리글의 점 수보다 적게 읽히는 LAS(복사가 끊긴 파일)와 숫자가 아닌 값이 든 텍스트는 오류로 멈춘다.
-- `pointcloud.crs`(필수): 점군의 수평 좌표계. **ODX는 결과 점군을 WGS84 UTM으로 낸다**(부산은 52N, `EPSG:32652`). `crs.horizontal`과 다르면 현장 좌표계로 변환한 뒤 횡단을 뽑는다. 높이는 그대로 쓴다. LAS에 기록된 좌표계가 설정과 다르면 멈춘다.
+- `pointcloud.crs`(필수): 점군의 수평 좌표계. **ODX는 결과 점군을 WGS84 UTM으로 낸다**(부산은 52N, `EPSG:32652`). `crs.horizontal`과 다르면 현장 좌표계로 변환한 뒤 횡단을 뽑는다. 높이는 그대로 쓴다. LAS에 기록된 좌표계가 설정과 다르면 멈춘다. 같은지는 이름이나 표기가 아니라 **좌표로** 판정한다(파일 범위의 점을 서로 변환해 1 mm 넘게 움직이면 다른 좌표계). LAS는 좌표계를 옛 표기(WKT1)로 적어서, 같은 EPSG:5187도 글자로 견주면 다르다고 나오기 때문이다. 지역 좌표계(Arbitrary)로만 적힌 점군은 견줄 수 없으므로 경고를 남기고 설정값을 쓴다.
 - `pointcloud.classes`(필수): 사용할 분류 번호 목록. 지면은 보통 `[2]`다. 분류가 안 된 점군이면 `all`.
 - `centerline.file`: 중심선 꼭짓점 CSV. 측량표와 같이 X=북, Y=동이다. 곡선 구간은 꼭짓점을 촘촘히 넣는다.
 - `sections.interval_m`, `left_m`, `right_m`(필수): 측점 간격과 좌우 폭.
@@ -333,7 +333,7 @@ $runs = Get-ChildItem "$demo\결과\cross-sections" | Sort-Object Name
 
 ## 검증 결과와 현장 인계
 
-**실행 결과**는 Linux x86_64, Python 3.13.18, pytest 9.1.1에서 `146 passed`다(2026-12-04). 이 실행에서 사용한 버전은 Pillow 13.0.0, pyproj 3.8.0(PROJ 9.8.1), PyYAML 6.0.3, numpy 2.5.3, laspy 2.7.0, ezdxf 1.4.5다.
+**실행 결과**는 Linux x86_64, Python 3.13.18, pytest 9.1.1에서 `153 passed`다(2026-12-04). 올릴 때마다 GitHub Actions가 Windows와 Linux, Python 3.11과 3.13에서 같은 검사와 아래 "연습용 자료" 절차를 돌린다(`.github/workflows/tests.yml`). 1억 점 LAZ(677 MB, 횡단 51개)는 Linux 4코어에서 47초, 메모리 0.5 GB로 처리됐다. 이 실행에서 사용한 버전은 Pillow 13.0.0, pyproj 3.8.0(PROJ 9.8.1), PyYAML 6.0.3, numpy 2.5.3, laspy 2.7.0, ezdxf 1.4.5다.
 
 **Linux 합성 검증**에는 실제 JPEG에 삽입한 APP1 XMP와 EXIF GPS, 한글·공백 경로에서의 세 CLI, CP949·BOM, 독립 점 좌표와 축 반전, 점 충돌·제외 후 마킹 소실, 원본 해시, 로컬 텍스트·GTX·GeoTIFF, 두 RTK 정책과 실패 재실행을 포함한다. 테스트는 임시 폴더에 자료를 만들고 오프라인에서 실행한다. ODX 파서의 9열 계약은 작성한 파일을 독립적으로 분해해 자세 결측, 0.02/0.03 m 정확도, 역투영 위치·높이를 확인한다.
 

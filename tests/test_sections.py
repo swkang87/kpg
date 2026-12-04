@@ -123,6 +123,45 @@ def test_dxf_is_readable_and_layers(job):
     assert len(lines) == 4 and abs(lines[1].dxf.start.x - (E0 - 10)) < 1e-3 and abs(lines[1].dxf.start.y - (N0 + 20)) < 1e-3
 
 
+@pytest.mark.parametrize("record, outcome", [
+    ("WKT1_GDAL", "same"), ("WKT1_ESRI", "same"), ("compound", "same"), ("renamed", "same"),
+    ("EPSG:5186", "stop"), ("bessel", "stop"), ("local", "warn")])
+def test_las_crs_record_is_compared_by_coordinates_not_by_text(job, record, outcome):
+    # LAS는 좌표계를 옛 표기(WKT1)로 적는다. 같은 EPSG:5187이라도 글자로 견주면 '다르다'고 나와 멈췄다.
+    laspy = pytest.importorskip("laspy")
+    from laspy.vlrs.known import WktCoordinateSystemVlr
+    from pyproj import CRS
+    from pyproj.crs import CompoundCRS
+    site = CRS.from_epsg(5187)
+    wkt = {
+        "WKT1_GDAL": site.to_wkt("WKT1_GDAL"), "WKT1_ESRI": site.to_wkt("WKT1_ESRI"),
+        "compound": CompoundCRS(name="현장", components=[site, CRS.from_epsg(5193)]).to_wkt("WKT1_GDAL"),
+        "renamed": site.to_wkt("WKT1_ESRI").replace("Korea_2000_Korea_East_Belt_2010", "Project_CS"),
+        "EPSG:5186": CRS.from_epsg(5186).to_wkt("WKT1_GDAL"),
+        "bessel": CRS.from_proj4("+proj=tmerc +lat_0=38 +lon_0=129 +k=1 +x_0=200000 +y_0=600000 +ellps=bessel "
+                                 "+units=m").to_wkt("WKT1_GDAL"),
+        "local": 'LOCAL_CS["Arbitrary (m)",UNIT["metre",1]]',
+    }[record]
+    e, n, h = make_cloud(np.random.default_rng(12), density=200)
+    header = laspy.LasHeader(point_format=6, version="1.4")
+    header.offsets, header.scales = [float(e.min()), float(n.min()), 0.0], [0.001, 0.001, 0.001]
+    header.vlrs.append(WktCoordinateSystemVlr(wkt))
+    header.global_encoding.wkt = True
+    las = laspy.LasData(header)
+    las.x, las.y, las.z = e, n, h
+    las.write(job.base / "점군.laz")
+    with laspy.open(job.base / "점군.laz") as reader:              # 적은 대로 읽히는지부터 확인
+        assert reader.header.parse_crs() is not None
+    job.cfg["pointcloud"] = {"file": "점군.laz", "crs": "EPSG:5187", "classes": "all"}
+    out = job.run(ok=outcome != "stop")
+    rows = csv_rows(out / "diagnostics.csv")
+    if outcome == "stop":
+        assert [r["level"] for r in rows] == ["ERROR"] and "m 차이" in rows[0]["message"]
+    else:
+        assert [r["code"] for r in rows if r["code"] == "cloud_crs"] == (["cloud_crs"] if outcome == "warn" else [])
+        assert abs(interpolate(split_runs(profile_of(out, "No.1"), 0.5), 0.0) - float(road_height(np.array(0.0), 20.0))) < 0.015
+
+
 def test_las_in_utm_with_ground_class(job):
     laspy = pytest.importorskip("laspy")
     from pyproj import CRS, Transformer
