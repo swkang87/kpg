@@ -385,7 +385,7 @@ $runs = Get-ChildItem "$demo\결과\cross-sections" | Sort-Object Name
 
 ## 검증 결과와 현장 인계
 
-**실행 결과**는 Linux x86_64, Python 3.13.18, pytest 9.1.1에서 `285 passed`다(2026-12-05). 올릴 때마다 GitHub Actions가 Windows와 Linux, Python 3.11과 3.13에서 같은 검사와 아래 "연습용 자료" 절차를 돌린다(`.github/workflows/tests.yml`). 1억 점 LAZ(677 MB, 횡단 51개)는 Linux 4코어에서 47초, 메모리 0.5 GB로 처리됐다. 이 실행에서 사용한 버전은 Pillow 13.0.0, pyproj 3.8.0(PROJ 9.8.1), PyYAML 6.0.3, numpy 2.5.3, laspy 2.7.0, ezdxf 1.4.5다.
+**실행 결과**는 Linux x86_64, Python 3.13.18, pytest 9.1.1에서 `290 passed`다(2026-12-05). 올릴 때마다 GitHub Actions가 Windows와 Linux, Python 3.11과 3.13에서 같은 검사와 아래 "연습용 자료" 절차를 돌린다(`.github/workflows/tests.yml`). 1억 점 LAZ(677 MB, 횡단 51개)는 Linux 4코어에서 47초, 메모리 0.5 GB로 처리됐다. 이 실행에서 사용한 버전은 Pillow 13.0.0, pyproj 3.8.0(PROJ 9.8.1), PyYAML 6.0.3, numpy 2.5.3, laspy 2.7.0, ezdxf 1.4.5다.
 
 **Linux 합성 검증**에는 실제 JPEG에 삽입한 APP1 XMP와 EXIF GPS, 한글·공백 경로에서의 세 CLI, CP949·BOM, 독립 점 좌표와 축 반전, 점 충돌·제외 후 마킹 소실, 원본 해시, 로컬 텍스트·GTX·GeoTIFF, 두 RTK 정책과 실패 재실행을 포함한다. 테스트는 임시 폴더에 자료를 만들고 오프라인에서 실행한다. ODX 파서의 9열 계약은 작성한 파일을 독립적으로 분해해 자세 결측, 0.02/0.03 m 정확도, 역투영 위치·높이를 확인한다.
 

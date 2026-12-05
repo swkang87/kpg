@@ -12,7 +12,7 @@ import yaml
 
 from conftest import csv_rows
 from kpg.__main__ import main
-from kpg.centerline import JOIN, Route, arc_points, bulged, join, station_value
+from kpg.centerline import Route, arc_points, bulged, flatten, join, station_value
 from kpg.config import InputError
 from kpg.sheets import height_axis, label_step, station_cells
 from test_sections import E0, N0, Job, make_cloud, road_height
@@ -224,9 +224,9 @@ def test_joining_pieces():
 
     def two(gap):
         return [("LINE", "1", [(E0, N0), (E0, N0 + 10.0)]), ("LINE", "2", [(E0, N0 + 10.0 + gap), (E0, N0 + 20.0)])]
-    assert len(join(two(JOIN - 0.0005), "c")[0]) == 3                     # 허용 틈 안이면 잇는다
+    assert len(join(two(0.0045), "c")[0]) == 3                            # 끝점이 5 mm 안이면 잇는다
     with pytest.raises(InputError, match="이어지지 않은 선이 2개"):
-        join(two(JOIN + 0.0005), "c")
+        join(two(0.0055), "c")
     # 이음매에 낀 2 mm 토막: 갈림길로 보지 않고 가까운 끝끼리 이어 하나의 선으로 만든다.
     stub = [("LINE", "1", [(E0, N0), (E0, N0 + 10.0)]), ("LINE", "2", [(E0, N0 + 10.0), (E0, N0 + 10.002)]),
             ("LINE", "3", [(E0, N0 + 10.002), (E0, N0 + 20.0)])]
@@ -269,6 +269,15 @@ def test_geometry_helpers():
         assert radius * (1 - math.cos(step / 2)) <= 0.001 + 1e-12 and step <= math.radians(0.1) + 1e-12
         assert points[0] == pytest.approx((radius * math.cos(0.3), radius * math.sin(0.3)))
         assert points[-1] == pytest.approx((radius * math.cos(1.3), radius * math.sin(1.3)))
+    # 조절점이 몇 개뿐인 스플라인(구간 하나가 수십 m)도 곡선에서 1 mm 넘게 벗어나지 않게 나눈다
+    spline = ezdxf.new().modelspace().add_open_spline([(0, 0, 0), (0, 30, 0), (20, 50, 0), (50, 50, 0)])
+    drawn = flatten(spline)
+    assert drawn[0] == pytest.approx((0, 0)) and drawn[-1] == pytest.approx((50, 50))
+    for point in spline.construction_tool().points(np.linspace(0, spline.construction_tool().max_t, 2001)):
+        gap = min(abs((b[0] - a[0]) * (point.y - a[1]) - (b[1] - a[1]) * (point.x - a[0])) / math.hypot(b[0] - a[0], b[1] - a[1])
+                  for a, b in zip(drawn, drawn[1:]) if min(a[0], b[0]) - 0.01 <= point.x <= max(a[0], b[0]) + 0.01
+                  and min(a[1], b[1]) - 0.01 <= point.y <= max(a[1], b[1]) + 0.01)
+        assert gap < 0.001
     route = Route([(0.0, 0.0), (0.0, 10.0), (10.0, 10.0)])
     assert route.total == 20 and route.locate(4.0, "") == ((0.0, 4.0), (0.0, 1.0))
     center, tangent = route.locate(10.0005, "")                    # 꼭짓점 위(허용차 안)는 이등분 방향
@@ -330,6 +339,8 @@ def test_start_station_in_station_notation(job):
     ("not_dxf", "DXF를 읽지 못했습니다"),
     ("dwg", "DWG는 읽지 못합니다"),
     ("csv_with_layer", "centerline.layer는 중심선 파일이 DXF일 때만 씁니다"),
+    ("csv_with_section_layer", "centerline.section_layer는 중심선 파일이 DXF일 때만 씁니다"),
+    ("csv_with_reverse", "centerline.reverse는 중심선 파일이 DXF일 때만 씁니다"),
     ("bad_reverse", "centerline.reverse: true 또는 false가 필요합니다"),
     ("bad_layer_name", "레이어 이름으로 쓸 수 없습니다"),
 ])
@@ -389,6 +400,9 @@ def test_centerline_that_cannot_be_used_stops_with_the_reason(job, fault, expect
         (job.base / "중심선.dwg").write_bytes(b"AC1032")
     elif fault == "csv_with_layer":
         job.cfg["centerline"]["file"] = "중심선.csv"
+    elif fault in ("csv_with_section_layer", "csv_with_reverse"):
+        # CSV 중심선에 도면 전용 설정을 쓰면, 조용히 무시하지 않고 멈춘다(뒤집었다고 믿고 결과를 쓰는 일을 막는다)
+        job.cfg["centerline"] = {"file": "중심선.csv", **({"reverse": True} if fault == "csv_with_reverse" else {"section_layer": "횡단선"})}
     elif fault == "bad_reverse":
         job.cfg["centerline"]["reverse"] = "yes"
     elif fault == "bad_layer_name":
@@ -468,6 +482,17 @@ def test_drawn_lines_alone_need_no_interval_or_width(job):
     assert "interval_m" in failure(job)
 
 
+def test_section_line_through_a_centerline_vertex_is_one_crossing(job):
+    def build(space, doc):
+        doc.layers.add("횡단선")
+        space.add_lwpolyline([(E0, N0), (E0, N0 + 25.0), (E0, N0 + 50.0)], dxfattribs=dict(layer="centerline"))
+        space.add_line((E0 - 4.0, N0 + 25.0), (E0 + 5.0, N0 + 25.0), dxfattribs=dict(layer="횡단선"))     # 꼭짓점을 지나는 횡단선
+    use_dxf(job, build, section_layer="횡단선")
+    job.cfg["sections"] = {"include_ends": False}
+    row, = csv_rows(job.run() / "section_summary.csv")
+    assert (row["station"], row["left_m"], row["right_m"]) == ("No.1+5", "4.0", "5.0")
+
+
 @pytest.mark.parametrize("lines, expected", [
     ([((2.0, 10.0), (9.0, 10.0))], "중심선과 만나지 않습니다"),
     ([((0.0, 10.0), (9.0, 10.0))], "중심선의 한쪽에만 그려져 있습니다"),
@@ -499,6 +524,12 @@ def test_bent_or_twice_crossing_section_lines_stop(curve):
     use_dxf(curve, build([[(E0 - 5, N0 + 10), (E0 + 5, N0 + 10), (E0 - 5, N0 + 10)]]), section_layer="cross")       # 갔다가 되돌아온 선
     assert "양 끝이 같은 위치입니다" in failure(curve)
     assert "centerline.section_layer는 중심선 레이어(centerline.layer)와 달라야 합니다" in failure(curve, centerline__section_layer="CENTERLINE")
+    # 중심선의 다른 구간(북진 구간)과 나란한 횡단선: 그 구간과는 만나지 않는 것으로 본다. 동진 구간에서는 오른쪽이 남쪽이다.
+    use_dxf(curve, build([[(E0 + 40, N0 + 45), (E0 + 40, N0 + 56)]]), section_layer="cross")
+    curve.cfg["sections"] = {"include_ends": False, "step_m": 0.2}
+    row, = csv_rows(curve.run() / "section_summary.csv")
+    assert (row["left_m"], row["right_m"], row["azimuth_right_deg"]) == ("6.0", "5.0", "180.0")
+    assert float(row["station_m"]) == pytest.approx(30 + ARC_LENGTH, abs=0.002)
     # 꼭짓점이 셋이어도 곧으면 받는다. 호 위에서는 그린 방향이 횡단 방향이 된다.
     (e, n), azimuth = on_curve(40.0)
     d = (math.sin(math.radians(azimuth)), math.cos(math.radians(azimuth)))
@@ -729,6 +760,8 @@ def test_sheet_dxf_versions_keep_korean_names(job, version, code):
     ("sections_per_sheet", 0, "drawing.sections_per_sheet: 1~12의 정수가 필요합니다"),
     ("sections_per_sheet", 2.5, "drawing.sections_per_sheet: 1~12의 정수가 필요합니다"),
     ("ground_layer", "지반*", "drawing.ground_layer: 레이어 이름으로 쓸 수 없습니다"),
+    ("ground_layer", " 지반", "drawing.ground_layer: 레이어 이름으로 쓸 수 없습니다"),         # 앞뒤 빈칸은 CAD가 받지 않는다
+    ("table_layer", "표" * 256, "drawing.table_layer: 레이어 이름으로 쓸 수 없습니다"),          # 255자를 넘는 이름
     ("text_layer", "지반", "drawing의 레이어 이름이 겹칩니다"),
     ("font", "굴림.ttc", "drawing.font: 글꼴 파일 이름"),
     ("profile_scale", 0, "drawing.profile_scale: 양수가 필요합니다"),

@@ -51,7 +51,7 @@
 - 2026-12-04 `odx-report` 독립 검토 결함 7건을 고쳤다. 계산식(좌표 변환, 편향 환산, 부호)은 맞았고, 고친 것은 **무효인 처리를 통과시키던 빈틈**이다: (1) B인데 편향이 추정되지 않은 처리(`bias_missing`, B의 `gps_offset`은 오류), (2) ODX가 프로젝트 폴더 밖의 GCP·geo를 읽은 처리(`input_path`)와 `gcp_list.txt`와 값이 다른 점(좌표·픽셀까지 대조), (3) 이전 결과물 재사용(`outputs_reused`, 문구는 `REUSED`), (4) 무효인 짝(`pair_invalid`: 짝에도 같은 검사를 `Quiet`로 돌린다), (5) 나뉜 재구성·빠진 사진은 오류(`odx.max_lost_photos`로만 받아들임), (6) 구조가 다른 결과 파일은 추적 오류 대신 `odx_format`(`tolerant`), `log.json`을 못 읽으면 A/B를 짐작하지 않음, (7) 검사 보강. 검사를 고칠 때는 변형 검사(코드를 한 줄씩 망가뜨려 검사가 잡는지 확인)로 81가지를 모두 잡는 것을 확인했다. 새 검사를 넣을 때도 그 검사를 지우면 실패하는 시험을 함께 넣는다.
 - WebODM/NodeODM은 GCP 파일을 `--gcp <작업폴더>/gcp/…` 경로로 넘기므로 지금의 `input_path` 검사에 걸린다. 사무실에서 WebODM 화면으로 실행하기로 하면(실장 답 대기) 그 구조를 받아들이도록 고친다.
 - 연습용 자료: `examples/make_demo.py`가 합성 점군 2개(현장 좌표계, UTM+분류)·중심선·실측 CSV·설정을 만든다. 그 결과 DXF가 `examples/demo_output/`에 있다(ZWCAD 열기 확인용).
-- `python -m pytest -q` 결과: 285개 통과(실제 M4E 원본 검사 1개 포함, 2026-12-05). 2026-12-04부터 GitHub Actions(`.github/workflows/tests.yml`)가 올릴 때마다 **Windows**와 Linux에서 검사와 연습용 자료 절차를 돌린다. 결과는 `gh api repos/swkang87/kpg/actions/runs`로 본다.
+- `python -m pytest -q` 결과: 290개 통과(실제 M4E 원본 검사 1개 포함, 2026-12-05). 2026-12-04부터 GitHub Actions(`.github/workflows/tests.yml`)가 올릴 때마다 **Windows**와 Linux에서 검사와 연습용 자료 절차를 돌린다. 결과는 `gh api repos/swkang87/kpg/actions/runs`로 본다.
 - LAS에 기록된 좌표계는 글자가 아니라 좌표로 견준다(`sections.plane_gap`). LAS의 WKT1 표기에는 축 순서가 없어, 글자로 견주면 같은 EPSG:5187 점군(PIX4D가 낼 형식)을 다르다며 멈췄다(2026-12-04 수정).
 - 큰 점군: 1억 점 LAZ를 47초, 메모리 0.5 GB로 처리한다(조각 읽기).
 - 작업 브랜치: `phase1-review-fixes`. 5절 필수·권장 항목(1~7) 모두 완료(2026-12-04). 남은 것은 실제 자료 검증과 ODX 단계. 재현 검사 파일 `tests/test_probe_review.py`는 모두 정식 검사로 옮기고 지웠다.
