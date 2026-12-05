@@ -83,18 +83,21 @@ pointcloud:  # cross-sections: 횡단을 뽑을 점군
   file: D:/ODX 비교/시험A/odm_georeferencing/odm_georeferenced_model.laz  # LAS/LAZ 또는 텍스트(E N H [분류])
   crs: null  # 필수. 점군의 수평 좌표계. ODX 결과는 WGS84 UTM(부산 EPSG:32652), PIX4Dmatic은 프로젝트 좌표계
   classes: null  # 필수. 사용할 분류 번호 목록(지면은 보통 [2]) 또는 all
-centerline:  # cross-sections: 중심선 꼭짓점 CSV
-  file: D:/현장 자료/시험현장1/중심선.csv
-  has_header: true
-  columns: {x_north: X, y_east: Y}  # 측량표와 같이 X=북, Y=동
+centerline:  # cross-sections: 중심선. 꼭짓점 CSV 또는 DXF(ZWCAD에서 그린 선)
+  file: D:/현장 자료/시험현장1/중심선.csv  # .dxf면 도면에서 읽는다(도면 x=동, y=북, 단위 m, 실제 좌표. DWG는 DXF로 저장해서)
+  has_header: true  # CSV일 때
+  columns: {x_north: X, y_east: Y}  # CSV일 때. 측량표와 같이 X=북, Y=동
+  layer: null  # DXF일 때 필수. 중심선이 있는 레이어(예: centerline). 그 레이어의 선·호·폴리선을 이어 하나로 읽는다
+  reverse: false  # DXF일 때. 측점을 그린 방향의 반대로 매기려면 true(실행 화면의 시작·끝 좌표로 확인)
+  section_layer: null  # DXF일 때 선택. 횡단선을 직접 그린 레이어. 그 직선마다 그린 위치·방향·폭대로 횡단을 낸다
 sections:  # cross-sections
-  start_station_m: 0  # 중심선 첫 꼭짓점의 측점 거리(m)
-  interval_m: null  # 필수. 측점 간격(m), 예: 20
-  left_m: null  # 필수. 중심선 왼쪽 폭(m)
+  start_station_m: 0  # 중심선 첫 꼭짓점의 측점. 거리(m) 또는 "No.36+13.4" 표기
+  interval_m: null  # 필수. 측점 간격(m), 예: 20. 도면에 그린 횡단선만 낼 때는 비워도 된다
+  left_m: null  # 필수. 중심선 왼쪽 폭(m). 그린 횡단선은 그 선의 길이를 따른다
   right_m: null  # 필수. 중심선 오른쪽 폭(m)
   station_base_m: 20  # 측점 번호 하나의 길이. No.3+10 = 70 m
   include_ends: true  # 중심선 시작점과 끝점에도 횡단을 낸다
-  extra_stations_m: []  # 추가로 낼 측점 거리(m) 목록
+  extra_stations_m: []  # 추가로 낼 측점 목록. 거리(m) 또는 "No.37+5" 표기
   band_m: 0.15  # 횡단선 양쪽으로 이 거리 안의 점을 쓴다
   step_m: 0.05  # 거리 칸 크기
   statistic: median  # 칸의 대표 높이: median, min, mean
@@ -107,6 +110,23 @@ sections:  # cross-sections
   text_height_m: 0.3  # 글자 높이(도면 단위 m)
   vertical_exaggeration: 1  # 높이 과장 배율
   offset_tick_m: 5  # 거리 눈금 간격
+profile:  # cross-sections: 종단(중심선을 따라가는 지반고). 횡단이 있는 측점은 그 횡단의 중심 높이를 쓴다
+  step_m: 1.0  # 측점 사이에서 지반고를 뽑는 간격(m)
+  half_width_m: 0.25  # 중심선 좌우로 이 폭 안의 점을 쓴다(앞뒤로는 step_m의 절반)
+  min_points: 3  # 점이 이보다 적은 위치는 비운다(정수)
+  max_gap_m: 5.0  # 지반고가 빈 구간이 이보다 길면 종단면도의 지반선을 끊는다
+drawing:  # cross-sections: 사무실 양식 도면(profile.dxf 종단면도, section_sheets.dxf 횡단면도). 기본값은 2026-12에 받은 도면의 값
+  dxf_version: R2010  # R2000, R2004, R2007, R2010, R2013, R2018
+  font: gulim.ttc  # 글자 스타일 KPG의 글꼴 파일
+  ground_layer: 지반  # 지반선 레이어(색 8)
+  text_layer: 체인_text  # 측점명·지반고 글자와 중심 표시 레이어(색 7)
+  table_layer: KPG_표  # 종단면도의 표와 눈금 레이어
+  sheet_layer: KPG_도곽  # 횡단면도의 A3 자리 표시(출력하지 않는 레이어)
+  profile_scale: 600  # 종단면도 축척(A1 기준 1:600). 표와 글자 크기가 이 값에 비례한다
+  vertical_exaggeration: 2  # 종단면도의 높이 배율
+  profile_datum_m: null  # 종단면도 기준고(m). 비우면 가장 낮은 지반고 아래로 글자 자리를 두고 자동으로 정한다
+  section_scale: 100  # 횡단면도 축척(A3 기준 1:100). 한 장의 크기와 글자 크기가 이 값에 비례한다
+  sections_per_sheet: 3  # 횡단면도 한 장에 쌓는 횡단 수(1~12)
 measured:  # cross-sections: 실측 횡단 대조(선택). file을 비우면 대조하지 않는다
   file: null  # GPS 측량기에서 내보낸 좌표 CSV. 예: D:/현장 자료/시험현장1/실측횡단.csv
   has_header: true

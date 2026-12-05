@@ -39,3 +39,5 @@ jobs:
           $runs = Get-ChildItem (Join-Path $demo "결과/cross-sections") | Sort-Object Name
           python -m kpg compare-sections --config (Join-Path $demo "설정_가.yaml") --run "PIX4D=$($runs[0].FullName)" --run "ODX=$($runs[1].FullName)"
           if ($LASTEXITCODE -ne 0) { throw "compare-sections 실패" }
+          python -m kpg cross-sections --config (Join-Path $demo "설정_도면.yaml")
+          if ($LASTEXITCODE -ne 0) { throw "cross-sections 도면(DXF 중심선) 실패" }

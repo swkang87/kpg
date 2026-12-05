@@ -6,8 +6,10 @@
     점군_가.laz    현장 좌표계(EPSG:5187) 점군. PIX4Dmatic 결과를 흉내 낸 것
     점군_나.laz    WGS84 UTM 52N(EPSG:32652) 점군, 지면 분류(2)와 식생(5) 포함. ODX 결과를 흉내 낸 것
     중심선.csv     X=북, Y=동
+    중심선.dxf     같은 중심선을 ZWCAD에서 그린 것처럼 만든 도면(레이어 centerline에 폴리선, 레이어 횡단선에 직선 2개)
     실측횡단.csv   점명, X, Y, H (CP949로 저장. GPS 측량기에서 내보낸 좌표 파일을 흉내 낸 것)
     설정_가.yaml, 설정_나.yaml
+    설정_도면.yaml  '가' 점군에 중심선.dxf를 쓰는 설정. 측점을 No.36+13.4에서 시작하고, 그린 횡단선 2개를 더 낸다
 
 지형은 폭 7 m 차도(편경사 2%), 높이 0.20 m 경계석, 보도, 깊이 0.63 m 측구, 1:1.5 법면이다.
 '나' 점군은 모서리가 더 뭉개지고 측구 바닥이 6 cm 얕게 나온 것으로 만들어, 비교표에서 차이가 보이게 했다.
@@ -15,6 +17,7 @@
 from pathlib import Path
 import sys
 
+import ezdxf
 import laspy
 import numpy as np
 from pyproj import CRS, Transformer
@@ -82,6 +85,18 @@ def main(target, density=800):
     ends = [position(0.0, s) for s in (0.0, LENGTH)]
     (target / "중심선.csv").write_text("X,Y\n" + "".join(f"{n:.3f},{e:.3f}\n" for e, n in ends), encoding="utf-8")
 
+    # 도면: 실제 좌표(x=동, y=북, m). 횡단선 하나는 직각, 하나는 중심선과 70도로 만나게 비스듬히 그린다.
+    doc = ezdxf.new("R2018")
+    doc.header["$INSUNITS"] = 0
+    doc.layers.add("centerline", color=1)
+    doc.layers.add("횡단선", color=3)
+    space = doc.modelspace()
+    space.add_lwpolyline(ends, dxfattribs=dict(layer="centerline"))
+    space.add_line(position(-8.0, 53.0), position(11.0, 53.0), dxfattribs=dict(layer="횡단선"))
+    skew = 9.0 / np.tan(np.radians(70.0))
+    space.add_line(position(-9.0, 73.0 - skew), position(9.0, 73.0 + skew), dxfattribs=dict(layer="횡단선"))
+    doc.saveas(target / "중심선.dxf")
+
     lines = ["점명,X,Y,H"]
     for k, at in enumerate(np.arange(0.0, LENGTH + 1, 20.0)):
         for i, off in enumerate(MEASURED_OFFSETS, 1):
@@ -100,6 +115,14 @@ def main(target, density=800):
             "measured": {"file": "실측횡단.csv"},
         }
         (target / f"설정_{name}.yaml").write_text(yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    cfg = {
+        "project": {"output_dir": "결과_도면"},
+        "crs": {"horizontal": "EPSG:5187"},
+        "pointcloud": {"file": "점군_가.laz", "crs": "EPSG:5187", "classes": "all"},
+        "centerline": {"file": "중심선.dxf", "layer": "centerline", "section_layer": "횡단선"},
+        "sections": {"start_station_m": "No.36+13.4", "interval_m": 20, "left_m": 10, "right_m": 10},
+    }
+    (target / "설정_도면.yaml").write_text(yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False), encoding="utf-8")
     print(f"연습용 자료를 만들었습니다: {target}")
 
 

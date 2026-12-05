@@ -35,6 +35,16 @@ def string(value, label):
     return value
 
 
+def layer_name(value, label):
+    """CAD 레이어 이름. YAML에서 따옴표 없이 쓴 1, 2 같은 이름은 정수로 읽히므로 글자로 바꿔 받는다."""
+    if type(value) is int:
+        value = str(value)
+    string(value, label)
+    if set('<>/\\":;?*|=`,') & set(value) or len(value) > 255 or value != value.strip():
+        raise InputError(f"{label}: 레이어 이름으로 쓸 수 없습니다: {value!r}")
+    return value
+
+
 def choice(value, allowed, label):
     if value not in allowed:
         raise InputError(f"{label}: {', '.join(allowed)} 중 하나를 지정하세요 (입력 {value!r})")

@@ -1,8 +1,9 @@
-"""cross-sections: 점군에서 측점별 횡단 지반선을 뽑아 ZWCAD용 DXF와 CSV로 낸다.
+"""cross-sections: 점군에서 측점별 횡단 지반선과 중심선 종단 지반선을 뽑아 ZWCAD용 DXF와 CSV로 낸다.
 
-입력은 중심선 꼭짓점 CSV(측량표와 같이 X=북, Y=동), 측점 간격, 좌우 폭이다.
+입력은 중심선(꼭짓점 CSV 또는 DXF의 선, kpg.centerline), 측점 간격, 좌우 폭이다. DXF에 횡단선을 직접 그려 줄 수도 있다.
 횡단선 양쪽 band_m 안의 점을 (중심선 기준 거리, 높이)로 옮기고, 거리 step_m 칸마다 대표 높이를
 구해 지반선을 만든다. 왼쪽 거리는 음수, 오른쪽은 양수다(측점이 커지는 방향을 볼 때).
+종단은 측점에서는 그 횡단의 중심 높이를, 측점 사이에서는 중심선을 따라가는 좁은 띠의 중앙값을 쓴다.
 """
 from dataclasses import dataclass, field
 from math import atan2, ceil, degrees, floor, hypot
@@ -10,13 +11,14 @@ from math import atan2, ceil, degrees, floor, hypot
 from pyproj import Transformer
 from pyproj.exceptions import ProjError
 
+from .centerline import TOLERANCE, Route, read_route, station_value
 from .config import InputError, boolean, choice, number, positive, required
 from .crs import Plane, projected
 from .dxf import Dxf
 from .marks import table
 from .report import write_csv
+from .sheets import draw_profile, draw_section_sheets, drawing_style
 
-CENTERLINE_COLUMNS = dict(x_north="X", y_east="Y")
 PROFILE_FIELDS = ("station", "offset_m", "elevation_m", "points", "easting_m", "northing_m")
 SUMMARY_FIELDS = ("station", "station_m", "center_easting_m", "center_northing_m", "azimuth_right_deg",
                   "left_m", "right_m", "points", "filled_bins", "total_bins", "coverage", "median_points_per_bin", "gaps",
@@ -28,9 +30,9 @@ COMPARE_FIELDS = ("point", "station", "offset_m", "line_distance_m", "centerline
 STEP_FIELDS = ("station", "left_point", "right_point", "offset_m", "width_m", "measured_step_m", "cloud_step_m", "diff_m")
 COMPARE_SUMMARY_FIELDS = ("station", "points", "compared", "mean_dh_m", "std_dh_m", "rmse_dh_m", "max_abs_dh_m",
                           "steps", "rmse_step_diff_m", "max_abs_step_diff_m")
+LONG_FIELDS = ("station_m", "station", "elevation_m", "points", "easting_m", "northing_m", "basis")
 SIDE_NAMES = dict(left="왼쪽", right="오른쪽")
 CHUNK = 2_000_000
-TOLERANCE = 0.002          # 측점 거리와 꼭짓점이 같은 위치인지 보는 허용차(m). 좌표는 mm 단위로 적히므로 그보다 조금 크게
 
 
 def whole(value, label, minimum=1):
@@ -49,10 +51,12 @@ class Section:
     right: float
     offsets: list = field(default_factory=list)     # numpy 배열 조각
     heights: list = field(default_factory=list)
+    band: float = None     # 횡단선 앞뒤로 쓰는 폭. None이면 sections.band_m
+    note: str = ""
 
     @property
     def normal(self):
-        """오른쪽 방향 단위 벡터. 북쪽으로 진행하면 동쪽이 오른쪽이다."""
+        """오른쪽 방향 단위 벡터. 북쪽으로 진행하면 동쪽이 오른쪽이다. 도면에 그린 횡단선이면 그 선의 방향이다."""
         return self.tangent[1], -self.tangent[0]
 
     def at(self, offset):
@@ -99,44 +103,33 @@ def station_name(station, base):
     return f"No.{k}+" + f"{rest:.3f}".rstrip("0").rstrip(".")
 
 
-def read_centerline(cfg, run, plane):
-    vertices = []
-    for row, raw in table(cfg, run, "centerline", CENTERLINE_COLUMNS, True):
-        try:
-            e, n = float(number(raw["y_east"], "y_east")), float(number(raw["x_north"], "x_north"))
-            plane.check(e, n)
-            if vertices and hypot(e - vertices[-1][0], n - vertices[-1][1]) < 0.001:
-                raise InputError("앞 꼭짓점과 같은 좌표입니다")
-            vertices.append((e, n))
-        except InputError as exc:
-            run.error("centerline_row", exc, source="centerline", row=row)
-    if len(vertices) < 2 and not run.errors:
-        raise InputError("중심선에는 꼭짓점이 2개 이상 필요합니다")
-    return vertices
-
-
-def make_sections(cfg, vertices):
-    group = cfg.section("sections")
-    start = float(number(group.get("start_station_m", 0), "sections.start_station_m"))
+def start_station(group):
+    """(중심선 첫 꼭짓점의 측점 거리, 측점 번호 하나의 길이)"""
+    base = positive(group.get("station_base_m", 20), "sections.station_base_m")
+    start = station_value(group.get("start_station_m", 0), base, "sections.start_station_m")
     if start < 0:
         raise InputError("sections.start_station_m은 0 이상이어야 합니다")
-    interval = positive(required(group, "interval_m"), "sections.interval_m")
-    base = positive(group.get("station_base_m", 20), "sections.station_base_m")
-    left = positive(required(group, "left_m"), "sections.left_m")
-    right = positive(required(group, "right_m"), "sections.right_m")
+    return start, base
+
+
+def make_sections(cfg, route, drawn=()):
+    """횡단 목록. 측점 간격·끝점·추가 측점에는 중심선에 직각인 횡단을, 도면에 그린 횡단선(drawn)에는 그 선대로 낸다."""
+    group = cfg.section("sections")
+    start, base = start_station(group)
+    total = route.total
     extra = group.get("extra_stations_m", [])
     if not isinstance(extra, list):
         raise InputError("sections.extra_stations_m은 측점 거리(m) 목록이어야 합니다")
-    lengths = [hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(vertices, vertices[1:])]
-    tangents = [((b[0] - a[0]) / d, (b[1] - a[1]) / d) for (a, b), d in zip(zip(vertices, vertices[1:]), lengths)]
-    chain = [0.0]
-    for d in lengths:
-        chain.append(chain[-1] + d)
-    total = chain[-1]
+    # 도면에 횡단선을 그려 주었으면 측점 간격은 없어도 된다(그린 선만 낸다).
+    interval = group.get("interval_m")
+    if interval is not None or not drawn:
+        interval = positive(required(group, "interval_m"), "sections.interval_m")
     # 좌표는 mm로 적히므로 중심선 길이가 측점 간격의 배수에서 1 mm쯤 어긋난다. 그 차이로 끝 측점이 빠지거나
     # 같은 자리에 측점이 둘 생기지 않게 TOLERANCE 안은 같은 위치로 본다.
-    wanted = {round(k * interval, 3)
-              for k in range(ceil((start - TOLERANCE) / interval), floor((start + total + TOLERANCE) / interval) + 1)}
+    wanted = set()
+    if interval is not None:
+        wanted = {round(k * interval, 3)
+                  for k in range(ceil((start - TOLERANCE) / interval), floor((start + total + TOLERANCE) / interval) + 1)}
 
     def add(value):
         if not any(abs(value - w) < TOLERANCE for w in wanted):
@@ -145,31 +138,51 @@ def make_sections(cfg, vertices):
         add(start)
         add(start + total)
     for value in extra:
-        s = float(number(value, "sections.extra_stations_m"))
+        s = station_value(value, base, "sections.extra_stations_m")
         if not start - TOLERANCE <= s <= start + total + TOLERANCE:
             raise InputError(f"추가 측점 {s} m가 중심선 범위({start} ~ {start + total:.3f}) 밖입니다")
         add(s)
-    if not wanted:
+    sections = []
+    for line in drawn:
+        s = round(start + line["distance"], 3)
+        if any(abs(s - other.station) < TOLERANCE for other in sections):
+            raise InputError(f"도면의 횡단선 두 개가 같은 측점({station_name(s, base)})에서 중심선과 만납니다")
+        wanted -= {w for w in wanted if abs(w - s) < TOLERANCE}       # 같은 측점이면 그린 선이 우선이다
+        note = "도면의 횡단선" + (f"(직각에서 {line['skew']:g}도)" if line["skew"] >= 0.05 else "")
+        sections.append(Section(station_name(s, base), s, line["center"], line["tangent"], line["left"], line["right"], note=note))
+    if wanted:
+        left = positive(required(group, "left_m"), "sections.left_m")
+        right = positive(required(group, "right_m"), "sections.right_m")
+        for s in wanted:
+            center, tangent = route.locate(s - start, f"측점 {s} m")
+            sections.append(Section(station_name(s, base), s, center, tangent, left, right))
+    if not sections:
         raise InputError(f"중심선 범위({start:g} ~ {start + total:.3f} m)에 측점이 하나도 없습니다. "
                          "sections.interval_m, include_ends, extra_stations_m을 확인하세요")
-    sections = []
-    for s in sorted(wanted):
-        c = min(max(s - start, 0.0), total)
-        bends = [k for k in range(1, len(vertices) - 1) if abs(c - chain[k]) < TOLERANCE]
-        if bends:
-            # 꺾이는 꼭짓점 위의 측점은 앞뒤 방향의 이등분 방향으로 횡단을 낸다.
-            k = bends[0]
-            te, tn = tangents[k - 1][0] + tangents[k][0], tangents[k - 1][1] + tangents[k][1]
-            norm = hypot(te, tn)
-            if norm < 1e-6:
-                raise InputError(f"중심선이 측점 {s} m에서 되돌아갑니다")
-            tangent, center = (te / norm, tn / norm), vertices[k]
-        else:
-            i = max(j for j in range(len(lengths)) if chain[j] <= c + 1e-9)
-            tangent = tangents[i]
-            center = (vertices[i][0] + (c - chain[i]) * tangent[0], vertices[i][1] + (c - chain[i]) * tangent[1])
-        sections.append(Section(station_name(s, base), s, center, tangent, left, right))
-    return sections
+    return sorted(sections, key=lambda s: s.station)
+
+
+def make_strips(cfg, route, sections):
+    """종단용 띠. 측점 사이의 지반고를 뽑을 위치마다 중심선 좌우 half_width_m, 앞뒤 step_m/2의 작은 횡단을 만든다.
+
+    횡단이 있는 측점에는 만들지 않는다(그 측점의 지반고는 횡단 중심 높이를 쓴다. 두 도면의 값이 같아야 하므로).
+    """
+    group = cfg.section("profile")
+    step = positive(group.get("step_m", 1.0), "profile.step_m")
+    half = positive(group.get("half_width_m", 0.25), "profile.half_width_m")
+    start, _ = start_station(cfg.section("sections"))
+    wanted = {round(k * step, 3) for k in range(ceil((start - TOLERANCE) / step), floor((start + route.total + TOLERANCE) / step) + 1)}
+    for end in (start, start + route.total):
+        if not any(abs(end - w) < TOLERANCE for w in wanted):
+            wanted.add(round(end, 3))
+    stations = sorted(s.station for s in sections)
+    strips = []
+    for c in sorted(wanted):
+        if any(abs(c - s) < TOLERANCE for s in stations):
+            continue
+        center, tangent = route.locate(c - start, f"측점 {c} m")
+        strips.append(Section("", c, center, tangent, half, half, band=step / 2))
+    return strips
 
 
 def cloud_classes(group):
@@ -561,9 +574,13 @@ def evaluate(probe, radius, guard, break_m, planar, min_points, max_se=0.02, off
     return probe.result
 
 
-def collect(cfg, run, plane, sections, band, probes=(), reach=0.0):
-    """각 횡단의 띠와 각 실측점 주변(reach)에 든 점을 모은다. 점 수에 비례하는 시간만 쓰도록 격자로 먼저 나눈다."""
+def collect(cfg, run, plane, sections, band, probes=(), reach=0.0, strips=()):
+    """각 횡단의 띠, 종단용 띠(strips), 각 실측점 주변(reach)에 든 점을 모은다. 점 수에 비례하는 시간만 쓰도록 격자로 먼저 나눈다."""
     import numpy as np
+    crossings = len(sections)
+    sections = [*sections, *strips]
+    bands = [band if s.band is None else s.band for s in sections]
+    widest = max(bands)
     group = cfg.section("pointcloud")
     cloud_crs, cloud_name = projected(required(group, "crs"))
     classes = cloud_classes(group)
@@ -574,22 +591,22 @@ def collect(cfg, run, plane, sections, band, probes=(), reach=0.0):
         inverse = Transformer.from_crs(plane.crs, cloud_crs, always_xy=True)
         run.note(f"점군 좌표계 {cloud_name} -> 현장 좌표계 {plane.header} 변환: {forward.description}")
     # 횡단 네 모서리로 점군 좌표계의 사전 범위를 정한다.
-    corners = [s.at(o) for s in sections for o in (-s.left - band, s.right + band)]
+    corners = [s.at(o) for s, half in zip(sections, bands) for o in (-s.left - half, s.right + half)]
     corners += [(p.e + dx, p.n + dy) for p in probes for dx in (-reach, reach) for dy in (-reach, reach)]
     ce, cn = [c[0] for c in corners], [c[1] for c in corners]
     if inverse:
         ce, cn = inverse.transform(ce, cn, errcheck=True)
-    margin = band + 2.0
+    margin = widest + 2.0
     box = (min(ce) - margin, max(ce) + margin, min(cn) - margin, max(cn) + margin)
-    cell = max(5.0, 2 * band)
+    cell = max(5.0, 2 * widest)
     e0, n0 = min(c[0] for c in corners) - 2 * cell, min(c[1] for c in corners) - 2 * cell
     width = int((max(c[1] for c in corners) - n0) / cell) + 4
     cells = []
-    for s in sections:
+    for s, half in zip(sections, bands):
         keys = set()
-        steps = int((s.left + s.right + 2 * band) / (cell / 2)) + 2
+        steps = int((s.left + s.right + 2 * half) / (cell / 2)) + 2
         for k in range(steps + 1):
-            e, n = s.at(-s.left - band + k * (s.left + s.right + 2 * band) / steps)
+            e, n = s.at(-s.left - half + k * (s.left + s.right + 2 * half) / steps)
             ix, iy = int((e - e0) // cell), int((n - n0) // cell)
             keys |= {(ix + dx) * width + iy + dy for dx in (-1, 0, 1) for dy in (-1, 0, 1)}
         cells.append(np.array(sorted(keys), dtype=np.int64))
@@ -602,7 +619,7 @@ def collect(cfg, run, plane, sections, band, probes=(), reach=0.0):
         probe_cells.append(np.array(sorted((ix + dx) * fine_width + iy + dy for dx in (-1, 0, 1) for dy in (-1, 0, 1)),
                                     dtype=np.int64))
     probe_all = np.unique(np.concatenate(probe_cells)) if probe_cells else None
-    totals = dict(read=0, classed=0, boxed=0, used=0)
+    totals = dict(read=0, classed=0, boxed=0, used=0, strips=0)
     seen_classes = {}
     for e, n, h, c in read_cloud(cfg, run, cloud_crs):
         totals["read"] += len(e)
@@ -627,7 +644,7 @@ def collect(cfg, run, plane, sections, band, probes=(), reach=0.0):
         key = np.floor((e - e0) / cell).astype(np.int64) * width + np.floor((n - n0) / cell).astype(np.int64)
         order = np.argsort(key, kind="stable")
         key, e, n, h = key[order], e[order], n[order], h[order]
-        for s, wanted in zip(sections, cells):
+        for position, (s, wanted, half) in enumerate(zip(sections, cells, bands)):
             lo, hi = np.searchsorted(key, wanted, "left"), np.searchsorted(key, wanted, "right")
             index = np.concatenate([np.arange(a, b) for a, b in zip(lo, hi) if b > a] or [np.empty(0, dtype=np.int64)])
             if not len(index):
@@ -635,11 +652,11 @@ def collect(cfg, run, plane, sections, band, probes=(), reach=0.0):
             de, dn = e[index] - s.center[0], n[index] - s.center[1]
             along = de * s.tangent[0] + dn * s.tangent[1]
             off = de * s.normal[0] + dn * s.normal[1]
-            inside = (np.abs(along) <= band) & (off >= -s.left) & (off <= s.right)
+            inside = (np.abs(along) <= half) & (off >= -s.left) & (off <= s.right)
             if inside.any():
                 s.offsets.append(off[inside])
                 s.heights.append(h[index][inside])
-                totals["used"] += int(inside.sum())
+                totals["used" if position < crossings else "strips"] += int(inside.sum())
         if not probes:
             continue
         key = np.floor((e - e0) / fine).astype(np.int64) * fine_width + np.floor((n - n0) / fine).astype(np.int64)
@@ -657,7 +674,8 @@ def collect(cfg, run, plane, sections, band, probes=(), reach=0.0):
             if inside.any():
                 p.parts.append((de[inside], dn[inside], h[index][inside]))
     run.note(f"점군 분류별 점 수: {dict(sorted(seen_classes.items())) or '분류 열 없음'}")
-    run.summary(f"점군 {totals['read']}점 중 분류 선택 {totals['classed']}점, 횡단 주변 {totals['boxed']}점, 횡단 띠 안 {totals['used']}점")
+    run.summary(f"점군 {totals['read']}점 중 분류 선택 {totals['classed']}점, 횡단 주변 {totals['boxed']}점, 횡단 띠 안 {totals['used']}점"
+                + (f", 종단 띠 안 {totals['strips']}점" if strips else ""))
     if classes is not None and totals["read"] and not totals["classed"]:
         raise InputError(f"분류 {sorted(classes)}인 점이 없습니다. 점군의 분류: {dict(sorted(seen_classes.items()))}. "
                          "지면 분류가 안 된 점군이면 ODX를 분류 옵션으로 다시 처리하거나 classes를 all로 두세요")
@@ -726,6 +744,22 @@ def simplify(points, tolerance):
             keep[index] = True
             stack += [(a, index), (index, b)]
     return [p for p, k in zip(points, keep) if k]
+
+
+def ground_lines(runs, center, tolerance):
+    """도면에 그릴 지반선(단순화한 것). 중심(거리 0)에는 표에 적는 지반고 그대로의 꼭짓점을 둔다.
+
+    단순화만 하면 선이 중심에서 허용차만큼 지반고와 어긋나, 도면에서 잰 중심 높이와 적힌 지반고(GH)가 달라진다.
+    """
+    lines = []
+    for points in runs:
+        if center is not None and points[0][0] < 0 < points[-1][0]:
+            middle = (0.0, center, 0)
+            left = simplify([p for p in points if p[0] < 0] + [middle], tolerance)
+            lines.append(left + simplify([middle] + [p for p in points if p[0] > 0], tolerance)[1:])
+        else:
+            lines.append(simplify(points, tolerance))
+    return lines
 
 
 def interpolate(runs, offset):
@@ -850,11 +884,19 @@ def cross_sections(cfg, run, stage, args):
     with_points = boolean(group.get("dxf_points", True), "sections.dxf_points")
     if tolerance < 0 or max_gap < step:
         raise InputError("sections.simplify_m은 0 이상, max_gap_m은 step_m 이상이어야 합니다")
-    vertices = read_centerline(cfg, run, plane)
+    style = drawing_style(cfg)                 # 도면 설정도 점군을 읽기 전에 걸러 둔다
+    long_group = cfg.section("profile")
+    long_points = whole(long_group.get("min_points", 3), "profile.min_points")
+    long_gap = positive(long_group.get("max_gap_m", 5.0), "profile.max_gap_m")
+    vertices, lines = read_route(cfg, run, plane)
     if run.errors:
         return
-    sections = make_sections(cfg, vertices)
-    run.summary(f"중심선 꼭짓점 {len(vertices)}개, 횡단 {len(sections)}개 ({sections[0].name} ~ {sections[-1].name})")
+    route = Route(vertices)
+    start, base = start_station(group)
+    sections = make_sections(cfg, route, lines)
+    strips = make_strips(cfg, route, sections)
+    run.summary(f"중심선 꼭짓점 {len(vertices)}개, 횡단 {len(sections)}개 ({sections[0].name} ~ {sections[-1].name})"
+                + (f", 그중 도면에 그린 횡단선 {len(lines)}개" if lines else ""))
     measured = cfg.section("measured")
     probes, radius = [], 0.0
     if measured.get("file"):
@@ -866,15 +908,14 @@ def cross_sections(cfg, run, stage, args):
         planar = positive(measured.get("planar_m", 0.03), "measured.planar_m")
         max_se = positive(measured.get("max_se_m", 0.02), "measured.max_se_m")
         probe_points = whole(measured.get("min_points", 10), "measured.min_points", 6)
-        probes = read_measured(cfg, run, plane, sections, vertices,
-                               float(number(group.get("start_station_m", 0), "sections.start_station_m")),
+        probes = read_measured(cfg, run, plane, sections, vertices, start,
                                positive(measured.get("max_line_distance_m", 1.0), "measured.max_line_distance_m"))
         if run.errors:
             return
         if not probes:
             raise InputError("실측 파일에 자료 행이 없습니다. 대조하지 않으려면 measured.file을 비우세요")
     try:
-        collect(cfg, run, plane, sections, band, probes, radius)
+        collect(cfg, run, plane, sections, band, probes, radius, strips)
     except ProjError as exc:
         raise InputError(f"점군 좌표 변환 실패: {exc}") from exc
     if probes:
@@ -905,10 +946,10 @@ def cross_sections(cfg, run, stage, args):
                    azimuth_right_deg=round(degrees(atan2(s.normal[0], s.normal[1])) % 360, 3),
                    left_m=s.left, right_m=s.right,
                    points=0 if raw is None else len(raw[0]), filled_bins=len(profile), total_bins=total_bins,
-                   coverage=round(len(profile) / total_bins, 3), median_points_per_bin=per_bin)
+                   coverage=round(len(profile) / total_bins, 3), median_points_per_bin=per_bin, note=s.note)
         summary.append(row)
         if not profile:
-            row["note"] = "점 없음"
+            row["note"] = "; ".join(filter(None, (s.note, "점 없음")))
             run.warn("section_empty", "이 횡단 띠 안에 점이 없습니다", point=s.name)
             continue
         runs = split_runs(profile, max_gap)
@@ -929,7 +970,7 @@ def cross_sections(cfg, run, stage, args):
             e, n = s.at(o)
             profile_rows.append(dict(station=s.name, offset_m=round(o, 3), elevation_m=round(z, 3), points=count,
                                      easting_m=round(e, 3), northing_m=round(n, 3)))
-        drawn.append(Sheet(s, [("KPG_GROUND", [simplify(r, tolerance) for r in runs])], datum,
+        drawn.append(Sheet(s, [("KPG_GROUND", ground_lines(runs, center, tolerance))], datum,
                            float(ceil(max(elevations_all) + 0.5)), center, raw, own))
     write_csv(run.path / "section_summary.csv", SUMMARY_FIELDS, summary)
     if not drawn:
@@ -938,11 +979,58 @@ def cross_sections(cfg, run, stage, args):
     draw_sections(drawn, group, stage / "sections.dxf", with_points)
     draw_plan(vertices, sections, stage / "section_plan.dxf", positive(group.get("text_height_m", 0.3), "sections.text_height_m"))
     run.summary(f"지반선 {len(drawn)}/{len(sections)}개 작성, 칸 {step:g} m, 띠 반폭 {band:g} m, 대표값 {statistic}")
+    for name, reason in draw_section_sheets(stage / "section_sheets.dxf", style, [
+            (sheet.section.name, sheet.section.left, sheet.section.right, sheet.center, sheet.grounds[0][1]) for sheet in drawn]):
+        run.warn("sheet_overflow", f"횡단면도 양식(section_sheets.dxf)에서 이웃 횡단이나 도곽과 겹칩니다: {reason}. "
+                 "drawing.sections_per_sheet를 줄이거나 section_scale을 키우세요", point=name)
+    long_profile(run, stage, style, start, start + route.total, base, sections, strips,
+                 {row["station"]: row.get("center_elevation_m") for row in summary}, long_points, long_gap, min_coverage)
     if probes:
         compare_measured(run, stage, probes, sections, positive(measured.get("step_min_m", 0.05), "measured.step_min_m"),
                          positive(measured.get("step_max_width_m", 0.5), "measured.step_max_width_m"),
                          positive(measured.get("step_min_slope", 1.0), "measured.step_min_slope"))
-    return "횡단 지반선 DXF·CSV" + (" 및 실측 대조" if probes else "")
+    return "횡단·종단 지반선 DXF·CSV" + (" 및 실측 대조" if probes else "")
+
+
+def long_profile(run, stage, style, start, end, base, sections, strips, centers, min_points, max_gap, min_coverage):
+    """종단: profile.csv와 종단면도 양식 profile.dxf. 횡단이 있는 측점은 그 횡단의 중심 높이, 그 사이는 띠의 중앙값이다."""
+    import numpy as np
+    rows = []
+    for s in sections:
+        rows.append(dict(station_m=round(s.station, 3), station=s.name, elevation_m=centers.get(s.name),
+                         easting_m=round(s.center[0], 3), northing_m=round(s.center[1], 3), basis="횡단 중심"))
+    for s in strips:
+        count = sum(len(part) for part in s.heights)
+        z = round(float(np.median(np.concatenate(s.heights))), 3) if count >= min_points else None
+        rows.append(dict(station_m=round(s.station, 3), station="", elevation_m=z, points=count,
+                         easting_m=round(s.center[0], 3), northing_m=round(s.center[1], 3), basis="띠 중앙값"))
+    rows.sort(key=lambda row: row["station_m"])
+    write_csv(stage / "profile.csv", LONG_FIELDS, rows)
+    # 높이가 없는 행을 사이에 두고 max_gap보다 멀리 떨어진 곳에서 지반선을 끊는다.
+    runs, current, missing = [], [], False
+    for row in rows:
+        if row["elevation_m"] is None:
+            missing = True
+            continue
+        if current and missing and row["station_m"] - current[-1][0] > max_gap:
+            runs.append(current)
+            current = []
+        current.append((row["station_m"], row["elevation_m"]))
+        missing = False
+    if current:
+        runs.append(current)
+    found = sum(len(line) for line in runs)
+    if not found:
+        run.warn("profile_empty", "중심선 위에서 지반고를 하나도 구하지 못해 종단면도(profile.dxf)를 만들지 않았습니다")
+        return
+    if found < min_coverage * len(rows):
+        run.warn("profile_coverage", f"종단 위치 {len(rows)}곳 중 {found}곳만 지반고를 구했습니다(기준 {min_coverage:.0%}). "
+                 f"지반선이 {len(runs)}구간으로 끊겼습니다")
+    datum = draw_profile(stage / "profile.dxf", style, start, end, base,
+                         [(s.station, centers.get(s.name)) for s in sections], runs)
+    heights = [z for line in runs for _, z in line]
+    run.summary(f"종단 지반선 {found}/{len(rows)}곳(횡단 측점 {len(sections)}곳 포함), 지반고 {min(heights):.2f} ~ {max(heights):.2f} m, "
+                f"종단면도 기준고 {datum:g} m")
 
 
 def rms(values):
