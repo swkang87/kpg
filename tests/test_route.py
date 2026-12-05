@@ -2,6 +2,7 @@
 # 도면은 모두 합성한 것이다. 실제 설계 도면은 저장소에 넣지 않는다.
 import math
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -14,7 +15,7 @@ from conftest import csv_rows
 from kpg.__main__ import main
 from kpg.centerline import Route, arc_points, bulged, flatten, join, station_value
 from kpg.config import InputError
-from kpg.sheets import height_axis, label_step, station_cells
+from kpg.sheets import Style, draw_profile, draw_section_sheets, height_axis, label_step, station_cells
 from test_sections import E0, N0, Job, make_cloud, road_height
 
 ezdxf = pytest.importorskip("ezdxf")
@@ -315,6 +316,7 @@ def test_start_station_in_station_notation(job):
     assert float(summary[1]["center_northing_m"]) == pytest.approx(N0 + 6.6)
     assert "'+' 뒤의 거리 25 m가" in failure(job, sections__start_station_m="No.36+25")
     assert "유한한 숫자가 필요합니다" in failure(job, sections__start_station_m="시점")
+    assert "sections.start_station_m은 0 이상이어야 합니다" in failure(job, sections__start_station_m=-5)
 
 
 @pytest.mark.parametrize("fault, expected", [
@@ -479,7 +481,7 @@ def test_drawn_lines_alone_need_no_interval_or_width(job):
     assert "left_m" in failure(job, sections__include_ends=True)
     # 횡단선이 없으면 측점 간격은 여전히 필수다
     del job.cfg["centerline"]["section_layer"]
-    assert "interval_m" in failure(job)
+    assert "필수 설정값이 비었습니다: interval_m" in failure(job)
 
 
 def test_section_line_through_a_centerline_vertex_is_one_crossing(job):
@@ -559,6 +561,10 @@ def test_profile_follows_the_centerline(job):
             assert r["basis"] == "띠 중앙값" and 120 < int(r["points"]) < 280          # 1 m x 0.5 m 띠, 400점/m2
     log = (out / "run_log.txt").read_text(encoding="utf-8")
     assert "종단 지반선 51/51곳(횡단 측점 4곳 포함)" in log
+    # 실행 기록의 점 수: 횡단 띠와 종단 띠를 따로 센다
+    used, strips = map(int, re.search(r"횡단 띠 안 (\d+)점, 종단 띠 안 (\d+)점", log).groups())
+    assert strips == sum(int(r["points"]) for r in rows if not r["station"])
+    assert used == sum(int(r["points"]) for r in csv_rows(out / "section_profile.csv"))
 
 
 def test_profile_strip_settings(job):
@@ -571,6 +577,17 @@ def test_profile_strip_settings(job):
     assert 1700 < int(strip["points"]) < 2300                                    # 2.5 m x 2 m 띠
     # 차도는 중심에서 좌우로 2% 내려간다. 넓은 띠의 중앙값은 그만큼(폭 1 m의 절반 x 2%) 낮다.
     assert float(strip["elevation_m"]) == pytest.approx(50.0 + 0.01 * 1.6 - 0.01, abs=0.004)
+    # 끝점 횡단을 내지 않아도 종단은 중심선의 처음부터 끝까지다(양 끝에 띠를 둔다)
+    job.cfg["sections"]["include_ends"] = False
+    rows = csv_rows(job.run() / "profile.csv")
+    assert [(r["station_m"], r["basis"]) for r in (rows[0], rows[-1])] == [("733.4", "띠 중앙값"), ("783.4", "띠 중앙값")]
+    assert rows[0]["elevation_m"] and rows[-1]["elevation_m"]
+    # 띠 간격이 끊는 기준(max_gap_m)보다 넓어도, 빈 곳이 없으면 지반선을 끊지 않는다
+    job.cfg["profile"] = {"step_m": 10, "max_gap_m": 5}
+    out = job.run()
+    ground, = [e for e in ezdxf.readfile(out / "profile.dxf").modelspace() if e.dxftype() == "LWPOLYLINE" and e.dxf.layer == "지반"]
+    assert len(ground.get_points("xy")) == len(csv_rows(out / "profile.csv")) == 7
+    job.cfg["profile"] = {"step_m": 2.5, "half_width_m": 1.0}
     assert "profile.step_m: 양수가 필요합니다" in failure(job, profile__step_m=0)
     assert "profile.min_points: 1 이상의 정수" in failure(job, profile__min_points=2.5)
     assert "profile.max_gap_m: 양수가 필요합니다" in failure(job, profile__max_gap_m=-1)
@@ -599,6 +616,24 @@ def test_profile_breaks_where_the_cloud_has_no_points(job):
     out = job.run()
     assert [r["station"] for r in csv_rows(out / "profile.csv") if r["elevation_m"]] == ["No.0", "No.2+10"]
     assert "profile_coverage" in codes(out)
+
+
+def test_strip_with_too_few_points_and_drawn_line_without_points(job):
+    e, n, h = make_cloud(np.random.default_rng(5))
+    strip = (np.abs(n - N0 - 31.0) <= 0.51) & (np.abs(e - E0) <= 0.26)        # 측점 31 m의 종단 띠(mm 반올림 여유 포함)
+    hole = (n - N0 > 34.0) & (n - N0 < 38.0)                                    # 점이 없는 구간
+    cloud = np.column_stack([e, n, h])[~strip & ~hole]
+    two = [(E0 + 0.1, N0 + 31.1, 50.31), (E0 - 0.1, N0 + 30.9, 50.31)]
+    np.savetxt(job.base / "점군.txt", np.vstack([cloud, two]), fmt="%.3f")
+    use_dxf(job, cross_lines([((-5.0, 36.0), (5.0, 36.0))]), section_layer="횡단선")       # 점이 없는 곳에 그린 횡단선
+    out = job.run()
+    rows = {r["station_m"]: r for r in csv_rows(out / "profile.csv")}
+    assert (rows["31.0"]["elevation_m"], rows["31.0"]["points"]) == ("", "2")              # 기본은 3점 이상
+    summary = {r["station"]: r for r in csv_rows(out / "section_summary.csv")}
+    assert summary["No.1+16"]["note"] == "도면의 횡단선; 점 없음" and summary["No.1"]["note"] == ""
+    job.cfg["profile"] = {"min_points": 2}
+    rows = {r["station_m"]: r for r in csv_rows(job.run() / "profile.csv")}
+    assert (rows["31.0"]["elevation_m"], rows["31.0"]["points"]) == ("50.31", "2")
 
 
 def test_profile_without_any_height_is_reported(job):
@@ -662,6 +697,9 @@ def test_profile_sheet_layout(job):
     assert [where[f"{level:.2f}"] for level in (50, 60, 70)] == [(10.413, 78.9 + 2 * (level - 40)) for level in (50, 60, 70)]
     rungs = sorted(l[1] for l in lines if (l[0], l[2]) == (11.313, 11.913))
     assert rungs == pytest.approx([78 + 4 * k for k in range(16)])                  # 2 m마다
+    assert (11.313, 78, 11.313, 138) in lines and (11.913, 78, 11.913, 138) in lines        # 눈금 자의 두 세로선
+    assert sorted(l[1] for l in lines if (l[0], l[2]) == (3.313, 11.313)) == [78, 98, 118, 138]       # 눈금 글자의 밑줄은 10 m마다
+    assert sorted(t.dxf.text for t in texts if t.dxf.halign == 2) == ["40.00", "50.00", "60.00", "70.00"]
     # 표의 값: 측점(행 1), 누가거리(행 2), 지반고(행 3). 세로쓰기, 측점 위치에
     upright = [t for t in texts if t.dxf.rotation == 90]
     assert len(upright) == 3 * 5 and all(t.dxf.height == 1.5 for t in upright)
@@ -744,6 +782,23 @@ def test_section_sheets_scale_and_overflow(job):
     assert len(rows) == 4 and "폭(왼쪽 11 m, 오른쪽 11 m)이 한 장 21 m에 들어가지 않습니다" in rows[0]["message"]
 
 
+def test_sheet_drawing_edge_cases(tmp_path):
+    style = Style("R2010", "gulim.ttc", "지반", "체인_text", "KPG_표", "KPG_도곽", 600, 2, None, 100, 3)
+    # 종단: 지반고가 없는 측점(20 m)에는 지반고 칸과 세로선이 없고, 점 하나뿐인 구간은 선으로 그리지 않는다
+    draw_profile(tmp_path / "종단.dxf", style, 0.0, 40.0, 20, [(0.0, 50.0), (20.0, None), (40.0, 50.4)],
+                 [[(0.0, 50.0), (10.0, 50.1)], [(40.0, 50.4)]])
+    _, kinds = entities(tmp_path / "종단.dxf")
+    ground, = kinds[("LWPOLYLINE", "지반")]
+    assert len(ground.get_points("xy")) == 2 and len(kinds[("LINE", "지반")]) == 2
+    upright = [t.dxf.text for t in kinds[("TEXT", "체인_text")] if t.dxf.rotation == 90]
+    assert sorted(upright) == sorted(["No 0", "0.00", "50.00", "No 1", "20.00", "No 2", "40.00", "50.40"])
+    # 횡단: 한 장(1:100에서 폭 42, 중심 20.967)을 왼쪽으로만, 오른쪽으로만 넘는 경우를 따로 본다
+    flat = [[(-5.0, 50.0, 1), (5.0, 50.0, 1)]]
+    over = draw_section_sheets(tmp_path / "횡단.dxf", style, [
+        ("가", 21.0, 5.0, 50.0, flat), ("나", 5.0, 21.0, 50.0, flat), ("다", 5.0, 21.05, 50.0, flat), ("라", 20.9, 21.0, 50.0, flat)])
+    assert [name for name, _ in over] == ["가", "다"] and "폭(왼쪽 21 m, 오른쪽 5 m)" in over[0][1]
+
+
 @pytest.mark.parametrize("version, code", [("R2000", "AC1015"), ("R2004", "AC1018"), ("R2007", "AC1021"), ("R2018", "AC1032")])
 def test_sheet_dxf_versions_keep_korean_names(job, version, code):
     job.cfg["drawing"] = {"dxf_version": version, "font": "romans.shx"}
@@ -759,10 +814,12 @@ def test_sheet_dxf_versions_keep_korean_names(job, version, code):
     ("dxf_version", "R12", "drawing.dxf_version: R2000, R2004, R2007, R2010, R2013, R2018 중 하나를 지정하세요"),
     ("sections_per_sheet", 0, "drawing.sections_per_sheet: 1~12의 정수가 필요합니다"),
     ("sections_per_sheet", 2.5, "drawing.sections_per_sheet: 1~12의 정수가 필요합니다"),
+    ("sections_per_sheet", True, "drawing.sections_per_sheet: 1~12의 정수가 필요합니다"),          # YAML의 true는 1이 아니다
     ("ground_layer", "지반*", "drawing.ground_layer: 레이어 이름으로 쓸 수 없습니다"),
     ("ground_layer", " 지반", "drawing.ground_layer: 레이어 이름으로 쓸 수 없습니다"),         # 앞뒤 빈칸은 CAD가 받지 않는다
     ("table_layer", "표" * 256, "drawing.table_layer: 레이어 이름으로 쓸 수 없습니다"),          # 255자를 넘는 이름
     ("text_layer", "지반", "drawing의 레이어 이름이 겹칩니다"),
+    ("text_layer", "kpg_표", "drawing의 레이어 이름이 겹칩니다"),                                  # CAD는 레이어 이름의 대소문자를 가리지 않는다
     ("font", "굴림.ttc", "drawing.font: 글꼴 파일 이름"),
     ("profile_scale", 0, "drawing.profile_scale: 양수가 필요합니다"),
     ("section_scale", -100, "drawing.section_scale: 양수가 필요합니다"),
