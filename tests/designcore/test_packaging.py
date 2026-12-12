@@ -34,7 +34,8 @@ def repo(tmp_path, monkeypatch):
         assert {s for s in args if s.startswith("examples/")} == {
             "examples/design/design.json", "examples/design/fieldbook.csv",
             "examples/design/design-v2.json", "examples/design/alignment.json",
-            "examples/design/road.json", "examples/design/road_alignment.json", "examples/design/road_points.csv"}
+            "examples/design/road.json", "examples/design/road_alignment.json", "examples/design/road_points.csv",
+            "examples/design/road_detail.json"}
         assert {s for s in args if s.startswith("designcore/schema/")} == {
             "designcore/schema/design-v1.schema.json", "designcore/schema/design-v2.schema.json"}
         return b"".join(items)
@@ -171,20 +172,23 @@ def test_road_output_rejected(tmp_path, fault, error):
     ("empty-comparison", "비었거나"),
     ("wrong-before", "비교표의 입력 지문 또는 판번호"),
     ("road-change", "design-road .*다릅니다"),
+    ("detail-incomplete", "상세 도로 예제에 미산정"),
+    ("detail-empty", "공종별 수량표가 비었습니다"),
+    ("detail-change", "공종별 수량표 .*다릅니다"),
 ])
 def test_compare_checks_full_result_and_formulas(tmp_path, monkeypatch, change, error):
     openpyxl = pytest.importorskip("openpyxl")
     repo, root = tmp_path / "repo", tmp_path / "압축 푼 곳" / "KPG"
     reference = {"rows": ["0", "10 직전", "10 직후"], "quantity_complete": True,
                  "cut_m3": 20, "fill_m3": 0, "warnings": ["확인"]}
-    projects = {"design-run": "examples/design/design.json", "design-pair": "examples/design/design-v2.json",
-                "design-road": "examples/design/road.json"}
+    projects = [("design-run", "examples/design/design.json"), ("design-pair", "examples/design/design-v2.json"),
+                ("design-road", "examples/design/road.json"), ("design-road", "examples/design/road_detail.json")]
     calls = []
 
     def run(args, *, cwd, env, check):
-        command = args[-5]
-        calls.append((cwd, command))
-        assert check and args[-6:-1] == ["kpg", command, "--project", projects[command], "--output"]
+        command, project = args[-5], args[-3]
+        calls.append((cwd, command, project))
+        assert check and args[-6:-1] == ["kpg", command, "--project", project, "--output"]
         if cwd == repo:
             assert args[0] == "source" and "-s" in args
             assert list(map(Path, env["PYTHONPATH"].split(os.pathsep))) == [repo, root / "runtime/packages",
@@ -193,6 +197,15 @@ def test_compare_checks_full_result_and_formulas(tmp_path, monkeypatch, change, 
             assert cwd == root and args[0] == "portable" and "-I" in args and "PYTHONPATH" not in env
         fault = change if cwd == root else None
         folder = args[-1] / f"{command}-0001"
+        if project == "examples/design/road_detail.json":
+            folder.mkdir(parents=True)
+            data = {"quantity_complete": fault != "detail-incomplete"}
+            (folder / "road.json").write_text(json.dumps(data), encoding="utf-8")
+            items = "공종,수량\n"
+            if fault != "detail-empty":
+                items += "절토,21\n" if fault == "detail-change" else "절토,20\n"
+            (folder / "work_items.csv").write_text(items, encoding="utf-8-sig")
+            return
         if command == "design-road":
             write_road(folder, fault)
             return
@@ -227,4 +240,4 @@ def test_compare_checks_full_result_and_formulas(tmp_path, monkeypatch, change, 
             design_smoke.compare(repo, root, tmp_path, "source", "portable")
     else:
         design_smoke.compare(repo, root, tmp_path, "source", "portable")
-        assert calls == [(cwd, command) for command in projects for cwd in (repo, root)]
+        assert calls == [(cwd, command, project) for command, project in projects for cwd in (repo, root)]

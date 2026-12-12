@@ -13,7 +13,7 @@ from .config import InputError
 _FACE = {"single": "", "before": "직전", "after": "직후"}
 _LINES = {
     "ground": ("현황 지반", "횡단_지반", 3, "#247755"),
-    "stripped": ("철거 후 지반", "횡단_기존철거", 30, "#A35C1B"),
+    "stripped": ("제거 후 지반", "횡단_기존철거", 30, "#A35C1B"),
     "surface": ("계획 포장", "횡단_포장", 1, "#BB3448"),
     "design": ("토공선", "횡단_토공", 5, "#205DB3"),
 }
@@ -42,7 +42,8 @@ def _missing(row):
 
 
 def _label(row):
-    return f'{row["station_label"]} {_FACE[row["face"]]}'.strip()
+    text = f'{row["station_label"]} {_FACE[row["face"]]}'.strip()
+    return text + "  (지반 보완)" if row.get("feature_ids") else text
 
 
 def _levels(row):
@@ -153,6 +154,10 @@ def _samples(sections):
     for i, s in enumerate(sections[:-1]):
         if s["face"] == "before" and sections[i+1]["face"] == "after":
             selected.update((i, i+1))
+            break
+    for i, s in enumerate(sections):
+        if len(selected) < 4 and s.get("feature_ids"):
+            selected.add(i)
             break
     while len(selected) < min(4, len(sections)):
         index = max(range(len(sections)), key=lambda i: min((abs(i-j) for j in selected), default=0))

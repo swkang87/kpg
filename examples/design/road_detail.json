@@ -1,0 +1,53 @@
+{
+  "schema_version": "KPG-road/1",
+  "name": "합성 도로 · 경계석과 측구, 양측 사면",
+  "revision": "D01",
+  "alignment_id": "본선",
+  "length_unit": "m",
+  "horizontal_crs": "합성 직교좌표 E N",
+  "vertical_datum": "합성 임의 표고",
+  "alignment": {"path": "road_alignment.json"},
+  "terrain": {
+    "kind": "tin",
+    "path": "road_points.csv",
+    "max_edge_m": 24,
+    "max_slope_deg": 80,
+    "breaklines": [
+      ["P0B", "P1B", "P2B", "P3B", "P4B", "P5B", "P6B"],
+      ["P0C", "P1C", "P2C", "P3C", "P4C", "P5C", "P6C"]
+    ]
+  },
+  "ground_features": [
+    {
+      "source_id": "합성 경계석",
+      "role": "trial",
+      "profiles": [
+        {"station_m": 0, "points": [[1, null], [1.6, 50.12], [1.6, 50.32], [2.3, 50.32], [2.9, null]]},
+        {"station_m": 30, "points": [[1, null], [1.9, 50.05], [1.9, 50.25], [2.4, 50.25], [2.9, null]]}
+      ]
+    }
+  ],
+  "profile": [
+    {"station_m": 0, "elevation_m": 49.8},
+    {"station_m": 60, "elevation_m": 51, "curve_length_m": 90},
+    {"station_m": 120, "elevation_m": 50.4}
+  ],
+  "templates": {
+    "측구와 사면": {
+      "left": {"width_m": 3, "slope_pct": -2, "extension_m": 0.25},
+      "right": {"width_m": 3, "slope_pct": -2, "extension_m": 0.25},
+      "pavement_m": 0.35,
+      "removal": {"left_m": 1, "right_m": 1, "depth_m": 0.12},
+      "edges": {
+        "left": {
+          "path": [[0, -0.3], [0.5, -0.3], [0.5, 0]],
+          "slope": {"cut_hv": 1, "fill_hv": 1.5, "max_width_m": 3}
+        },
+        "right": {"slope": {"cut_hv": 1, "fill_hv": 1.5, "max_width_m": 3}}
+      }
+    }
+  },
+  "template": "측구와 사면",
+  "work_items": {"subgrade_m": 0.3, "topsoil_m": 0.08},
+  "quantity_policy": {"transition_mode": "warn_and_suggest"}
+}

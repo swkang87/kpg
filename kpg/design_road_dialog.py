@@ -33,6 +33,8 @@ class RoadDialog(QDialog):
         head.addStretch()
         self.demo = button("합성 예제 선택", "file-document-outline", self.example)
         head.addWidget(self.demo)
+        self.detail = button("단차·사면 예제", "file-document-outline", lambda: self.example(True))
+        head.addWidget(self.detail)
         body.addLayout(head)
         body.addWidget(label("평면선형, 지형, 종단 계획과 횡단 조건을 지정한 설계 JSON을 선택하세요.", "muted"))
         form = QFormLayout()
@@ -52,6 +54,15 @@ class RoadDialog(QDialog):
         self.location.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.location.setWordWrap(True)
         layout.addWidget(self.location)
+        self.extras, actions = panel("work", horizontal=True, margin=0, gap=8)
+        self.items = button("공종별 수량", "", lambda: self.open_result("work_items.xlsx"))
+        self.view = button("횡단 대조 보기", "", self.switch_view)
+        self.detail_table = button("대조표", "", lambda: self.open_result("overlay.csv"))
+        self.detail_dxf = button("중첩 도면", "", lambda: self.open_result("overlay.dxf"))
+        for item in (self.items, self.view, self.detail_table, self.detail_dxf):
+            actions.addWidget(item)
+        actions.addStretch()
+        layout.addWidget(self.extras)
         self.preview = label("", "muted")
         self.scroll = QScrollArea()
         self.scroll.setAlignment(Qt.AlignmentFlag.AlignHCenter)
@@ -95,12 +106,12 @@ class RoadDialog(QDialog):
         form.addRow(title, row)
         return field
 
-    def example(self):
-        path = _example()
+    def example(self, detail=False):
+        path = _example().with_name("road_detail.json") if detail else _example()
         if path.is_file():
             self.project.setText(str(path))
         else:
-            self.message("합성 예제 파일 examples/design/road.json을 찾을 수 없습니다.", True)
+            self.message(f"합성 예제 {path.name}을 찾을 수 없습니다.", True)
 
     def message(self, text, warning=False):
         self.notice.setStyleSheet("color: #f5c17f" if warning else "")
@@ -109,6 +120,8 @@ class RoadDialog(QDialog):
     def clear_result(self):
         self.folder = None
         self.location.clear()
+        self.extras.hide()
+        self.overlay = False
         self.pixmap = QPixmap()
         self.preview.clear()
         self.scroll.hide()
@@ -164,7 +177,23 @@ class RoadDialog(QDialog):
             reason = f'   {missing[0]["station_label"]}  {missing[0]["issue"]}' if missing else ""
             self.message(f"토공량 미산정   ·   결측 단면 {len(missing):,}개   ·   토적표를 만들지 않았습니다."
                          + reason, True)
-        self.pixmap = QPixmap(str(self.folder / "road.png"))
+        if record.get("review_notice"):
+            self.message(self.notice.text() + "\n" + record["review_notice"], True)
+        has_overlay = (self.folder / "overlay.png").is_file()
+        has_items = complete and (self.folder / "work_items.xlsx").is_file()
+        self.extras.setVisible(has_items or has_overlay)
+        self.items.setVisible(has_items)
+        for widget in (self.view, self.detail_table, self.detail_dxf):
+            widget.setVisible(has_overlay)
+        self._preview()
+
+    def switch_view(self):
+        self.overlay = not self.overlay
+        self._preview()
+
+    def _preview(self):
+        self.view.setText("종횡단 보기" if self.overlay else "횡단 대조 보기")
+        self.pixmap = QPixmap(str(self.folder / ("overlay.png" if self.overlay else "road.png")))
         if self.pixmap.isNull():
             self.message(self.notice.text() + "   미리보기 파일을 확인하세요.", True)
         else:

@@ -14,6 +14,7 @@ import sys
 PROJECT = "examples/design/design.json"
 PAIR_PROJECT = "examples/design/design-v2.json"
 ROAD_PROJECT = "examples/design/road.json"
+ROAD_DETAIL = "examples/design/road_detail.json"
 
 
 def check_assets(repo, root):
@@ -28,7 +29,7 @@ def check_assets(repo, root):
         if not json.loads(data) or data != (repo / "designcore" / name).read_bytes():
             raise RuntimeError(f"설계 자료가 비었거나 원본과 다릅니다. {name}")
     for name in (PROJECT, "examples/design/fieldbook.csv", PAIR_PROJECT, "examples/design/alignment.json",
-                 ROAD_PROJECT, "examples/design/road_alignment.json", "examples/design/road_points.csv"):
+                 ROAD_PROJECT, "examples/design/road_alignment.json", "examples/design/road_points.csv", ROAD_DETAIL):
         if (root / name).read_bytes() != (repo / name).read_bytes():
             raise RuntimeError(f"합성 설계 입력이 원본과 다릅니다. {name}")
 
@@ -97,7 +98,19 @@ def road_result(folder):
     return record, formulas, road, table, project, profile, fieldbook, size, entities
 
 
-def result(parent, command):
+def road_detail_result(folder):
+    """공종별 수량이 있는 상세 도로 예제를 별도 폴더에서 확인한다."""
+    road = json.loads((folder / "road.json").read_bytes())
+    if road.get("quantity_complete") is not True:
+        raise RuntimeError("상세 도로 예제에 미산정 수량이 있습니다.")
+    with (folder / "work_items.csv").open(encoding="utf-8-sig", newline="") as stream:
+        rows = list(csv.reader(stream))
+    if len(rows) < 2 or not rows[0] or not any(any(row) for row in rows[1:]):
+        raise RuntimeError("상세 도로 예제의 공종별 수량표가 비었습니다.")
+    return rows
+
+
+def result(parent, command, *, detail=False):
     folders = list(parent.glob(f"{command}-*"))
     if len(folders) != 1 or not folders[0].is_dir():
         raise RuntimeError(f"{command} 설계 작업 결과 폴더 수가 다릅니다.")
@@ -105,7 +118,7 @@ def result(parent, command):
     if command == "design-run":
         return calculation(folder)
     if command == "design-road":
-        return road_result(folder)
+        return road_detail_result(folder) if detail else road_result(folder)
 
     reproduction = calculation(folder / "reproduction")
     improvement = calculation(folder / "improvement")
@@ -133,14 +146,18 @@ def compare(repo, root, work, source_python, portable_python):
     source_env = dict(os.environ, PYTHONPATH=paths)
     packaged_env = os.environ.copy()
     packaged_env.pop("PYTHONPATH", None)
-    for command, project in (("design-run", PROJECT), ("design-pair", PAIR_PROJECT), ("design-road", ROAD_PROJECT)):
+    for command, project in (("design-run", PROJECT), ("design-pair", PAIR_PROJECT),
+                             ("design-road", ROAD_PROJECT), ("design-road", ROAD_DETAIL)):
         args = ["-B", "-X", "utf8", "-m", "kpg", command, "--project", project, "--output"]
-        reference, actual = work / f"소스 설계 결과 {command}", work / f"실행판 설계 결과 {command}"
+        detail = project == ROAD_DETAIL
+        label = "design-road-detail" if detail else command
+        reference, actual = work / f"소스 설계 결과 {label}", work / f"실행판 설계 결과 {label}"
         subprocess.run([source_python, "-s", *args, reference], cwd=repo, env=source_env, check=True)
         subprocess.run([portable_python, "-I", *args, actual], cwd=root, env=packaged_env, check=True)
-        if result(reference, command) != result(actual, command):
-            raise RuntimeError(f"{command} 소스와 실행판의 설계 결과 또는 토적표 수식이 다릅니다.")
-        print(f"{command} 소스와 실행판의 합성 설계 결과 전체 및 토적표 수식 일치")
+        subject = "상세 도로 공종별 수량표" if detail else "합성 설계 결과 및 토적표 수식"
+        if result(reference, command, detail=detail) != result(actual, command, detail=detail):
+            raise RuntimeError(f"{command} 소스와 실행판의 {subject} 대조 결과가 다릅니다.")
+        print(f"{command} 소스와 실행판의 {subject} 일치")
 
 
 if __name__ == "__main__":

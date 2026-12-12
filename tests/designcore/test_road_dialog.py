@@ -124,3 +124,30 @@ def test_bad_json_recovers_without_results(dialog, tmp_path):
     finish(dialog)
     assert "실패" in dialog.notice.text() and dialog.form.isEnabled()
     assert not dialog.folder and not dialog.files[""].isEnabled()
+
+
+def test_detail_demo_and_overlay_switch(dialog, tmp_path):
+    dialog.detail.click()
+    source = Path(dialog.project.text())
+    assert source.name == "road_detail.json"
+    data = json.loads(source.read_bytes())
+    for key in ("terrain", "alignment"):
+        shutil.copy(source.parent / data[key]["path"], tmp_path)
+    data["reference"] = dict(path="기준.csv")
+    (tmp_path / "기준.csv").write_text(
+        "alignment_id,station_id,station_m,face,station_label,line_role,point_seq,offset_m,elevation_m\n"
+        "본선,S1,0,single,시점,ground,1,-4,50\n본선,S1,0,single,시점,ground,2,4,50\n", encoding="utf8")
+    project = tmp_path / "검토.json"
+    project.write_text(json.dumps(data), encoding="utf8")
+    dialog.project.setText(str(project))
+    dialog.output.setText(str(tmp_path))
+    dialog.calculate.click()
+    finish(dialog)
+    assert dialog.items.isVisible() and dialog.view.isVisible(), dialog.notice.text()
+    assert "독립 검증" in dialog.notice.text()
+    dialog.view.click()
+    assert dialog.overlay and not dialog.pixmap.isNull()
+    dialog.view.click()
+    assert not dialog.overlay and not dialog.pixmap.isNull()
+    dialog.demo.click()
+    assert not dialog.extras.isVisible()

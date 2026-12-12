@@ -1,6 +1,17 @@
-# KPG 0.34.0 관보 드론 사진측량과 설계
+# KPG 0.40.0 관보 드론 사진측량과 설계
 
 KPG 데스크톱에서 드론 사진을 정렬하고 ODX로 밀집 점군(LAZ)과 정사사진(GeoTIFF)을 생성한다. 결과를 회전·확대해 확인하고 원래 해상도로 내보낼 수 있다. 한글·공백 경로를 고려해 만들었으며 Windows 실기 검증은 남아 있다.
+
+## 35~40차 도로 단차·측구·사면과 공종별 검산
+
+**현장 작업 → 도로 종횡단 및 토공량 → 단차·사면 예제**를 선택하세요. 결과 상위 폴더를 지정하고 **계산**을 누르면 단면 9개, 절토 191.038 ㎥, 성토 161.583 ㎥를 확인할 수 있습니다. **공종별 수량**에서는 노상·노체와 표토·철거·포장을 확인합니다.
+
+```powershell
+python -m pip install -r requirements-desktop.txt
+python -m kpg design-road --project examples/design/road_detail.json --output "단차와 사면 검산"
+```
+
+[상세 합성 설정](examples/design/road_detail.json)과 [도로 사용법](docs/design_road.md)을 참조하세요. [지반 단차](docs/ground_features.md), [측구와 사면](docs/road_edges.md), [DXF 포장 경계](docs/road_width.md), [공종별 수량](docs/road_items.md), [원도 횡단 중첩](docs/road_overlay.md)을 선택해 적용할 수 있습니다. 계산에 사용한 도면으로 다시 검산한 경우에는 결과를 독립 검증에서 제외하세요.
 
 ## 34차 도로 종횡단 및 토공량
 

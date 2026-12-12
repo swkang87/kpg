@@ -1,16 +1,19 @@
 """명시한 지형과 평면선형으로 계산용 야장과 종횡단 도면을 함께 만든다."""
-from dataclasses import asdict
+from dataclasses import asdict, replace
 import json
 from pathlib import Path
 
 from designcore.alignment import build_alignment
 from designcore.fieldbook import COLUMNS
 from designcore.geometry import number
+from designcore.ground_features import apply_features, build_features, clip
 from designcore.model import Section
 from designcore.project import parse_json, parse_project
 from designcore.quantity import calculate
 from designcore.revisions import resolve
 from designcore.road import build_profile, make_template
+from designcore.road_edges import build_edges
+from designcore.road_items import build_items
 
 from . import __version__, design_alignment
 from .design_task import _digest, _file, _inputs, _publish, _render, _save, _verify_inputs
@@ -121,7 +124,7 @@ def _locations(data, line, interval):
     return marks
 
 
-def _schedule(data, line, interval, templates):
+def _schedule(data, line, interval, templates, features):
     def key(v):
         if not isinstance(v, str) or v not in templates:
             raise ValueError(f"정의되지 않은 표준횡단입니다. {v}")
@@ -146,6 +149,14 @@ def _schedule(data, line, interval, templates):
                 raise ValueError("표준횡단 지정 측점이 stations 목록에 없습니다")
             assignments[s] = field, key(row["template"])
             marks.setdefault(s, "단면")
+    for feature in features:
+        for station in feature.stations:
+            s = float(station)
+            if not first <= s <= last or "stations" in data and s not in marks:
+                raise ValueError(f"{feature.source_id} 보완 측점이 입력 측점 범위 또는 목록에 없습니다")
+            if feature.face != "both" and assignments.get(s, (None,))[0] != "changes":
+                raise ValueError("직전 또는 직후 보완에는 같은 위치의 changes 항목이 필요합니다")
+            marks.setdefault(s, "지반 경계")
     if len(marks) + len(data.get("changes", [])) > design_alignment._LIMIT:
         raise ValueError("생성할 단면이 10만 개를 초과합니다")
     # 평면에서 측선을 놓을 위치만 바꾼다. 계획고와 수량 거리는 표기 측점을 유지한다.
@@ -164,30 +175,85 @@ def _pairs(points):
     return [[p.offset_m, p.elevation_m] for p in points]
 
 
-def _generate(data, line, interval, terrain):
+def _observe(terrain, position, edges, base):
+    """사면 탐색 폭 밖이 결측이어도 고정 토공선에서 이어지는 지형은 사용한다."""
+    outer = edges.bounds(base)
+    ground = terrain.section(position, *outer)
+    if ground or not (edges.left.slope or edges.right.slope):
+        return ground
+    # 본체나 구조물 구간이 미피복이면 거기서 멈춘다. 좌우를 독립적으로 넓힌다.
+    widths = list(edges.bounds(base, with_slopes=False))
+    ground = terrain.section(position, *widths)
+    if not ground:
+        return ()
+    for i, limit in enumerate(outer):
+        low, high = widths[i], limit
+        for attempt in range(32):
+            if high <= low:
+                break
+            at = high if attempt == 0 else (low+high)/2
+            if at == low:
+                break
+            widths[i] = at
+            trial = terrain.section(position, *widths)
+            if trial:
+                ground, low = trial, at
+            else:
+                high = at
+        widths[i] = low
+    return ground
+
+
+def _template(raw):
+    if not isinstance(raw, dict):
+        raise ValueError("표준횡단 설정을 확인하세요")
+    spec = dict(raw)
+    edges = build_edges(spec.pop("edges", {}))
+    return make_template(spec), edges
+
+
+def _generate(data, line, interval, terrain, boundary, items):
     profile = build_profile(data["profile"])
+    features = build_features(data.get("ground_features", []))
+    roles = {f.source_id: f.role for f in features}
     if not isinstance(data["templates"], dict):
         raise ValueError("templates에 이름별 표준횡단을 입력하세요")
-    templates = {_label(k, "표준횡단 이름"): make_template(v) for k, v in data["templates"].items()}
+    templates = {_label(k, "표준횡단 이름"): _template(v) for k, v in data["templates"].items()}
     sections, rows = [], []
-    for s, axis_m, kind, face, key in _schedule(data, line, interval, templates):
-        template = templates[key]
+    schedule = _schedule(data, line, interval, templates, features)
+    for s, axis_m, kind, face, key in schedule:
+        template, edges = templates[key]
         position = line.at(axis_m)
         fh = profile.at(s)
-        design = template.design(fh)
-        ground = terrain.section(position, -design[0].offset_m, design[-1].offset_m)
-        stripped = template.strip(ground)
+        if boundary is not None:
+            left, right = boundary.widths(position)
+            template = replace(template, left=replace(template.left, width_m=left),
+                               right=replace(template.right, width_m=right))
+        base = template.design(fh)
+        original = _observe(terrain, position, edges, base)
+        ground, applied = apply_features(original, features, s, face)
+        stripped, design = edges.extend(base, items.strip(template, ground))
+        if stripped:
+            ground = clip(ground, design[0].offset_m, design[-1].offset_m)
         station = str(s).removesuffix(".0")
         section = Section(data["alignment_id"], "S"+station, s, face, "STA "+station, stripped, design)
         sections.append(section)
-        rows.append({
+        row = {
             **asdict(position), "axis_station_m": position.station_m, "station_m": s,
             "station_id": section.station_id, "station_label": section.station_label,
             "kind": kind, "template": key, "face": face, "design_z_m": fh,
+            "left_width_m": template.left.width_m, "right_width_m": template.right.width_m,
             "ground_z_m": next((p.elevation_m for p in ground if p.offset_m == 0), None),
             "ground": _pairs(ground), "stripped": _pairs(stripped),
             "surface": _pairs(template.surface(fh)), "design": _pairs(design),
-        })
+            "feature_ids": list(applied),
+            "ground_source": ", ".join(roles[k] for k in applied) or "terrain",
+        }
+        if applied:
+            row["original_ground"] = _pairs(original)
+        if "work_items" in data:
+            row["work_items"] = items.areas(template, ground, design, stripped=stripped)
+        rows.append(row)
     return sections, rows
 
 
@@ -198,6 +264,17 @@ def _fieldbook(sections):
                 yield dict(alignment_id=s.alignment_id, station_id=s.station_id, station_m=s.station_m,
                            face=s.face, station_label=s.station_label, line_role=role, point_seq=i,
                            offset_m=p.offset_m, elevation_m=p.elevation_m)
+
+
+def _ground_log(rows):
+    for row in rows:
+        if not row["feature_ids"]:
+            continue
+        for stage, key in (("관측 범위", "original_ground"), ("보완 후 계산 범위", "ground")):
+            for i, (x, z) in enumerate(row[key], 1):
+                yield dict(station_m=row["station_m"], face=row["face"], stage=stage,
+                           source_ids=" / ".join(row["feature_ids"]), roles=row["ground_source"],
+                           point_seq=i, offset_m=x, elevation_m=z)
 
 
 def _design(data):
@@ -229,6 +306,8 @@ def _output(folder, sections, rows, project):
         row.update({k: item[k] for k in ("length_m", "cut_m2", "fill_m2", "cut_m3", "fill_m3", "issue")})
         if not row["ground"]:
             row["issue"] = "지반 미산정 - 단면 폭, 지형 범위와 허용 간격을 확인하세요"
+        elif not row["stripped"]:
+            row["issue"] = "사면 미교차 - 지형 범위와 절성토 경사비, 탐색 폭을 확인하세요"
     return totals
 
 
@@ -241,7 +320,8 @@ def run(project_path, output):
     data = parse_json(raw.decode("utf-8-sig"))
     _fields(data, "schema_version name revision alignment_id length_unit horizontal_crs vertical_datum "
             "alignment terrain profile templates template",
-            "stations axis_stations_m overrides changes standards quantity_policy geometry_checks change_note scenario_role base_revision")
+            "stations axis_stations_m overrides changes standards quantity_policy geometry_checks "
+            "change_note scenario_role base_revision ground_features pavement_boundary work_items reference")
     if data["schema_version"] != "KPG-road/1" or data["length_unit"] != "m":
         raise ValueError("도로 입력에는 KPG-road/1 규격과 길이 단위 m를 사용하세요")
     _label(data["alignment_id"], "노선명")
@@ -251,15 +331,46 @@ def run(project_path, output):
     line, interval = _alignment(alignment_path, data["alignment"])
     terrain = _terrain(terrain_path, data["terrain"])
 
+    hashes = {"road": inputs[path], "alignment": ah, "terrain": th}
+    boundary = reference = None
+    if "pavement_boundary" in data:
+        from .design_width import WidthBoundary
+
+        spec = data["pavement_boundary"]
+        _fields(spec, "path layer max_width_m", "sha256")
+        source, hashes["pavement_boundary"] = _source(path.parent, spec, inputs)
+        boundary = WidthBoundary(source, _label(spec["layer"], "포장 경계"), spec["max_width_m"])
+    if "reference" in data:
+        _fields(data["reference"], "path", "sha256")
+        reference, hashes["reference"] = _source(path.parent, data["reference"], inputs)
+        if reference in (path, terrain_path, alignment_path):
+            raise ValueError("대조 야장은 계산 자료와 별도 파일로 지정하세요")
+    items = build_items(data.get("work_items", {}))
+
     def build(folder):
-        sections, rows = _generate(data, line, interval, terrain)
+        sections, rows = _generate(data, line, interval, terrain, boundary, items)
         totals = _output(folder, sections, rows, project)
         record = {
             "format": "KPG-road-result/1", "kpg_version": __version__,
-            "input": data, "source_sha256": {"road": inputs[path], "alignment": ah, "terrain": th},
+            "input": data, "source_sha256": hashes,
             "sections": rows, "summaries": totals, "quantity_complete": bool(totals),
         }
-        fields = [k for k in rows[0] if k not in ("ground", "stripped", "surface", "design")]
+        if any(r["feature_ids"] for r in rows):
+            write_csv(folder / "ground_changes.csv",
+                      ("station_m", "face", "stage", "source_ids", "roles",
+                       "point_seq", "offset_m", "elevation_m"), _ground_log(rows))
+        if any(f["role"] in ("drawing", "trial") for f in data.get("ground_features", [])):
+            record["review_notice"] = "도면 또는 시험 표고를 반영한 조건부 계산입니다. 독립 검증에서 제외하세요."
+        if "work_items" in data:
+            from .design_item_table import write_items
+
+            record["work_item_notes"] = list(items.review_notes)
+            record["work_item_totals"] = write_items(folder, rows, items.review_notes) if totals else None
+        if reference is not None:
+            from .design_overlay import draw_comparison
+
+            draw_comparison(folder, reference, data["alignment_id"], rows)
+        fields = [k for k, v in rows[0].items() if not isinstance(v, (list, dict))]
         write_csv(folder / "profile.csv", fields, rows)
         draw(folder, rows)
         _save(folder / "road.json", record)
@@ -272,11 +383,17 @@ def run(project_path, output):
 def command(args):
     folder, record = run(args.project, args.output)
     print(f"도로 단면 {len(record['sections'])}개 / 종단표, DXF와 검토 그림  {folder}")
+    if record.get("review_notice"):
+        print(record["review_notice"])
     if not record["quantity_complete"]:
-        print("지형이 부족한 단면이 있습니다. profile.csv를 확인하세요. 전체 토적표는 만들지 않았습니다.")
+        print("지형 부족 또는 사면 미교차 단면이 있습니다. profile.csv를 확인하세요. 전체 토적표는 만들지 않았습니다.")
         return 3
     total, = record["summaries"]
-    print(f"도로 본체 절토 {total['cut_m3']:.3f} m3, 성토 {total['fill_m3']:.3f} m3")
+    print(f"도로 절토 {total['cut_m3']:.3f} m3, 성토 {total['fill_m3']:.3f} m3")
     print(f"토적표(임시 양식)  {folder / 'earthwork.xlsx'}")
-    print("사면과 별도 구조물은 포함하지 않습니다. 적용 기준과 공종 범위를 별도로 확인하세요.")
+    if record.get("work_item_totals"):
+        print(f"공종별 수량표(임시 양식)  {folder / 'work_items.xlsx'}")
+    if "reference" in record["input"]:
+        print(f"기준 횡단 대조  {folder / 'overlay.csv'}")
+    print("입력한 토공선 범위의 수량입니다. 적용 기준과 공종 범위를 별도로 확인하세요.")
     return 0
