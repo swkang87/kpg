@@ -40,7 +40,8 @@ def repo(tmp_path, monkeypatch):
             "examples/design/site.json", "examples/design/site_points.csv",
             "examples/design/audit_road.csv", "examples/design/ground.json", "examples/design/ground_survey.csv"}
         assert {s for s in args if s.startswith("designcore/schema/")} == {
-            "designcore/schema/design-v1.schema.json", "designcore/schema/design-v2.schema.json"}
+            "designcore/schema/design-v1.schema.json", "designcore/schema/design-v2.schema.json",
+            "designcore/schema/preflight-v1.schema.json"}
         return b"".join(items)
 
     monkeypatch.setattr(build, "REPO", project)
@@ -85,7 +86,8 @@ def test_missing_tracked_asset(repo, name):
 
 
 @pytest.mark.parametrize("name", ["examples/other.py", "examples/design/private.json",
-                                  "designcore/schema/design-v3.schema.json", "designcore/../kpg/desktop.py",
+                                  "designcore/schema/design-v3.schema.json", "designcore/schema/preflight-v2.schema.json",
+                                  "designcore/../kpg/desktop.py",
                                   "designcore/upper/data.json",
                                   "designcore/__pycache__/model.py", "C:/x.py", "designcore/MODEL.py"])
 def test_invalid_paths_and_case_collisions(repo, name):

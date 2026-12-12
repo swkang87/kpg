@@ -12,6 +12,7 @@ def add_operations(commands):
                         help="이번 실행의 전환점 정책. 원본 측점을 변경하지 않습니다")
     design.set_defaults(operation=_design)
     for name, help_text, action in (
+        ("design-preflight", "납품 전 토적표·횡단 검수", _design_preflight),
         ("design-pair", "같은 입력에서 재현판·개선판 생성 및 수량 비교", _design_comparison),
         ("design-road", "도로 평면과 지형에서 종횡단을 만들고 양단면 토공량 계산", _design_road),
         ("design-ground", "설계 지형 표고와 독립 실측 점검, 보완 사본 생성", _design_ground),
@@ -72,6 +73,11 @@ def _design_comparison(args):
 
 def _design_ground(args):
     from .design_ground import command
+    return command(args)
+
+
+def _design_preflight(args):
+    from .preflight import command
     return command(args)
 
 

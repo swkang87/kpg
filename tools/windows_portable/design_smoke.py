@@ -25,7 +25,7 @@ def check_assets(repo, root):
         if Path(files(name)).resolve() != root / "runtime" / name:
             raise RuntimeError(f"실행판 밖에서 모듈을 불러왔습니다. {name}")
     design = files("designcore")
-    for name in ("schema/design-v1.schema.json", "schema/design-v2.schema.json",
+    for name in ("schema/design-v1.schema.json", "schema/design-v2.schema.json", "schema/preflight-v1.schema.json",
                  "resources/rules.json", "resources/workbook.json"):
         data = design.joinpath(name).read_bytes()
         if not json.loads(data) or data != (repo / "designcore" / name).read_bytes():

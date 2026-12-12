@@ -1,3 +1,8 @@
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+addopts = ["-m", "not regression"]
+markers = [
+    "unit: 합성 자료 검증 (비공개 입력 불필요)",
+    "regression: 명시적으로 지정한 비공개 프로젝트 재실행",
+]

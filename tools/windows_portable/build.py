@@ -19,7 +19,8 @@ EXAMPLES = ("examples/design/design.json", "examples/design/fieldbook.csv",
             "examples/design/road_edit.json", "examples/design/road_edit_alignment.json",
             "examples/design/road_edit_points.csv", "examples/design/site.json", "examples/design/site_points.csv",
             "examples/design/audit_road.csv", "examples/design/ground.json", "examples/design/ground_survey.csv")
-SCHEMAS = ("designcore/schema/design-v1.schema.json", "designcore/schema/design-v2.schema.json")
+SCHEMAS = ("designcore/schema/design-v1.schema.json", "designcore/schema/design-v2.schema.json",
+           "designcore/schema/preflight-v1.schema.json")
 REQUIRED = {*EXAMPLES, *SCHEMAS, "designcore/resources/rules.json", "designcore/resources/workbook.json",
             "designcore/__init__.py", "kpg/__init__.py", "kpg/__main__.py", "kpg/desktop.py"}
 

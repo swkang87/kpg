@@ -7,6 +7,7 @@ from xlsxwriter.utility import xl_col_to_name
 
 from designcore.geometry import number
 from designcore.quantity import _volume
+from designcore.work_items import WorkItemKey
 from .report import write_csv
 
 
@@ -14,6 +15,7 @@ _ITEMS = {
     "cut": "절토", "fill": "성토", "subgrade": "노상", "embankment": "노체",
     "removal": "기존 포장 철거", "pavement": "계획 포장", "topsoil": "표토 제거",
 }
+_ROAD_KEYS = {name: WorkItemKey(name) for name in _ITEMS}
 _FACES = {"single": "일반", "before": "직전", "after": "직후"}
 _FIELDS = ["측점명", "구분", "누가거리(m)", "구간 거리(m)"]
 _FIELDS += [f"{item} {measure}" for item in _ITEMS.values() for measure in ("면적(㎡)", "구간량(㎥)")]
@@ -50,19 +52,21 @@ def _calculate(rows):
 
         values = [label, _FACES[face], row["station_m"], length]
         areas = row["work_items"]
+        by_item = {}
         volumes = {}
         split = areas["subgrade_m2"] is not None
         if split != (areas["embankment_m2"] is not None) or (has_split is not None and split != has_split):
             raise ValueError(f"{label} 노상과 노체 분리 적용 여부가 일치하지 않습니다.")
         for key, title in _ITEMS.items():
             field = key + "_m2"
-            area = areas[field]
+            item = _ROAD_KEYS[key]
+            area = by_item[item] = areas[field]
             if not split and key in ("subgrade", "embankment"):
                 values.extend((None, None))
                 continue
             if type(area) not in (float, int) or area < 0 or not isfinite(area):
                 raise ValueError(f"{label} {title} 단면적을 확인하세요.")
-            volume = volumes[key] = None if length is None else _volume(prior_areas[field], area, length)
+            volume = volumes[key] = None if length is None else _volume(prior_areas[item], area, length)
             if key in ("cut", "fill"):
                 _check(row[field], area, f"{label} {title} 단면적")
                 if length is not None:
@@ -73,7 +77,7 @@ def _calculate(rows):
             if length is not None:
                 _check(volumes["fill"], volumes["subgrade"] + volumes["embankment"], f"{label} 노상·노체 구간량 합")
         data.append(values)
-        previous, prior_face, prior_areas, has_split = station, face, areas, split
+        previous, prior_face, prior_areas, has_split = station, face, by_item, split
     if prior_face == "before" or data[0][2] == data[-1][2]:
         raise ValueError("직후 단면 또는 양의 길이 구간이 필요합니다.")
     totals = {key + "_m3": None if data[1][col] is None else fsum(r[col] for r in data[1:])
