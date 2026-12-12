@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "KPG 설계 야장 v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "name", "revision", "mode", "sources"],
+  "properties": {
+    "schema_version": {"const": "designcore/1"},
+    "name": {"$ref": "#/$defs/text"},
+    "revision": {"$ref": "#/$defs/id"},
+    "mode": {"enum": ["road", "site"]},
+    "sources": {
+      "type": "array", "minItems": 1, "items": {"$ref": "#/$defs/source"},
+      "contains": {"properties": {"role": {"const": "fieldbook"}}},
+      "minContains": 1, "maxContains": 1
+    },
+    "standards": {"type": "array", "items": {"$ref": "#/$defs/standard"}},
+    "quantity_policy": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "transition_mode": {"enum": ["warn_and_suggest", "existing_only"], "default": "warn_and_suggest"},
+        "distance_basis": {"const": "station_m"},
+        "area_basis": {"const": "earthwork"},
+        "rounding": {"const": "none"}
+      }
+    },
+    "geometry_checks": {"type": "array", "items": {"$ref": "#/$defs/geometry"}},
+    "slope_ends": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/end"}}
+  },
+  "$defs": {
+    "id": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^\\S(?:.*\\S)?$"},
+    "text": {"type": "string", "maxLength": 2048, "pattern": "\\S"},
+    "source": {
+      "type": "object", "additionalProperties": false,
+      "required": ["source_id", "role", "path"],
+      "properties": {
+        "source_id": {"$ref": "#/$defs/id"},
+        "role": {"enum": ["fieldbook", "gcp", "checkpoint", "terrain_survey", "validation_sections"]},
+        "path": {"$ref": "#/$defs/text"},
+        "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "length_unit": {"const": "m"},
+        "positive_offset": {"const": "right"},
+        "vertical_datum": {"$ref": "#/$defs/text"},
+        "horizontal_crs": {"$ref": "#/$defs/text"},
+        "encoding": {"enum": ["utf-8-sig", "cp949"]}
+      },
+      "if": {"properties": {"role": {"const": "fieldbook"}}},
+      "then": {"required": ["length_unit", "positive_offset", "vertical_datum"]}
+    },
+    "standard": {
+      "type": "object", "additionalProperties": false,
+      "required": ["standard_id", "title"],
+      "properties": {
+        "standard_id": {"$ref": "#/$defs/id"},
+        "title": {"$ref": "#/$defs/text"},
+        "edition": {"$ref": "#/$defs/text"},
+        "clause": {"$ref": "#/$defs/text"},
+        "source": {"$ref": "#/$defs/text"},
+        "scope": {"$ref": "#/$defs/text"},
+        "contract_notes": {"$ref": "#/$defs/text"},
+        "exception_reason": {"$ref": "#/$defs/text"},
+        "reviewer": {"$ref": "#/$defs/text"},
+        "review_note": {"$ref": "#/$defs/text"},
+        "applicability_confirmed": {"type": "boolean"}
+      }
+    },
+    "geometry": {
+      "type": "object", "additionalProperties": false,
+      "required": ["alignment_id", "station_id", "kind"],
+      "properties": {
+        "alignment_id": {"$ref": "#/$defs/id"},
+        "station_id": {"$ref": "#/$defs/id"},
+        "standard_id": {"$ref": "#/$defs/id"},
+        "kind": {"enum": ["radius", "vertical"]},
+        "design_speed_kmh": {"type": "integer", "minimum": 1},
+        "max_superelevation_pct": {"type": "number", "minimum": 0},
+        "radius_m": {"type": "number", "exclusiveMinimum": 0},
+        "vcl_m": {"type": "number", "minimum": 0},
+        "grade_in_pct": {"type": "number"},
+        "grade_out_pct": {"type": "number"}
+      }
+    },
+    "end": {
+      "type": "object", "additionalProperties": false,
+      "required": ["alignment_id", "station_id", "face", "side"],
+      "properties": {
+        "alignment_id": {"$ref": "#/$defs/id"},
+        "station_id": {"$ref": "#/$defs/id"},
+        "face": {"enum": ["single", "before", "after"]},
+        "side": {"enum": ["left", "right"]}
+      }
+    }
+  }
+}

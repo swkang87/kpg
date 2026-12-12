@@ -38,13 +38,14 @@ jobs:
           Expand-Archive -LiteralPath $zip -DestinationPath $runtime
       - name: 실행용 wheel과 KPG 소스만 묶기
         run: python tools/windows_portable/build.py
-      - name: 배포 ZIP을 한글 경로에 다시 풀고 GUI와 CLI 및 품질 PDF 확인
+      - name: 배포 ZIP을 한글 경로에 풀어 GUI와 품질 PDF를 확인하고 설계 결과를 소스와 대조
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $test = Join-Path $env:RUNNER_TEMP '한글 실행 검사'
           $zip = Join-Path $env:RUNNER_TEMP 'KPG-Windows-x64.zip'
           Expand-Archive -LiteralPath $zip -DestinationPath $test
+          $sourcePython = (Get-Command python.exe).Source
           # Windows Server에는 한글 글꼴이 없을 수 있다. 검사 환경에만 별도로 둔다.
           python -m pip install --no-deps --only-binary=:all: koreanize-matplotlib==0.1.1
           if ($LASTEXITCODE -ne 0) { throw '검사용 글꼴 준비 실패' }
@@ -58,6 +59,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'CLI 진입 실패' }
           & "$root\runtime\python.exe" -B "$env:GITHUB_WORKSPACE\tools\windows_portable\smoke.py"
           if ($LASTEXITCODE -ne 0) { throw 'GUI 또는 합성 자료 생성 실패' }
+          & "$root\runtime\python.exe" -B "$env:GITHUB_WORKSPACE\tools\windows_portable\design_smoke.py" $sourcePython
+          if ($LASTEXITCODE -ne 0) { throw '설계 계산 또는 토적표 대조 실패' }
           & "$root\KPG-CLI.cmd" quality-report --source "합성 자료\report" --project "합성 자료\project" --output "검사 결과"
           if ($LASTEXITCODE -ne 0) { throw '품질보고서 생성 실패' }
           $pdf = @(Get-ChildItem -LiteralPath '검사 결과' -Recurse -Filter quality.pdf)

@@ -1,0 +1,8 @@
+{
+  "title": "도로의 구조ㆍ시설 기준에 관한 규칙",
+  "edition": "2026-06-03",
+  "source": "https://www.law.go.kr/LSW/lsInfoP.do?lsiSeq=286673",
+  "design_speed_kmh": 60,
+  "radius": {"clause": "제19조", "max_superelevation_pct": 6, "min_radius_m": 140},
+  "vertical": {"clause": "제27조", "crest_k_m_per_pct": 20, "sag_k_m_per_pct": 20, "min_vcl_m": 50}
+}

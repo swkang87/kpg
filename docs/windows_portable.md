@@ -12,8 +12,12 @@
 ```powershell
 .\KPG-CLI.cmd --help
 .\KPG-CLI.cmd earthwork --help
+.\KPG-CLI.cmd design-run --project examples\design\design.json --output "..\설계 결과"
+.\KPG-CLI.cmd design-hatch --output "..\설계 결과"
 .\KPG.cmd "D:\실습 자료\점군과 정사사진.kpg"
 ```
+
+설계 야장 실습은 명령행에서 진행한다. design-run 결과의 earthwork.xlsx 첫 시트에서 전환 노선의 절토·성토 각 100 ㎥와 단차 노선의 절토 80 ㎥를 확인한다. 전환점 검산 시트의 각 50 ㎥는 추가 단면을 가정한 값이다. design-hatch는 별도 시험용 도면이다. hatch_sample.png를 열고 ZWCAD에서 DXF 사본의 경계 꼭짓점을 옮겨 빗금이 따라오는지 확인한다. 이 예제는 실제 납품에 사용하지 않는다.
 
 원본과 프로젝트, 결과는 프로그램 폴더 밖에 보관한다. 새 판은 새 빈 폴더에 푼다. 소스 배포본의 동명 `KPG.cmd`는 별도의 Python 설치를 사용하는 방식이다.
 
@@ -26,9 +30,9 @@
 
 ## 빌드와 배포 범위
 
-`phase1-review-fixes`에 올리거나 GitHub Actions에서 수동 실행하면 Windows x64에서 공식 CPython 3.13.17 임베디드 배포본의 SHA-256을 대조한 뒤 실행용 wheel과 묶는다. KPG 파일은 Git이 추적하는 `kpg` 폴더의 파이썬 모듈과 실행 안내, 전용 실행 스크립트만 포함한다. 예제, 작업 기록, 사용자 원본, 저장소 관리 파일은 넣지 않는다. 작업 결과의 보관 기간은 14일이며 GitHub Release는 만들지 않는다.
+`phase1-review-fixes`에 올리거나 GitHub Actions에서 수동 실행하면 Windows x64에서 공식 CPython 3.13.17 임베디드 배포본의 SHA-256을 대조한 뒤 실행용 wheel과 묶는다. Git이 추적하는 kpg, designcore 모듈과 입력 스키마, 기준표·서식, 설계 실습용 design.json 및 fieldbook.csv, 실행 안내와 실행 스크립트를 포함한다. 작업 기록, 사용자 원본, 저장소 관리 파일은 넣지 않는다. 작업 결과의 보관 기간은 14일이며 GitHub Release는 만들지 않는다.
 
-빌드 시 압축 파일을 한글과 공백이 있는 경로에 다시 풀고 외부 Python 경로를 제외해 두 실행 파일과 화면 없는 Qt 창, 좌표계·LAZ 라이브러리, 합성 자료 품질보고서 PDF를 확인한다. 합성 도로 일괄 작업 6개도 실행해 후보 수, 도면 7장과 PDF, 순토량과 엑셀 생성을 검사한다. 검사 글꼴과 합성 자료는 검사에만 사용한다.
+빌드 시 압축 파일을 한글과 공백이 있는 경로에 다시 풀고 외부 Python 경로를 제외해 두 실행 파일과 화면 없는 Qt 창, 좌표계·LAZ 라이브러리, 합성 자료 품질보고서 PDF를 확인한다. 합성 도로 일괄 작업 6개도 실행해 후보 수, 도면 7장과 PDF, 순토량과 엑셀 생성을 검사한다. 설계 실습은 소스와 실행판에서 각각 실행하고 전체 result.json과 수식 셀을 대조한다. 검사 글꼴과 설계 예제 이외의 합성 자료는 검사에만 사용한다.
 
 ## 외부 구성 요소
 

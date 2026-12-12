@@ -1,0 +1,39 @@
+﻿alignment_id,station_id,station_m,face,station_label,line_role,point_seq,offset_m,elevation_m
+전환,S0,0,single,0m,ground,1,-5,101
+전환,S0,0,single,0m,ground,2,5,101
+전환,S0,0,single,0m,design,1,-5,100
+전환,S0,0,single,0m,design,2,5,100
+전환,S20,20,single,20m,ground,1,-5,99
+전환,S20,20,single,20m,ground,2,5,99
+전환,S20,20,single,20m,design,1,-5,100
+전환,S20,20,single,20m,design,2,5,100
+단차,S0,0,single,0m,ground,1,-1,101
+단차,S0,0,single,0m,ground,2,1,101
+단차,S0,0,single,0m,design,1,-1,100
+단차,S0,0,single,0m,design,2,1,100
+단차,S10,10,before,10m 직전,ground,1,-1,101
+단차,S10,10,before,10m 직전,ground,2,1,101
+단차,S10,10,before,10m 직전,design,1,-1,100
+단차,S10,10,before,10m 직전,design,2,1,100
+단차,S10,10,after,10m 직후,ground,1,-1,103
+단차,S10,10,after,10m 직후,ground,2,1,103
+단차,S10,10,after,10m 직후,design,1,-1,100
+단차,S10,10,after,10m 직후,design,2,1,100
+단차,S20,20,single,20m,ground,1,-1,103
+단차,S20,20,single,20m,ground,2,1,103
+단차,S20,20,single,20m,design,1,-1,100
+단차,S20,20,single,20m,design,2,1,100
+혼합,S0,0,single,0m,ground,1,-2,100
+혼합,S0,0,single,0m,ground,2,-1,101
+혼합,S0,0,single,0m,ground,3,0,100
+혼합,S0,0,single,0m,ground,4,1,99
+혼합,S0,0,single,0m,ground,5,2,100
+혼합,S0,0,single,0m,design,1,-2,100
+혼합,S0,0,single,0m,design,2,2,100
+혼합,S20,20,single,20m,ground,1,-2,100
+혼합,S20,20,single,20m,ground,2,-1,101
+혼합,S20,20,single,20m,ground,3,0,100
+혼합,S20,20,single,20m,ground,4,1,99
+혼합,S20,20,single,20m,ground,5,2,100
+혼합,S20,20,single,20m,design,1,-2,100
+혼합,S20,20,single,20m,design,2,2,100

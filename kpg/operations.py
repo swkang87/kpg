@@ -5,6 +5,16 @@ from .config import InputError
 
 
 def add_operations(commands):
+    design = commands.add_parser("design-run", help="설계 야장과 토공선으로 양단면 토적표 계산")
+    design.add_argument("--project", type=Path, required=True, help="설계 원본 design.json")
+    design.add_argument("--output", type=Path, required=True, help="실행별 새 폴더를 만들 상위 폴더")
+    design.add_argument("--transition-mode", choices=["existing_only", "warn_and_suggest"],
+                        help="이번 실행의 전환점 정책. 원본 측점을 변경하지 않습니다")
+    design.set_defaults(operation=_design)
+    hatch = commands.add_parser("design-hatch", help="ZWCAD 연관 해칭 시험용 합성 DXF와 PNG 생성")
+    hatch.add_argument("--output", type=Path, required=True, help="실행별 새 폴더를 만들 상위 폴더")
+    hatch.set_defaults(operation=_hatch)
+
     pair = commands.add_parser("pair-run", help="검증된 사진으로 ODX A와 B를 연속 처리하고 비교")
     pair.add_argument("--source", type=Path, required=True, help="verify-ab 결과 폴더 또는 ab_manifest.json")
     pair.add_argument("--output", type=Path, required=True, help="새 실행을 둘 상위 폴더")
@@ -27,6 +37,16 @@ def add_operations(commands):
     check = commands.add_parser("verify-delivery", help="기존 납품 ZIP의 파일 목록과 SHA-256 검사")
     check.add_argument("--source", type=Path, required=True, help="KPG 납품 ZIP")
     check.set_defaults(operation=_verify)
+
+
+def _design(args):
+    from .design_task import command
+    return command(args)
+
+
+def _hatch(args):
+    from .design_task import hatch_command
+    return hatch_command(args)
 
 
 def _deliver(args):

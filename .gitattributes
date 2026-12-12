@@ -1,0 +1,3 @@
+examples/design/*.csv text eol=lf
+examples/design/*.json text eol=lf
+designcore/**/*.json text eol=lf
