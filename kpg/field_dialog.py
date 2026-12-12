@@ -47,6 +47,8 @@ class Settings(QDialog):
         if initial:
             self.paths["source"].setText(str(initial))
         self._path(form, "output", "결과 상위 폴더", "")
+        if command == "cad-sheets":
+            body.addWidget(button("점군과 중심선으로 현장 YAML 만들기", "file-plus-outline", self._setup_route))
         body.addWidget(rule())
         row = QHBoxLayout()
         row.addWidget(label("계산 조건", "title"))
@@ -89,6 +91,14 @@ class Settings(QDialog):
         for action in self.findChildren(type(self.run_button)):
             action.setAutoDefault(False)
         self.run_button.setDefault(True)
+
+    def _setup_route(self):
+        from .route_setup import launch
+
+        data = self.parent().data
+        path = launch(self, data.cloud_file if data else None)
+        if path:
+            self.paths["source"].setText(str(path))
 
     def _path(self, form, key, title, pattern):
         entry = QLineEdit()
