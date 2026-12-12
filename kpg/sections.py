@@ -5,6 +5,7 @@
 구해 지반선을 만든다. 왼쪽 거리는 음수, 오른쪽은 양수다(측점이 커지는 방향을 볼 때).
 종단은 측점에서는 그 횡단의 중심 높이를, 측점 사이에서는 중심선을 따라가는 좁은 띠의 중앙값을 쓴다.
 """
+from concurrent.futures import CancelledError
 from dataclasses import dataclass, field
 from math import atan2, ceil, degrees, floor, hypot
 
@@ -574,7 +575,7 @@ def evaluate(probe, radius, guard, break_m, planar, min_points, max_se=0.02, off
     return probe.result
 
 
-def collect(cfg, run, plane, sections, band, probes=(), reach=0.0, strips=()):
+def collect(cfg, run, plane, sections, band, probes=(), reach=0.0, strips=(), *, cancel=None):
     """각 횡단의 띠, 종단용 띠(strips), 각 실측점 주변(reach)에 든 점을 모은다. 점 수에 비례하는 시간만 쓰도록 격자로 먼저 나눈다."""
     import numpy as np
     crossings = len(sections)
@@ -622,6 +623,8 @@ def collect(cfg, run, plane, sections, band, probes=(), reach=0.0, strips=()):
     totals = dict(read=0, classed=0, boxed=0, used=0, strips=0)
     seen_classes = {}
     for e, n, h, c in read_cloud(cfg, run, cloud_crs):
+        if cancel is not None and cancel.is_set():
+            raise CancelledError
         totals["read"] += len(e)
         if c is None:
             if classes is not None:
@@ -881,7 +884,7 @@ def draw_plan(vertices, sections, path, text, *, align_labels=False):
     dxf.save(path)
 
 
-def cross_sections(cfg, run, stage, args):
+def cross_sections(cfg, run, stage, args, *, review=None, cancel=None):
     plane = Plane(cfg)
     group = cfg.section("sections")
     band = positive(group.get("band_m", 0.15), "sections.band_m")
@@ -926,11 +929,13 @@ def cross_sections(cfg, run, stage, args):
         if not probes:
             raise InputError("실측 파일에 자료 행이 없습니다. 대조하지 않으려면 measured.file을 비우세요")
     try:
-        collect(cfg, run, plane, sections, band, probes, radius, strips)
+        collect(cfg, run, plane, sections, band, probes, radius, strips, cancel=cancel)
     except ProjError as exc:
         raise InputError(f"점군 좌표 변환 실패: {exc}") from exc
     if probes:
         for p in probes:
+            if cancel is not None and cancel.is_set():
+                raise CancelledError
             find_sides(p, radius, guard, planar, probe_points)
         offset, agreed = height_offset(probes, break_m)
         with_sides = sum(bool(p.sides) for p in probes)
@@ -950,6 +955,8 @@ def cross_sections(cfg, run, stage, args):
                              "점군의 밀도와 measured.planar_m, max_se_m을 확인하세요")
     profile_rows, summary, drawn = [], [], []
     for s in sections:
+        if cancel is not None and cancel.is_set():
+            raise CancelledError
         profile, raw, per_bin = build_profile(s, step, statistic, min_points)
         total_bins = ceil((s.left + s.right) / step)
         row = dict(station=s.name, station_m=round(s.station, 3), center_easting_m=round(s.center[0], 3),
@@ -990,8 +997,10 @@ def cross_sections(cfg, run, stage, args):
     draw_sections(drawn, group, stage / "sections.dxf", with_points)
     draw_plan(vertices, sections, stage / "section_plan.dxf", positive(group.get("text_height_m", 0.3), "sections.text_height_m"))
     run.summary(f"지반선 {len(drawn)}/{len(sections)}개 작성, 칸 {step:g} m, 띠 반폭 {band:g} m, 대표값 {statistic}")
-    for name, reason in draw_section_sheets(stage / "section_sheets.dxf", style, [
-            (sheet.section.name, sheet.section.left, sheet.section.right, sheet.center, sheet.grounds[0][1]) for sheet in drawn]):
+    overlays = review(probes, drawn, sections) if review else None
+    pages = [(sheet.section.name, sheet.section.left, sheet.section.right, sheet.center, sheet.grounds[0][1])
+             for sheet in drawn]
+    for name, reason in draw_section_sheets(stage / "section_sheets.dxf", style, pages, overlays=overlays):
         run.warn("sheet_overflow", f"횡단면도 양식(section_sheets.dxf)에서 이웃 횡단이나 도곽과 겹칩니다: {reason}. "
                  "drawing.sections_per_sheet를 줄이거나 section_scale을 키우세요", point=name)
     long_profile(run, stage, style, start, start + route.total, base, sections, strips,

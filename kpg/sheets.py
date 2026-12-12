@@ -180,7 +180,7 @@ def draw_profile(path, style, start, end, base, stations, runs):
     return datum
 
 
-def draw_section_sheets(path, style, sections):
+def draw_section_sheets(path, style, sections, *, overlays=None):
     """횡단면도. 한 장(A3)에 per_sheet개를 아래에서 위로 놓고, 다 차면 오른쪽 장으로 넘긴다. 높이 과장은 없다.
 
     sections는 [(이름, 왼쪽 폭, 오른쪽 폭, 중심 지반고 또는 None, [지반선 (거리, 높이, ...) 목록, ...])]이다.
@@ -192,6 +192,11 @@ def draw_section_sheets(path, style, sections):
     pitch_y = 24.0 * f / style.per_sheet
     center_x = 20.967 * f
     sheet = Drawing(style)
+    if overlays:
+        for layer, color in (("KPG_MEASURED", 6), ("KPG_NO_DH", 8), ("KPG_OVER", 1)):
+            if layer in sheet.doc.layers:
+                raise InputError(f"도면 양식과 실측 대조 레이어 이름이 겹칩니다. {layer}")
+            sheet.doc.layers.add(layer, color=color)
     overflow = []
     for index, (name, left, right, center, lines) in enumerate(sections):
         page, slot = divmod(index, style.per_sheet)
@@ -204,6 +209,16 @@ def draw_section_sheets(path, style, sections):
         for line in lines:
             if len(line) >= 2:
                 sheet.polyline(style.ground_layer, GROUND_COLOR, [(cx + point[0], cy + point[1] - reference) for point in line])
+        if overlays and name in overlays:
+            # 도면 슬롯의 원점과 표고 기준을 지반선과 공유한다. 측점 밖 실측점은 그리지 않는다.
+            observed = []
+            for offset, height_m, layer in sorted(overlays[name]):
+                point = (cx + offset, cy + height_m - reference)
+                observed.append(point)
+                zs.append(height_m)
+                sheet.space.add_circle(point, radius=0.055 * f, dxfattribs=dict(layer=layer))
+            if len(observed) >= 2:
+                sheet.polyline("KPG_MEASURED", 6, observed)
         sheet.line(style.text_layer, TEXT_COLOR, cx - 0.2 * f, cy, cx + 0.2 * f, cy)
         sheet.line(style.text_layer, TEXT_COLOR, cx, cy - 0.2 * f, cx, cy + 0.2 * f)
         sheet.text(style.text_layer, cx, cy - 0.781 * f, 0.25 * f, name, "CENTER")

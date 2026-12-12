@@ -90,6 +90,17 @@ TASKS = {
             "axis": Option("측점 진행 축", "x", choices=(("x", "동쪽으로 (X)"), ("y", "북쪽으로 (Y)"))),
             "spacing": Option("횡단 간격 (m)", 5., 0.001, 100000),
         }),
+    "cad-sheets": Task(
+        "종횡단 도면과 실측 대조", "중심선과 점군이 지정된 cross-sections 현장 YAML을 선택하세요. "
+        "비워 둔 값은 현장 YAML과 기존 도면 기본값을 따릅니다. 실측 편차는 점군에서 실측을 뺀 값입니다.",
+        "cad_sheets", (Source("source", "현장 설정", "현장 설정 (*.yaml *.yml)"),),
+        {
+            "tolerance": Option("높이 검토 기준 (m)", None, 0.000001, 1000),
+            "interval": Option("횡단 간격 (m)", None, 0.01, 10000),
+            "band": Option("횡단 편측 띠 (m)", None, 0.001, 100),
+            "scale": Option("횡단 축척 분모", None, 1, 100000),
+            "per_sheet": Option("한 장의 단면 수", None, 1, 12, integer=True),
+        }),
 }
 
 
