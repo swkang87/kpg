@@ -146,7 +146,7 @@ def _noise(xyz, rules, cancel):
     return mask
 
 
-def _objects(xyz, kind, rules, cancel):
+def _surface(xyz, rules, cancel):
     """빈 칸을 객체 면적에 더하지 않는다. 주변 바닥 추정에만 가장 가까운 저점을 쓴다."""
     xy, z = xyz[:, :2], xyz[:, 2]
     step = rules.cell
@@ -171,11 +171,16 @@ def _objects(xyz, kind, rules, cancel):
     terrain = ndimage.grey_opening(floor, size=(width, width))
     relative = z - terrain[ij]
     support = ndimage.convolve(present.astype(np.uint8), np.ones((3, 3)), mode="constant")
+    top = np.full_like(low, -np.inf)
+    np.maximum.at(top, ij, relative)
+    return ij, relative, support, top, floor
+
+
+def _objects(xyz, kind, rules, cancel):
+    ij, relative, support, top, _ = _surface(xyz, rules, cancel)
     if kind == "ground":
         return (np.abs(relative) <= rules.ground_tol) & (support[ij] >= 5)
 
-    top = np.full_like(low, -np.inf)
-    np.maximum.at(top, ij, relative)
     threshold = {"building": rules.building_height, "tree": rules.tree_height,
                  "vehicle": rules.vehicle_low}[kind]
     raised = top >= threshold
@@ -196,7 +201,7 @@ def _objects(xyz, kind, rules, cancel):
         eligible = ndimage.binary_opening(eligible, structure=np.ones((2, 2)))
     labels, count = ndimage.label(eligible)
     size = np.bincount(labels.ravel(), minlength=count + 1)
-    area = size * step ** 2
+    area = size * rules.cell ** 2
     if kind == "vehicle":
         keep = (area >= rules.vehicle_area_min) & (area <= rules.vehicle_area_max)
     elif kind == "building":
@@ -245,11 +250,11 @@ class Editor:
         classes, deleted, visible = self._flags(batch.ids, batch.classification)
         return classes, deleted, _contains(self.selected, batch.ids), visible
 
-    def _read(self, low, high, cancel, inside=None):
+    def _read(self, low, high, cancel, inside=None, *, colors=False):
         index = self.index
         check_index(index, cancel)
         overlap = (index.bounds[:, 0, :2] <= high) & (index.bounds[:, 1, :2] >= low)
-        ids, codes, coords = [], [], []
+        ids, codes, coords, rgb = [], [], [], []
         count = 0
         for page in np.flatnonzero(overlap.all(axis=1)):
             _check(cancel)
@@ -268,10 +273,12 @@ class Editor:
                 ids.append(points.ids[keep])
                 codes.append(points.classification[keep])
                 coords.append(points.xyz[keep])
+                if colors and points.rgb is not None:
+                    rgb.append(points.rgb[keep])
         check_index(index, cancel)
-        if not count:
-            return np.empty(0, dtype=np.uint64), np.empty(0, dtype=np.uint8), np.empty((0, 3))
-        return np.concatenate(ids), np.concatenate(codes), np.concatenate(coords)
+        result = ((np.concatenate(ids), np.concatenate(codes), np.concatenate(coords)) if count else
+                  (np.empty(0, dtype=np.uint64), np.empty(0, dtype=np.uint8), np.empty((0, 3))))
+        return (*result, np.concatenate(rgb) if rgb else None) if colors else result
 
     def _set(self, ids, original, xyz, condition, cancel):
         order = np.argsort(ids)
@@ -292,6 +299,11 @@ class Editor:
         low, high, recipe, inside = _geometry(kind, vertices, radius)
         points = self._read(low, high, cancel, inside)
         return self._set(*points, dict(**recipe, **self._filters()), cancel)
+
+    def propose(self, rules=Rules(), *, green=.08, cancel=None):
+        """선택·상태·이력을 변경하지 않고 동시에 네 종류의 검토 후보를 구한다."""
+        from .cloud_classify import propose
+        return propose(self, rules, green, cancel)
 
     def detect(self, kind, rules=Rules(), *, cancel=None):
         if kind not in CODES or not isinstance(rules, Rules):

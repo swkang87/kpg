@@ -181,7 +181,7 @@ def summary_line(folder):
     if record.exists():
         data = json.loads(record.read_text(encoding="utf-8"))
         stats = data["summary"]
-        if data["command"] in ("field-compare", "cloud-tiles", "coverage"):
+        if data["command"] in ("field-compare", "cloud-tiles", "coverage", "cloud-classify"):
             return stats["assessment"]
         if data["command"] == "cad-sheets":
             return (f"횡단 {stats['drawn']}/{stats['stations']}개   ·   실측 대조 {stats['compared']}/{stats['measured']}점"
@@ -241,8 +241,8 @@ class Results(QDialog):
         self.files.itemDoubleClicked.connect(lambda item: self._open(folder / item.text()))
         record = json.loads((folder / "task.json").read_text(encoding="utf-8"))
         self.command = record["command"]
-        if self.command == "cloud-tiles":
-            self.message.setText("점군 파일을 두 번 클릭하면 선택한 타일을 KPG에서 엽니다.")
+        if self.command in ("cloud-tiles", "cloud-classify"):
+            self.message.setText("LAS·LAZ 파일을 두 번 클릭하면 선택한 점군을 KPG에서 엽니다.")
         files = [p.name for p in folder.iterdir() if p.is_file() and not p.is_symlink()
                  and ("artifacts" not in record or p.name == "task.json" or p.name in record["artifacts"])]
         first = record["summary"].get("preview")
@@ -254,7 +254,7 @@ class Results(QDialog):
         launch(self, self.folder)
 
     def _open(self, path):
-        if (self.command == "cloud-tiles" and path.parent == self.folder and not path.is_symlink()
+        if (self.command in ("cloud-tiles", "cloud-classify") and path.parent == self.folder and not path.is_symlink()
                 and path.suffix in (".las", ".laz")):
             window = self.parent()
             while window and not hasattr(window, "open_path"):
@@ -288,7 +288,7 @@ class Results(QDialog):
 def run_dialog(window, command):
     if window.job:
         return
-    cloud = window.data.cloud_file if command in ("terrain", "cloud-tiles") and window.data else None
+    cloud = window.data.cloud_file if command in ("terrain", "cloud-tiles", "cloud-classify") and window.data else None
     dialog = Settings(window, command, cloud)
     result = dialog.exec()
     dialog.deleteLater()

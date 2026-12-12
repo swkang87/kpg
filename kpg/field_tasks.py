@@ -80,6 +80,19 @@ TASKS = {
             "chunk": Option("한 번에 읽을 점 수", 200000, 1000, 500000),
             "encoding": Option("저장 형식", "laz", choices=(("laz", "LAZ (압축)"), ("las", "LAS"))),
         }),
+    "cloud-classify": Task(
+        "점군 자동 분류 후보표", "분류 0·1에서 지면, 건물, 식생, 차량 후보를 찾습니다. "
+        "승인표를 생략하면 검토 자료만 저장합니다. 분류를 개별 수정하려면 점군 편집 및 분류를 여세요.",
+        "cloud_classify", (Source("source", "점군", "LAS · LAZ (*.las *.laz)"),
+                           Source("review", "승인표 (선택)", "승인표 (*.csv)", optional=True)),
+        {
+            "cell": Option("격자 간격 (m)", 0.5, 0.05, 5),
+            "terrain_radius": Option("지면 추정 반경 (m)", 6., 0.5, 50),
+            "ground_tol": Option("지면 허용차 (m)", 0.2, 0.01, 0.7),
+            "building_height": Option("건물 최소 높이 (m)", 2.5, 1, 100),
+            "tree_height": Option("식생 최소 높이 (m)", 2., 0.5, 100),
+            "green": Option("녹색 우세 기준", 0.08, 0.01, 1),
+        }),
     "coverage": Task(
         "사진측량 정밀 검수", "ODX 처리 폴더에서 정렬 누락, 촬영 범위 추정과 점군 밀도를 함께 확인합니다. "
         "기준값은 재촬영 검토용이며 측량 정확도나 실제 관측 횟수를 보증하지 않습니다.",

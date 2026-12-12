@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QF
                                QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSpinBox,
                                QVBoxLayout)
 
+from .cloud_classify import KINDS, _settings
 from .cloud_edit import CODES, Editor, Rules
 from .cloud_view import CloudView, load_cloud
 from .config import InputError
@@ -69,6 +70,7 @@ class PlanView(CloudView):
 
     def __init__(self):
         self.paused = False
+        self.preview = None
         super().__init__()
         self.tool = "rectangle"
         self.radius = 0.5
@@ -99,6 +101,10 @@ class PlanView(CloudView):
         if self.rgb and batch.rgb is not None:
             r, g, b = batch.rgb.T.astype(np.uint32)
             colors = 0xff000000 | (r << 16) | (g << 8) | b
+        if self.preview is not None:
+            proposal = self.preview.colors(batch.ids)
+            suggested = proposal != 0
+            colors[suggested] = self.palette32[proposal[suggested]]
         colors[deleted] = QColor(DELETED).rgba()
         colors[selected] = QColor(SELECTED).rgba()
         self._colors = colors[visible]
@@ -220,11 +226,68 @@ def _scroll(content, width):
     return scroll
 
 
+class AutoSettings(QDialog):
+    """한 번에 함께 적용할 후보 규칙을 점검한다. 기존 단일 형상 검색과 설정을 분리한다."""
+
+    def __init__(self, parent, rules, green):
+        super().__init__(parent)
+        self.setWindowTitle("자동 후보 조건")
+        self.resize(420, 610)
+        box = QVBoxLayout(self)
+        box.addWidget(_note("촬영 밀도와 물체 크기에 맞춰 조정하세요. 변경한 조건은 다음 자동 후보 분석에만 쓰입니다."))
+        pane, column = panel("work")
+        fields = (
+            ("cell", "격자 간격", .05, 5), ("terrain_radius", "지면 추정 반경", .5, 50),
+            ("ground_tol", "지면 높이 허용차", .01, .7), ("roughness", "표면 거칠기", .01, 100),
+            ("building_height", "건물 최소 높이", 1, 100), ("building_area", "건물 최소 면적", .01, 10000),
+            ("tree_height", "식생 최소 높이", .5, 100), ("green", "녹색 우세 기준", .01, 1),
+            ("vehicle_low", "차량 최소 높이", .01, 100), ("vehicle_high", "차량 최대 높이", .01, 100),
+            ("vehicle_area_min", "차량 최소 면적", .01, 10000), ("vehicle_area_max", "차량 최대 면적", .01, 10000))
+        form = QFormLayout()
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        self.controls = {}
+        for key, title, lower, upper in fields:
+            suffix = "" if key == "green" else " ㎡" if "area" in key else " m"
+            value = _number(getattr(rules, key, green), suffix)
+            value.setRange(lower, upper)
+            if key in ("green", "ground_tol", "roughness"):
+                value.setSingleStep(.01)
+            form.addRow(label(title), value)
+            self.controls[key] = value
+        column.addLayout(form)
+        column.addWidget(_note("녹색 우세 = (2G - R - B) / (R + G + B). RGB가 없으면 큰 높이 변화가 있는 수관만 제안합니다."))
+        column.addWidget(_note("넓은 지붕, 교량, 적치물, 경사지와 그늘에서는 잘못 구분할 수 있습니다.", "soon"))
+        box.addWidget(_scroll(pane, 390), 1)
+        row = QHBoxLayout()
+        row.addWidget(button("초기값", "refresh", self.defaults))
+        row.addStretch()
+        row.addWidget(button("취소", "close", self.reject))
+        row.addWidget(button("조건 저장", "check", self.accept, "primary"))
+        box.addLayout(row)
+
+    def defaults(self):
+        for key, field in self.controls.items():
+            field.setValue(getattr(Rules(), key, .08))
+
+    def accept(self):
+        options = {k: v.value() for k, v in self.controls.items()}
+        self.green = options.pop("green")
+        try:
+            self.rules = Rules(**options)
+            _settings(self.rules, self.green)
+        except InputError as exc:
+            QMessageBox.warning(self, "자동 후보 조건", str(exc))
+            return
+        super().accept()
+
+
 class EditDialog(QDialog):
     def __init__(self, parent, path):
         super().__init__(parent)
         self.path = Path(path)
         self.output = self.editor = self.job = None
+        self.review = self.review_kind = None
+        self.rules, self.green = Rules(), .08
         self.setWindowTitle("점군 편집  |  KPG")
         self.setWindowFlag(Qt.WindowType.WindowMaximizeButtonHint)
         self.resize(1240, 800)
@@ -331,6 +394,34 @@ class EditDialog(QDialog):
 
     def _operations(self):
         pane, side = panel("right", margin=14, gap=9)
+        side.addWidget(label("자동 분류 후보", "title"))
+        self.auto_scope = _note("", "accent")
+        side.addWidget(self.auto_scope)
+        commands = QHBoxLayout()
+        self.auto = button("후보 분석", "magnify", self.analyze, "primary")
+        self.settings = button("조건", "tune", self.configure)
+        commands.addWidget(self.auto)
+        commands.addWidget(self.settings)
+        side.addLayout(commands)
+        self.review_panel, choices = panel("work", margin=0, gap=5)
+        self.preview = QCheckBox("후보 색상 미리보기")
+        self.preview.setChecked(True)
+        self.preview.toggled.connect(self.refresh)
+        choices.addWidget(self.preview)
+        self.kinds = {}
+        for kind, name in KINDS.items():
+            item = button(name, "", lambda checked, k=kind: self.choose(k))
+            item.setCheckable(True)
+            choices.addWidget(item)
+            self.kinds[kind] = item
+        self.remaining = _note("")
+        choices.addWidget(self.remaining)
+        choices.addWidget(_note("종류를 눌러 노란 점을 확인하세요. 필요하면 해당 점 안에서 영역을 좁히고 분류 번호를 바꿔 적용하세요."))
+        self.leave_review = button("검토 종료", "close", self.end_review, "tool")
+        choices.addWidget(self.leave_review)
+        side.addWidget(self.review_panel)
+        self.review_panel.hide()
+        side.addWidget(rule())
         top = QHBoxLayout()
         top.addWidget(label("선택한 점", "title"))
         top.addStretch()
@@ -481,17 +572,28 @@ class EditDialog(QDialog):
         self.redo.setEnabled(self.editor.can_redo and not drawing)
         self.clear.setEnabled(bool(n) or drawing)
         self.classify.setEnabled(bool(n) and not drawing and self.code.currentIndex() >= 0)
-        self.restore.setEnabled(bool(n) and not drawing and self.editor.show_deleted)
-        self.remove.setEnabled(bool(n) and not drawing)
+        self.restore.setEnabled(bool(n) and not drawing and self.editor.show_deleted and self.review is None)
+        self.remove.setEnabled(bool(n) and not drawing and self.review is None)
         self.finish.setEnabled(drawing)
-        self.search.setEnabled(not drawing)
+        self.auto.setEnabled(not drawing and self.review is None)
+        self.settings.setEnabled(not drawing and self.review is None)
+        self.search.setEnabled(not drawing and self.review is None)
+        self.review_panel.setEnabled(not drawing)
+        if self.review is None:
+            self.auto_scope.setText(f"선택 {n:,}점 중 미분류" if n else "표시한 미분류 전체 · 원본 보호")
+        else:
+            self.auto_scope.setText("검토 중 · 적용한 점만 내보냅니다")
+            for kind, item in self.kinds.items():
+                item.setChecked(kind == self.review_kind)
         self.export_button.setEnabled(not drawing)
         self.scope.setText(f"선택한 {n:,}점에서 찾기" if n else "표시한 분류 전체에서 찾기")
         self.tally.setText(f"선택 {n:,}점    ·    삭제 {self.editor.deleted_count:,}점")
 
     def refresh(self):
         self._buttons()
-        self.view.set_elevation(False)
+        self.view.preview = self.review if self.preview.isChecked() else None
+        if self.view._cloud is not None:
+            self.view.set_elevation(False)
 
     def recolor(self):
         self.view.rgb = self.color.currentIndex() == 1
@@ -516,19 +618,84 @@ class EditDialog(QDialog):
     def filter(self):
         self.editor.hidden = {k for k, v in self.items.items() if v.checkState() == Qt.CheckState.Unchecked}
         self.editor.show_deleted = self.deleted.isChecked()
-        self.deselect()
+        self.end_review()
 
     def deselect(self):
         self.view.reset_path()
         self.editor.clear()
+        self.review_kind = None
+        if self.review:
+            for item in self.kinds.values():
+                item.setChecked(False)
+            self.status("검토할 후보 종류를 선택하세요.")
+            self.refresh()
+            return
         self.refresh()
         self.status("삭제점을 복구하려면 영역을 선택한 뒤 복구를 누르세요." if self.editor.show_deleted
                     else "보이는 분류에서 새 영역을 선택하세요.")
 
     def select(self, kind, vertices, radius):
+        if self.review:
+            if self.review_kind:
+                self.choose(self.review_kind, region=(kind, vertices, radius))
+            else:
+                self.status("검토할 후보 종류를 먼저 선택하세요. 일반 선택으로 돌아가려면 검토 종료를 누르세요.")
+            return
         self._run("원본 점 검색 중",
                   lambda job: self.editor.select(kind, vertices, radius=radius, cancel=job.cancel),
                   lambda n: self.status(f"원본 {n:,}점을 선택했습니다."))
+
+    def configure(self):
+        dialog = AutoSettings(self, self.rules, self.green)
+        if dialog.exec():
+            self.rules, self.green = dialog.rules, dialog.green
+            self.status("새 조건으로 후보 분석을 실행하세요.")
+        dialog.deleteLater()
+
+    def analyze(self):
+        self._run("지면·건물·식생·차량 후보 분석 중",
+                  lambda job: self.editor.propose(self.rules, green=self.green, cancel=job.cancel),
+                  self.show_review)
+
+    def show_review(self, review):
+        self.review = review
+        self.review_kind = None
+        self.editor.clear()
+        self.review_panel.show()
+        self.preview.setChecked(True)
+        self._counts()
+        self.status("색상은 미적용 후보입니다. 원본 RGB와 번갈아 확인하고 종류별로 적용하세요.")
+
+    def _counts(self):
+        review = self.review
+        pending = self.editor._state[review.ids] == 0
+        for kind, item in self.kinds.items():
+            code = CODES[kind]
+            n = int(np.count_nonzero((review.codes == code) & pending))
+            item.setText(f"{KINDS[kind]}   ·   {n:,}점")
+            item.setChecked(False)
+            item.setEnabled(n > 0)
+            item.setIcon(self.items[code].icon() if code in self.items else QIcon())
+        self.remaining.setText(f"보류 {np.sum(review.codes == 0):,}점 · 보호 {np.sum(review.codes == 255):,}점")
+
+    def choose(self, kind, region=None):
+        def chosen(n):
+            self.review_kind = kind
+            for key, item in self.kinds.items():
+                item.setChecked(key == kind)
+            index = self.code.findData(CODES[kind])
+            self.code.setCurrentIndex(index)
+            detail = ("분류 적용 전 번호와 영역을 확인하세요." if index >= 0 else
+                      "이 파일에는 차량 코드 64를 쓸 수 없습니다. 직접 번호를 선택하세요.")
+            self.status(f"{KINDS[kind]} 후보 {n:,}점   ·   {detail}")
+
+        self._run("후보의 원본 점 번호 대조 중",
+                  lambda job: self.review.select(kind, region=region, cancel=job.cancel), chosen)
+
+    def end_review(self):
+        self.review = self.review_kind = None
+        self.review_panel.hide()
+        self.deselect()
 
     def detect(self):
         kind = self.kind.currentData()
@@ -560,6 +727,12 @@ class EditDialog(QDialog):
             return
         if n:
             self.editor.clear()
+            if self.review is not None:
+                if action == "reclassify":
+                    self.review_kind = None
+                    self._counts()
+                else:
+                    self.end_review()
         self.refresh()
         name = {"delete": "삭제", "restore": "복구", "reclassify": "분류 변경", "undo": "실행 취소", "redo": "다시 실행"}
         self.status(f"{name[action]}   ·   {n:,}점   ·   원본은 유지됩니다.")
