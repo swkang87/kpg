@@ -693,6 +693,8 @@ def build_profile(section, step, statistic, min_points):
         return [], None, None
     off, h = np.concatenate(section.offsets), np.concatenate(section.heights)
     bins = np.floor((off + section.left) / step).astype(np.int64)
+    # 오른쪽 끝점도 마지막 칸에 포함한다. 별도 칸으로 세면 충족률이 100%를 넘는다.
+    np.minimum(bins, ceil((section.left + section.right) / step) - 1, out=bins)
     order = np.lexsort((h, bins))
     bins, off, h = bins[order], off[order], h[order]
     starts = np.flatnonzero(np.r_[True, bins[1:] != bins[:-1]])

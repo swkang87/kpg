@@ -1,4 +1,5 @@
 """측량 후처리 공통 대화상자. 입력 경로와 표고 기준은 다른 현장에 자동 적용하지 않는다."""
+from concurrent.futures import CancelledError
 import json
 from pathlib import Path
 
@@ -49,6 +50,8 @@ class Settings(QDialog):
         self._path(form, "output", "결과 상위 폴더", "")
         if command == "cad-sheets":
             body.addWidget(button("점군과 중심선으로 현장 YAML 만들기", "file-plus-outline", self._setup_route))
+        elif command == "civil-sheets":
+            body.addWidget(button("도곽·표제란과 축척 설정", "file-edit-outline", self._template))
         if task.options:
             body.addWidget(rule())
             row = QHBoxLayout()
@@ -94,6 +97,15 @@ class Settings(QDialog):
         for action in self.findChildren(type(self.run_button)):
             action.setAutoDefault(False)
         self.run_button.setDefault(True)
+
+    def _template(self):
+        from .civil_template_dialog import launch
+
+        entry = self.paths["template"]
+        path = launch(self, entry.text().strip())
+        if path:
+            entry.setText(str(path))
+            self.notice.setText("새 도면 서식을 적용합니다. 표고 기준과 축척을 확인하세요.")
 
     def _setup_route(self):
         from .route_setup import launch
@@ -182,6 +194,9 @@ def summary_line(folder):
     if record.exists():
         data = json.loads(record.read_text(encoding="utf-8"))
         stats = data["summary"]
+        if data["command"] == "civil-sheets":
+            return (f"평면 {stats['plan_pages']}장   ·   종단 {stats['profile_pages']}장   ·   횡단 {stats['section_pages']}장"
+                    f"   ·   승인 지형지물 {stats['features']}점   ·   인쇄 점검 {stats['print_warnings']}건")
         if "assessment" in stats and data["command"] != "cad-sheets":
             return stats["assessment"]
         if data["command"] == "cad-sheets":
@@ -208,6 +223,10 @@ class Results(QDialog):
         self.setWindowTitle("KPG  |  " + title)
         self.resize(920, 620)
         self.folder = folder
+        self.job = None
+        record = json.loads((folder / "task.json").read_text(encoding="utf-8"))
+        self.command = record["command"]
+        self.hashes = record.get("artifacts", {})
         box = QVBoxLayout(self)
         box.setContentsMargins(18, 16, 18, 16)
         box.addWidget(label(title, "hero"))
@@ -217,7 +236,9 @@ class Results(QDialog):
         box.addWidget(location)
         summary = summary_line(folder)
         if summary:
-            box.addWidget(label(summary, "reading"))
+            reading = label(summary, "reading")
+            reading.setWordWrap(True)
+            box.addWidget(reading)
         body = QHBoxLayout()
         self.files = QListWidget()
         self.files.setObjectName("results")
@@ -231,22 +252,34 @@ class Results(QDialog):
         body.addWidget(self.preview, 1)
         box.addLayout(body, 1)
         self.message = label("파일을 두 번 클릭하면 연결된 프로그램에서 엽니다.", "muted")
+        self.message.setWordWrap(True)
         row = QHBoxLayout()
         row.addWidget(self.message, 1)
+        if self.command == "cad-sheets":
+            row.addWidget(button("지형지물 추출", "map-marker-outline", lambda: self._next("road-features")))
+            row.addWidget(button("도면 세트", "file-outline", lambda: self._next("civil-sheets")))
+        elif self.command == "road-features":
+            row.addWidget(button("지형지물 검토", "map-marker-outline", self._features))
+            if "feature_approved.csv" in self.hashes:
+                row.addWidget(button("도면 세트", "file-outline", lambda: self._next("civil-sheets")))
+            else:
+                self.message.setText("검토에서 승인한 점만 도면과 납품에 사용할 수 있습니다.")
+        elif self.command == "tin":
+            row.addWidget(button("토공량 비교", "chart-bar", lambda: self._next("volume-methods")))
         if (folder / "tin.png").is_file() and (folder / "nodes.csv").is_file():
             row.addWidget(button("삼각망 편집", "vector-triangle", self._tin))
         if (folder / "dtm.tif").is_file() and not (folder / "dtm.tif").is_symlink():
             row.addWidget(button("DTM 편집과 단면", "terrain", self._surface))
-        row.addWidget(button("납품 ZIP", "archive-outline", self._delivery))
+        if self.command != "road-features" or "feature_approved.csv" in self.hashes:
+            row.addWidget(button("납품 ZIP", "archive-outline", self._delivery))
         row.addWidget(button("결과 폴더", "folder-open-outline", lambda: self._open(folder)))
-        row.addWidget(button("닫기", "", self.accept, "primary"))
+        self.close_button = button("닫기", "", self.reject, "primary")
+        row.addWidget(self.close_button)
+        self.actions = [row.itemAt(i).widget() for i in range(1, row.count()-1)]
         box.addLayout(row)
         self.pixmap = QPixmap()
         self.files.currentTextChanged.connect(self._select)
         self.files.itemDoubleClicked.connect(lambda item: self._open(folder / item.text()))
-        record = json.loads((folder / "task.json").read_text(encoding="utf-8"))
-        self.command = record["command"]
-        self.hashes = record.get("artifacts", {})
         if self.command in ("cloud-tiles", "cloud-classify"):
             self.message.setText("LAS·LAZ 파일을 두 번 클릭하면 선택한 점군을 KPG에서 엽니다.")
         files = [p.name for p in folder.iterdir() if p.is_file() and not p.is_symlink()
@@ -254,6 +287,58 @@ class Results(QDialog):
         first = record["summary"].get("preview")
         self.files.addItems(sorted(files, key=lambda s: (s != first, not s.endswith(".png"), s)))
         self.files.setCurrentRow(0)
+
+    def _features(self):
+        from .feature_dialog import launch
+        folder = launch(self, self.folder)
+        if folder:
+            Results(self, TASKS["road-features"].title, folder).open()
+
+    def _next(self, command):
+        """일괄 작업에서 연 결과도 같은 창에서 검토하고 다음 단계로 보낸다."""
+        from .desktop import Job
+        if self.job:
+            return
+        approved = self.command == "road-features"
+        dialog = Settings(self, command, None if approved else self.folder)
+        if approved:
+            dialog.paths["features"].setText(str(self.folder))
+            dialog.paths["source"].setPlaceholderText("검토에 사용한 종횡단 결과 폴더를 선택하세요")
+        dialog.paths["output"].setText(str(self.folder.parent))
+        accepted = dialog.exec()
+        dialog.deleteLater()
+        if not accepted:
+            return
+        request = dialog.request
+        self.next_title = TASKS[command].title
+        self.message.setText(self.next_title + " 작업 중")
+        for item in self.actions:
+            item.setEnabled(False)
+        self.close_button.setText("중단")
+        self.job = Job(lambda job: execute(command, cancel=job.cancel, **request), self)
+        self.job.finished.connect(self._next_done)
+        self.job.start()
+
+    def _next_done(self):
+        job, self.job = self.job, None
+        job.deleteLater()
+        for item in self.actions:
+            item.setEnabled(True)
+        self.close_button.setText("닫기")
+        if isinstance(job.error, CancelledError):
+            self.message.setText("작업을 중단했습니다.")
+        elif job.error:
+            self.message.setText(f"작업 오류   {job.error}")
+        else:
+            self.message.setText(self.next_title + " 완료")
+            Results(self, self.next_title, job.result).open()
+
+    def reject(self):
+        if self.job:
+            self.job.cancel.set()
+            self.message.setText("작업을 중단하고 있습니다.")
+            return
+        super().reject()
 
     def _tin(self):
         from .tin_dialog import launch

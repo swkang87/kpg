@@ -1,0 +1,42 @@
+# python -m examples.civil_demo 로 만든 도로 연습 자료. 미검토 후보는 도면에 반영하지 않는다.
+format: KPG-batch-plan-1
+jobs:
+  - name: 도로 종횡단
+    command: cad-sheets
+    inputs:
+      source: 도로.yaml
+  - name: 지형지물 후보
+    command: road-features
+    inputs:
+      source: "@도로 종횡단"
+  - name: 계획고 검토 도면
+    command: civil-sheets
+    inputs:
+      source: "@도로 종횡단"
+      design: 계획고.csv
+      template: 서식.json
+  - name: 기존 삼각망
+    command: tin
+    inputs:
+      source: 기존.csv
+    options:
+      epsg: 5187
+      datum: 합성 기준 Z
+      max_edge: 4
+  - name: 계획 삼각망
+    command: tin
+    inputs:
+      source: 계획.csv
+    options:
+      epsg: 5187
+      datum: 합성 기준 Z
+      max_edge: 4
+  - name: 토공량 비교
+    command: volume-methods
+    inputs:
+      source: "@기존 삼각망"
+      reference: "@계획 삼각망"
+    options:
+      axis: y
+      spacing: 5
+      cell: 0.5

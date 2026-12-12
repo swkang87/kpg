@@ -63,9 +63,9 @@ def build(source: Path, folder: Path, *, tolerance=None, interval=None, band=Non
     cfg = Config.load(source)
     cloud, measured = cfg.section("pointcloud"), cfg.section("measured")
     reference = None
-    if measured.get("file") and ("vertical_reference" in cloud or "vertical_reference" in measured):
+    if "vertical_reference" in cloud or (measured.get("file") and "vertical_reference" in measured):
         reference = string(cloud.get("vertical_reference"), "점군 표고 기준").strip()
-        if reference != string(measured.get("vertical_reference"), "실측 표고 기준").strip():
+        if measured.get("file") and reference != string(measured.get("vertical_reference"), "실측 표고 기준").strip():
             raise InputError("점군과 실측의 표고 기준이 다릅니다. 높이를 같은 기준으로 맞춘 뒤 비교하세요")
     for group, key, value in (("sections", "interval_m", interval), ("sections", "band_m", band),
                               ("drawing", "section_scale", scale), ("drawing", "sections_per_sheet", per_sheet)):

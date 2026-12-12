@@ -20,7 +20,8 @@ TITLES = {"photo-quality": "사진 품질 점검", "camera-audit": "카메라 �
           "cloud-edit": "점군 편집", "cloud-tiles": "점군 타일", "terrain": "지형 모델", "quality-report": "품질 검토",
           "earthwork": "토공량", "cad-sheets": "종횡단 도면", "ortho-edit": "정사사진 벡터",
           "field-compare": "결과 비교", "coverage": "사진측량 정밀 검수", "cloud-classify": "자동 분류 후보",
-          "surface-edit": "지형 편집과 단면"}
+          "surface-edit": "지형 편집과 단면", "road-features": "승인 지형지물",
+          "civil-sheets": "평면·종단·횡단 도면", "volume-methods": "토공량 3방법 비교"}
 _LANDFORM = ("slope", "aspect", "hillshade", "flow_direction", "flow_area", "depression")
 LIGHT = {
     "photo-quality": ("photo_quality.png",),
@@ -37,6 +38,11 @@ LIGHT = {
     "terrain": ("dsm.png", "dtm.png", "slope.png", "hillshade.png", "contours.dxf", "tin.dxf", "terrain.xml"),
     "quality-report": ("quality.png", "quality.pdf", "quality_points.csv", "quality_reference.csv"),
     "earthwork": ("earthwork.xlsx", "difference.png", "summary.csv", "sections.csv", "intervals.csv"),
+    "road-features": ("feature_approved.png", "feature_approved.dxf", "feature_approved.csv"),
+    "civil-sheets": ("civil_sheets.pdf", "civil_sheets.dxf", "plan_world.dxf", "levels.csv",
+                     "pages.csv", "origins.csv", "features.csv", "print_check.csv"),
+    "volume-methods": ("methods.png", "volume_map.png", "methods.csv", "intervals.csv",
+                       "stations.csv", "volumes.xlsx"),
     # measured_compare.csv에는 실측 원본 E,N,H가 한 행에 함께 들어 있어 제외한다.
     "cad-sheets": ("section_plan.dxf", "profile.dxf", "sections.dxf", "section_sheets.dxf",
                    "section_plan.png", "profile.png", "sections.png", "section_sheets.png",
@@ -57,6 +63,7 @@ FORMAT = "KPG-delivery-1"
 MAX_SOURCES = 99
 MAX_PRODUCTS = 5000
 TILE = re.compile(r"T[0-9]{4}\.la[sz]")
+SHEET = re.compile(r"(?:plan|profile|sections)_[0-9]{3}\.png")
 BLOCK = 1024 * 1024
 VERSION = re.compile(r"[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
@@ -92,6 +99,11 @@ def _directory(path, *, create=False):
 
 def _names(task, data):
     return LIGHT[task] + (DATA.get(task, ()) if data else ())
+
+
+def _numbered(task, data, name):
+    return ((task == "cloud-tiles" and data and TILE.fullmatch(name))
+            or (task == "civil-sheets" and SHEET.fullmatch(name)))
 
 
 @dataclass(frozen=True)
@@ -164,9 +176,12 @@ def _collect(sources, include_data, *, verify=False, cancel=None, log=None):
         count += 1
         before = len(files)
         products = _names(task, include_data)
-        if task == "cloud-tiles" and include_data:
-            _require(isinstance(hashed, dict), "타일 목록을 확인하세요")
-            products += tuple(sorted(n for n in hashed if TILE.fullmatch(n)))
+        if task == "road-features":
+            _require(isinstance(hashed, dict) and set(products) <= hashed.keys(),
+                     "승인한 지형지물이 없습니다. 검토를 마친 결과를 선택하세요")
+        if (task == "cloud-tiles" and include_data) or task == "civil-sheets":
+            _require(isinstance(hashed, dict), "타일 또는 도면 목록을 확인하세요")
+            products += tuple(sorted(n for n in hashed if _numbered(task, include_data, n)))
         for name in products:
             if name == "quality.pdf":
                 # 사진 정렬 누락 시 3쪽에 작업 로그 원문과 절대 경로가 들어갈 수 있다.
@@ -303,9 +318,9 @@ def _manifest(archive, items):
         _require(version is None if task == "ortho-edit" else isinstance(version, str) and VERSION.fullmatch(version),
                  "출처 버전이 잘못됐습니다")
         number, sep, filename = name.partition("/")
-        tile = task == "cloud-tiles" and data["include_data"] and TILE.fullmatch(filename)
         _require(sep and re.fullmatch(r"[0-9]{2}-" + re.escape(task), number)
-                 and (tile or filename in _names(task, data["include_data"])), "허용되지 않은 ZIP 경로입니다")
+                 and (_numbered(task, data["include_data"], filename) or filename in _names(task, data["include_data"])),
+                 "허용되지 않은 ZIP 경로입니다")
         group = int(number[:2])
         _require(group > 0 and groups.setdefault(group, (task, version)) == (task, version),
                  "성과품 작업 번호 또는 버전이 서로 다릅니다")

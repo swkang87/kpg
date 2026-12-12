@@ -193,6 +193,37 @@ TASKS = {
             "scale": Option("횡단 축척 분모", None, 1, 100000),
             "per_sheet": Option("한 장의 단면 수", None, 1, 12, integer=True),
         }),
+    "road-features": Task(
+        "도로 지형지물 검토", "종횡단 도면 결과에서 경계석 상·하단, 측구 바닥, 도로 경계와 법면 꺾임점을 찾습니다. "
+        "처음에는 승인표를 비워 두고, 후보를 검토한 뒤 승인한 점만 별도 성과로 만드세요.",
+        "road_features", (Source("source", "종횡단 도면 결과 폴더"),
+                          Source("review", "승인표 (선택)", "승인표 (*.csv)", optional=True)),
+        {
+            "curb": Option("경계석 최소 단차 (m)", 0.08, 0.001, 1),
+            "depth": Option("측구 최소 깊이 (m)", 0.08, 0.001, 5),
+            "angle": Option("최소 경사 변화 (도)", 12., 1, 85),
+            "start": Option("중심에서 탐색 시작 (m)", 1., 0., 1000),
+            "gap": Option("횡단 안 최대 점 간격 (m)", 0.3, 0.001, 20),
+            "span": Option("측점 간 최대 연결 거리 (m)", 25., 0.01, 1000),
+            "shift": Option("최대 좌우 위치 변화 (m)", 1., 0.001, 100),
+        }),
+    "civil-sheets": Task(
+        "평면·종단·횡단 도면 세트", "검증한 종횡단 도면(cad-sheets) 결과로 도곽과 표제란을 포함한 검토용 DXF·PDF·PNG를 만듭니다. "
+        "지형지물은 같은 원본에서 승인한 점만 반영합니다. 계획고를 넣을 때는 표고 기준을 확인하세요.",
+        "civil_sheets", (Source("source", "종횡단 도면 결과"),
+                         Source("features", "승인한 지형지물 결과 (선택)", optional=True),
+                         Source("template", "도면 서식 (선택)", "도면 서식 (*.json)", optional=True),
+                         Source("design", "중심선 계획고 (선택)", "계획고 (*.csv)", optional=True)), {}),
+    "volume-methods": Task(
+        "토공량 3방법 비교", "검증된 기존·계획 TIN 결과 폴더를 순서대로 지정하세요. "
+        "공통 영역의 절토·성토를 삼각망, 격자, 평균단면으로 대조합니다. 높이차는 기존 - 계획입니다.",
+        "volume_methods", (Source("source", "기존 지형 TIN 결과 폴더"),
+                           Source("reference", "계획 또는 이후 TIN 결과 폴더")),
+        {
+            "axis": Option("측점 진행 축", "x", choices=(("x", "동쪽으로 (X)"), ("y", "북쪽으로 (Y)"))),
+            "spacing": Option("단면 간격 (m)", 5., 0.001, 100000),
+            "cell": Option("격자 한 변 (m)", .5, 0.001, 10000),
+        }),
     "field-compare": Task(
         "두 실행 결과 비교", "같은 종류의 결과 폴더 두 개를 선택하세요. 변경 실행에서 기준 실행을 뺍니다. "
         "지형, 품질보고서, 토공량, 종횡단을 지원합니다. 검토가 필요한 항목은 별도로 표시합니다.",

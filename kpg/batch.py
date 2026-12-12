@@ -188,6 +188,13 @@ def _signature(command, inputs, options, cancel):
     if command == "coverage":
         files["images"] = (inputs["source"] / "images").is_dir()
     for key, path in inputs.items():
+        if command in ("road-features", "civil-sheets", "volume-methods") and path.is_dir():
+            # 기록에는 각 성과의 해시가 들어 있다. 추가 메모는 재실행 조건에서 제외한다.
+            record = verify_result(path, cancel)
+            if not record.get("record_sha256"):
+                raise InputError("성과 해시가 있는 결과를 다시 만드세요")
+            files[str(path / "task.json")] = record["record_sha256"]
+            continue
         for f in _input_files(command, key, path):
             regular(f)
             files[str(f)] = hash_file(f, cancel)
