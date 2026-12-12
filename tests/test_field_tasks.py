@@ -82,3 +82,20 @@ def test_partial_results_are_never_published(tmp_path, monkeypatch, failure):
     with pytest.raises(error):
         execute("terrain", out, inputs={"source": src}, options={}, cancel=stop)
     assert list(out.iterdir()) == [previous] and previous.read_bytes() == b"old"
+
+
+def test_datum_is_a_site_decision_and_not_portable(tmp_path):
+    pytest.importorskip("openpyxl")
+
+    src = tmp_path / "합성.las"
+    generate(src, 80)
+    a = execute("terrain", tmp_path, inputs={"source": src}, options={})
+    inputs = {"source": a / "dtm.tif", "reference": a / "dsm.tif"}
+    out = execute("earthwork", tmp_path, inputs=inputs, options={"datum": "합성 표고", "axis": "y"})
+    preset = read_preset("earthwork", out / "settings.json")
+    assert preset == {"axis": "y", "spacing": 5}
+    with pytest.raises(InputError, match="표고 기준"):
+        execute("earthwork", tmp_path, inputs=inputs, options=preset)
+    with pytest.raises(InputError):
+        read_preset("terrain", out / "settings.json")
+    assert (out / "earthwork.xlsx").exists()

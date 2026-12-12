@@ -80,6 +80,16 @@ TASKS = {
             "horizontal": Option("수평 허용 오차 (m)", None, 0.000001, 100000),
             "vertical": Option("수직 허용 오차 (m)", None, 0.000001, 100000),
         }),
+    "earthwork": Task(
+        "지형 간 토공량 비교", "기존 높이에서 설계 또는 이후 높이를 뺍니다. 양수는 절토, 음수는 성토입니다. "
+        "양쪽의 좌표계와 격자, 수직 기준을 먼저 확인하세요. 결측은 계산에서 제외합니다.",
+        "earthwork", (Source("source", "기존 표고", "표고 GeoTIFF (*.tif *.tiff)"),
+                      Source("reference", "설계 · 이후 표고", "표고 GeoTIFF (*.tif *.tiff)")),
+        {
+            "datum": Option("확인한 공통 표고 기준", "", local=True),
+            "axis": Option("측점 진행 축", "x", choices=(("x", "동쪽으로 (X)"), ("y", "북쪽으로 (Y)"))),
+            "spacing": Option("횡단 간격 (m)", 5., 0.001, 100000),
+        }),
 }
 
 

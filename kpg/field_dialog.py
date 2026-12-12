@@ -169,6 +169,9 @@ def summary_line(folder):
     if record.exists():
         data = json.loads(record.read_text(encoding="utf-8"))
         stats = data["summary"]
+        if data["command"] == "earthwork":
+            return (f"절토 {stats['cut']:,.3f} ㎥   ·   성토 {stats['fill']:,.3f} ㎥"
+                    f"   ·   유효 면적 {stats['coverage']:.1%}   ·   단면 비교 면적 {stats['comparable_area']:,.1f} ㎡")
         if data["command"] == "quality-report":
             return (("합성 자료   ·   " if stats["synthetic"] else "")
                     + f"기준점 {stats['gcp']['points']}개   ·   검사점 {stats['check']['points']}개"
