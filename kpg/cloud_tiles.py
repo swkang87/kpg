@@ -1,5 +1,6 @@
 """세계 좌표 원점에 맞춘 LAS/LAZ 타일. 원본의 정수 점 레코드를 순서대로 옮긴다."""
 from pathlib import Path
+from decimal import Decimal
 import shutil
 from tempfile import TemporaryDirectory
 
@@ -134,7 +135,11 @@ def _build(source, folder, size, chunk, encoding, cancel):
         with laspy.open(source, laz_backend=BACKEND, read_evlrs=False) as reader:
             h = reader.header
             crs = _crs(h).to_string()
+            if (not h.are_points_compressed and not h.number_of_evlrs
+                    and source.stat().st_size != h.offset_to_point_data + h.point_count * h.point_format.size):
+                raise InputError("비압축 LAS 파일 길이가 머리글의 점 수와 일치하지 않습니다")
             counts, width, height, west, north = _partition(reader, work, size, chunk, cancel)
+        spacing = Decimal(str(size))
         for i, (key, count) in enumerate(sorted(counts.items()), 1):
             _check(cancel)
             name = f"T{i:04}.{encoding}"
@@ -143,8 +148,8 @@ def _build(source, folder, size, chunk, encoding, cancel):
             raw.unlink()
             row, col = divmod(key, width)
             e, n = west + col, north - row
-            rows.append(dict(file=name, points=count, column=col, row=row, west=e*size, south=n*size,
-                             east=(e+1)*size, north=(n+1)*size, min_z=zmin, max_z=zmax))
+            rows.append(dict(file=name, points=count, column=col, row=row, west=e*spacing, south=n*spacing,
+                             east=(e+1)*spacing, north=(n+1)*spacing, min_z=zmin, max_z=zmax))
     _check(cancel)
     total = sum(counts.values())
     write_csv(folder / "tiles.csv", list(rows[0]), rows)

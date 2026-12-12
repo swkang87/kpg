@@ -109,3 +109,26 @@ def test_not_a_las(tmp_path):
     with pytest.raises(InputError):
         run(src)
     assert not list((tmp_path / "작업 결과").iterdir())
+
+
+def test_extra_las_point(tmp_path):
+    src = _source(tmp_path / "헤더.las")
+    with laspy.open(src) as f:
+        count = f.header.point_count
+    with src.open("r+b") as stream:
+        stream.seek(247)  # LAS 1.4 확장 레코드 수
+        stream.write((count-1).to_bytes(8, "little"))
+    with pytest.raises(InputError, match="길이"):
+        run(src)
+
+
+def test_decimal_boundaries(tmp_path):
+    src = tmp_path / "경계.las"
+    a = laspy.create(point_format=7)
+    a.header.add_crs(CRS.from_epsg(5187))
+    a.x, a.y, a.z = np.array([.3]), np.array([.6]), np.array([1.])
+    a.write(src)
+    out = execute("cloud-tiles", tmp_path, inputs={"source": src}, options={"size": .1})
+    with (out / "tiles.csv").open(encoding="utf-8-sig") as f:
+        row = next(csv.DictReader(f))
+    assert float(row["west"]) == .3 and float(row["south"]) == .6
