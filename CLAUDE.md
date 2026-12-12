@@ -34,6 +34,12 @@
 
 ## 4. 현재 상태
 
+- **5~10차 개발판 0.10.0 (2026-12-12)**. `README.md`의 현장 작업 표와 각 문서를 먼저 확인한다. 10차까지 구현했고 11차 이후는 별도 요청을 기다린다. 실측 비교 전까지 현장별 수치와 양식을 확정하지 않는다. 원본과 실행별 결과를 분리하고 6~9차의 공통 실행기 `field_tasks.py`와 입력 창 `field_dialog.py`에서 조건을 관리한다. `settings.json`은 재사용용이며 입력 경로와 토공량 표고 기준을 옮기지 않는다. `task.json`과 입력·산출물은 공개하지 않는다.
+- 5차 `cloud_edit.py`와 편집 창은 원본 점 번호별로 분류·삭제를 기록한다. 형태와 주변 높이로 찾은 후보는 사람이 확인한다. 6차 `terrain.py`는 내보낸 점군에서 DSM·DTM, 경사·음영·등고선·격자 기반 TIN을 만든다. 보간은 기본으로 끈다.
+- 7차 `quality.py`는 검증한 odx-report, 선택한 ODX 프로젝트와 외부 비교표에서 GCP와 독립 검사점, 기존 사진 마킹을 검토한다. **3절에 따라 새 마킹 작성과 수정은 계속 보류한다.** 8차 `earthwork.py`는 정렬된 표고 격자 두 장에서 계산한다. 횡단은 동쪽 또는 북쪽 진행이며 공통 비교 면적을 확인한다.
+- 9차 `route_setup.py`에서 현장 YAML을 만들고 `cad_sheets.py`가 기존 종횡단 엔진과 같은 계산값으로 검토표와 DXF를 작성한다. 표고 기준명은 일치 여부만 검사한다. 10차 `ortho_edit.py`와 `ortho_model.py`는 RGB GeoTIFF와 수동 벡터 도형을 새로 내보내며 원본에 맞는 편집 기록을 다시 읽는다.
+- 합성 실습과 M4E 4장으로 만든 기존 모의 처리 결과로 연결을 확인했다. 실측 검증 시 분류·격자·보간·허용값·도면 양식의 영향을 분리한다. 전체 촬영분, 실제 검사점, Windows 사무실 PC, ZWCAD와 보유 PIX4Dmatic 대조가 남아 있다. 공개 저장소에 실측 자료·도면·현장 결과를 넣지 않는다.
+
 - **4차 개발판 0.4.0 (2026-12-12)**. 3D 점군에서 D 거리·고저차·경사, A 수평면적, V 수평 기준고 대비 체적, P 직선 종횡단이 동작한다. 측정 도형과 그래프는 measure_drawing.py, 데스크톱 조작은 measure_panel.py가 맡는다. 기존 마우스 회전·이동 조작은 유지했다. 설치판 인터페이스 대조는 월요일, 마킹 편집은 3절 조건이 충족된 뒤 진행한다.
 - measure_source.py가 원본 점군 색인에서 영역을 읽는다. measure.py의 체적은 실제 교차면적과 구간별 평균 높이로 계산하며 미관측 면적을 제외한다. measure_sections.py는 지면 분류 2 또는 전체 점을 고르고 중앙값으로 단면을 낸다. 측량에는 미터 단위 투영 좌표계가 필요하다. 다각형 처리를 위해 Shapely 2 이상을 추가했다. 기존 곡선 중심선과 납품 양식은 cross-sections를 쓴다.
 - measure_record.py는 프로젝트별 원본 점 번호와 계산 조건을 저장하고 원본에서 다시 조회한다. measure_export.py는 CSV와 DXF를 실행별 폴더에 낸다. 전체 점을 사용한 단면은 KPG_SURFACE, 지면만 쓴 단면은 KPG_GROUND다. 실자료의 측정 기록과 내보낸 파일은 공개하지 않는다. 1억 점 합성 자료, 100만 점으로 잘라낸 실습 자료, 기존 M4E 예제로 검증했다. 실측·한글 Windows 실기·ZWCAD는 확인 대기다. 재현 설정과 결과는 README에 있다.
@@ -44,7 +50,7 @@
 - **2차 개발판 0.2.0 (2026-12-12)**. `KPG.cmd` 또는 `python -m kpg.desktop`. `project.py`는 현장별 자료와 설정·화면 상태, `project_session.py`는 Qt 프로젝트 전환·최근 목록·복구, `project_io.py`는 충돌 검사와 원자적 저장, `photo_identity.py`는 사진명과 해시 대조를 맡는다. 이름이 있는 작업만 복구본을 쓴다. `.kpg`와 `.kpg.autosave`는 공개 저장소 밖에서 관리한다. 프로젝트는 원본이나 결과를 내장하지 않는다.
 - 예비 처리는 점군 품질, 지면 분류, 정사사진 해상도와 동시 처리 수를 바꿀 수 있다. CLI는 `--no-ground`, `--resolution`, `--concurrency`를 추가했다. A/B 설정은 그대로 고정한다. 실제 4장을 medium·8 cm/픽셀·3개·분류 끄기로 시험해 311,725점과 792 × 779 정사사진을 확인했다. 원본 해시와 ODX 실제 옵션이 일치한다. Linux Qt 의존성과 Windows 자동 검사 대기 문제를 수정했다.
 
-- KPG 개발판은 `cloud-index`, `inspect-photos`, `make-gcp`, `make-geo`, `verify-ab`, `process`, `odx-report`, `cross-sections`, `compare-sections` 아홉 명령과 한국어 데스크톱을 제공한다.
+- KPG 개발판은 기존 `cloud-index`, `inspect-photos`, `make-gcp`, `make-geo`, `verify-ab`, `process`, `odx-report`, `cross-sections`, `compare-sections`와 현장 작업 `terrain`, `quality-report`, `earthwork`, `cad-sheets` 및 한국어 데스크톱을 제공한다.
 - **데스크톱**(2026-12-12)은 `KPG.cmd` 또는 `python -m kpg.desktop`으로 시작한다. 사진 위치로만 예비 처리하거나, 현장 YAML에서 `prepare.py`로 A/B 사본·검증 기록을 만든 뒤 한 조건씩 처리한다. 기존 마킹은 사진 위에 표시만 한다. `engine.py`는 Docker로 ODX 3.8.7을 실행하고 정렬·점군·정사사진을 검사한다. `workspace.py`는 완료된 `process.json`이나 단독 LAS/LAZ·GeoTIFF를 연다. 원본 전체를 내보내며 화면만 최대 45만 점과 긴 변 4,096픽셀로 제한한다.
 - **실행 검증**(2026-12-12, Linux)에서 M4E 원본 4장이 모두 정렬됐다. 사진 위치만 쓴 예비 처리는 307,480점, 고품질 A는 1,203,270점, B는 1,228,349점이며 두 조건의 `odx-report --verified … --pair …`가 통과했다. 점군·정사사진의 좌표계는 모두 EPSG:32652였다. 역산한 모의 기준점·검사점 각 6점과 마킹 39개를 썼으므로 정확도 근거로 쓰지 않는다. SMRF 지면 분류는 완료됐고 OpenPointClass 추가 분류는 모델 다운로드 중 인증서 오류로 실패했다. 화면에 경고를 표시한다.
 - `cross-sections`(4단계 1차): 중심선 CSV + 측점 간격 + 좌우 폭으로 점군에서 횡단 지반선을 뽑아 DXF(R12)·CSV로 낸다. 실제 ODX 점군(M4E 4장)으로 읽기·좌표 변환·분류 선택까지 통과했다(9절). 실측 대조는 합성 점군으로만 시험했다. ZWCAD 열기 확인, 실제 점군 조정이 남았다.

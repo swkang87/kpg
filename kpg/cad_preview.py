@@ -4,6 +4,7 @@ import csv
 from dataclasses import dataclass
 from functools import lru_cache
 from math import cos, isfinite, radians, sin
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -39,9 +40,12 @@ def _check(cancel):
 
 def _korean_font():
     # 한글 글꼴이 없을 때 사각형 기호를 한글로 잘못 표시하지 않는다.
-    for name, index in (("malgun.ttf", 0), ("NotoSansCJK-Regular.ttc", 1),
+    for name, index in ((os.environ.get("KPG_FONT_FILE"), 0),
+                        ("malgun.ttf", 0), ("NotoSansCJK-Regular.ttc", 1),
                         ("NotoSansKR-Regular.ttf", 0), ("NanumGothic.ttf", 0),
                         ("AppleSDGothicNeo.ttc", 0), ("gulim.ttc", 0)):
+        if not name:
+            continue
         try:
             font = ImageFont.truetype(name, 24, index=index)
             if bytes(font.getmask("한")) != bytes(font.getmask("글")):

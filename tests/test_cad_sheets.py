@@ -47,6 +47,8 @@ def test_cad_job_uses_field_yaml_and_isolated_overrides(tmp_path):
     stats = json.loads((out / "task.json").read_text(encoding="utf8"))["summary"]
     assert stats["drawing"]["section_scale"] == 125 and stats["drawing"]["per_sheet"] == 2
     assert stats["stations"] == 6 and stats["exceeded"] > 0
+    assert stats["vertical_reference"] is None
+    assert any(row["code"] == "height_reference" for row in csv_rows(out / "diagnostics.csv"))
     assert len(stats["input_files"]) == 4
     sheet = ezdxf.readfile(out / "section_sheets.dxf")
     assert not sheet.audit().errors
@@ -57,6 +59,24 @@ def test_cad_job_uses_field_yaml_and_isolated_overrides(tmp_path):
     assert all(float(r["dh_m"]) < -.03 for r in rows)
     assert (out / "cad_preview.txt").exists() and (out / "profile.dxf").exists()
     assert not (tmp_path / "결과").exists()
+
+
+@pytest.mark.parametrize("measured", [{}, {"vertical_reference": "타원체고"}, {"vertical_reference": " "}])
+def test_inconsistent_height_reference_stops_before_comparison(tmp_path, measured):
+    src = tmp_path / "현장.yaml"
+    data = {"pointcloud": {"vertical_reference": "정표고"}, "measured": dict(measured, file="표.csv")}
+    src.write_text(yaml.safe_dump(data), encoding="utf8")
+    dest = tmp_path / "도면"
+    with pytest.raises(InputError, match="표고 기준"):
+        execute("cad-sheets", dest, inputs={"source": src}, options={})
+    assert not list(dest.iterdir())
+
+
+def test_no_comparable_heights_cannot_pass(tmp_path):
+    probe = Probe("P", 0., 0., 50., result={"dh_m": None})
+    stats = {}
+    _overlays(tmp_path, [probe], [], [], .03, stats)
+    assert stats["assessment"] == "비교 가능점 없음" and stats["exceeded"] is None
 
 
 def test_missing_input_leaves_no_drawings(tmp_path):

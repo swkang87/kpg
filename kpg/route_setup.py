@@ -6,6 +6,7 @@ import re
 
 import laspy
 from pyproj import Transformer
+from pyproj.exceptions import ProjError
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout,
                                QLineEdit, QScrollArea, QVBoxLayout)
 import yaml
@@ -25,7 +26,8 @@ class _Check:
         return decoded(path)[0]
 
     def error(self, code, message, **where):
-        raise InputError(f"{where.get('row', '')}행 {message}")
+        prefix = f"{where['row']}행 " if where.get("row") else ""
+        raise InputError(prefix + str(message))
 
     def note(self, *args, **kwargs):
         pass
@@ -41,6 +43,8 @@ def _cloud(path):
             raise InputError("좌표계가 기록된 비어 있지 않은 LAS/LAZ가 필요합니다")
         if any(a.unit_conversion_factor != 1 or a.direction != "up" for a in stored.axis_info[2:]):
             raise InputError("점군의 높이는 위쪽이 양수인 미터 단위여야 합니다")
+        if any(not math.isfinite(v) or v <= 0 for v in header.scales):
+            raise InputError("점군의 좌표 배율을 확인하세요")
         source, name = projected(horizontal(stored))
         low, high = header.mins[:2], header.maxs[:2]
         if not all(math.isfinite(x) for x in (*low, *high)) or (low > high).any():
@@ -65,8 +69,13 @@ def _validate(data):
     data["pointcloud"]["crs"] = source
     west, south, east, north = Transformer.from_crs(
         source, plane.crs, always_xy=True).transform_bounds(*bounds, errcheck=True)
-    if not any(west - extent <= s.center[0] <= east + extent and south - extent <= s.center[1] <= north + extent
-               for s in sections for extent in [max(s.left, s.right) + .15]):
+
+    def overlaps(section):
+        (x1, y1), (x2, y2) = section.at(-section.left), section.at(section.right)
+        return (min(x1, x2) <= east + .15 and max(x1, x2) >= west - .15 and
+                min(y1, y2) <= north + .15 and max(y1, y2) >= south - .15)
+
+    if not any(map(overlaps, sections)):
         raise InputError("횡단과 점군의 위치가 겹치지 않습니다. 현장 EPSG와 실제 좌표를 확인하세요")
     if "measured" in data:
         probes = read_measured(cfg, run, plane, sections, vertices, start, 1.)
@@ -152,6 +161,8 @@ class Setup(QDialog):
             form.addRow(title, edit)
         self.values["base"].setText("20")
         self.confirm = QCheckBox("도면·CSV의 실제 좌표와 EPSG, 점군·실측의 표고 기준과 단위(m)를 확인했습니다.")
+        for edit in (*self.paths.values(), self.values["epsg"], self.values["datum"]):
+            edit.textChanged.connect(lambda: self.confirm.setChecked(False))
         body.addWidget(self.confirm)
         body.addStretch()
         self.notice = label("점군의 평면 좌표만 현장 좌표계로 변환합니다. 표고는 변환하지 않습니다.", "muted")
@@ -200,6 +211,10 @@ class Setup(QDialog):
     def _layers(self):
         path = Path(self.paths["centerline"].text().strip())
         dxf = path.suffix.lower() == ".dxf"
+        changed = path != getattr(self, "_layer_path", None)
+        self._layer_path = path
+        if changed:
+            self.reverse.setChecked(False)
         names = []
         if dxf:
             try:
@@ -211,7 +226,7 @@ class Setup(QDialog):
             old = combo.currentText()
             combo.clear()
             combo.addItems(["", *names])
-            if old in names:
+            if not changed and old in names:
                 combo.setCurrentText(old)
             combo.setEnabled(dxf)
         self.reverse.setEnabled(dxf)
@@ -229,7 +244,10 @@ class Setup(QDialog):
         code = re.fullmatch(r"(?:EPSG:)?([0-9]+)", fields["epsg"], re.IGNORECASE)
         if not code:
             raise InputError("도면·CSV의 현장 EPSG 번호를 입력하세요")
-        _, epsg = projected("EPSG:" + code[1])
+        try:
+            _, epsg = projected("EPSG:" + code[1])
+        except ProjError as exc:
+            raise InputError("현장 EPSG 번호에 해당하는 투영 좌표계를 확인하세요") from exc
         datum = fields["datum"]
         if datum.casefold() in ("", "없음", "미지정", "미확인", "unknown", "none", "n/a", "-"):
             raise InputError("점군과 실측의 표고 기준명을 확인해 입력하세요")
@@ -244,7 +262,7 @@ class Setup(QDialog):
                      interval_m=positive(fields["interval"], "횡단 간격"),
                      left_m=positive(fields["left"], "왼쪽 폭"), right_m=positive(fields["right"], "오른쪽 폭"))
         data = dict(project=dict(output_dir="종횡단 결과"), crs=dict(horizontal=epsg),
-                    pointcloud=dict(file=str(paths["cloud"]), classes=[2] if not self.classes.currentIndex() else "all",
+                    pointcloud=dict(file=str(paths["cloud"]), classes=[2] if self.classes.currentIndex() == 0 else "all",
                                     vertical_reference=datum),
                     centerline=route, sections=group)
         if "measured" in paths:

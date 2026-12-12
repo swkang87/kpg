@@ -4,7 +4,7 @@
 
 ## 합성 자료로 따라 하기
 
-배포 폴더에서 `requirements-desktop.txt`를 설치한 Python으로 실행한다. PDF와 미리보기에는 한글 글꼴이 필요하다. Windows에서는 맑은 고딕을, Debian·Ubuntu에서는 `fonts-noto-cjk`를 사용할 수 있다. 화면이 없는 환경에서는 Qt가 별도 프로세스에서 그린다.
+배포 폴더에서 `requirements-desktop.txt`를 설치한 Python으로 실행한다. PDF와 미리보기에는 한글 글꼴이 필요하다. Windows에서는 맑은 고딕을, Debian·Ubuntu에서는 `fonts-noto-cjk`를 사용할 수 있다. 시스템에 한글 글꼴이 없으면 환경 변수 `KPG_FONT_FILE`에 나눔고딕 같은 한글 글꼴 파일의 전체 경로를 지정한다. 화면이 없는 환경에서는 Qt가 별도 프로세스에서 그린다.
 
 다음은 Windows PowerShell 예다. 첫 명령에 지정할 실습 폴더는 아직 없는 경로를 고른다.
 

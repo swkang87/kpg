@@ -119,6 +119,13 @@ def test_a_pdf_from_worker_and_coordinate_comparison(app, demo, out):
     assert "평균 잔차" in photos[2]["review"] and "insufficient inliers" in photos[4]["evidence"]
 
 
+def test_invalid_korean_font_stops_pdf_export(app, tmp_path, monkeypatch):
+    from kpg.quality_pdf import _korean_family
+    monkeypatch.setenv("KPG_FONT_FILE", str(tmp_path / "없는 글꼴.ttf"))
+    with pytest.raises(InputError, match="KPG_FONT_FILE"):
+        _korean_family()
+
+
 def test_preview_error_is_not_success(app, demo, out, monkeypatch):
     from PySide6.QtGui import QImage
     monkeypatch.setattr(QImage, "save", lambda *args: False)

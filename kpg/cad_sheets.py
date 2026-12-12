@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 
 from .cad_preview import render
 from .cloud_index import hash_file
-from .config import Config, InputError, positive
+from .config import Config, InputError, positive, string
 from .report import Run, write_csv
 from .sections import cross_sections
 from .sheets import drawing_style
@@ -49,7 +49,8 @@ def _overlays(folder, probes, drawn, sections, tolerance, stats):
     stats.update(stations=len(sections), drawn=len(drawn), measured=len(rows), compared=len(errors),
                  measured_on_sheet=sum(map(len, overlays.values())), missing=len(rows) - len(errors),
                  exceeded=exceeded if tolerance is not None and errors else None,
-                 assessment="실측 자료 없음" if not rows else "기준 미지정" if tolerance is None else f"초과 {exceeded}점",
+                 assessment="실측 자료 없음" if not rows else "비교 가능점 없음" if not errors
+                 else "기준 미지정" if tolerance is None else f"초과 {exceeded}점",
                  rmse_m=hypot(*errors) / sqrt(len(errors)) if errors else None)
     return overlays
 
@@ -60,11 +61,17 @@ def build(source: Path, folder: Path, *, tolerance=None, interval=None, band=Non
     if tolerance is not None:
         tolerance = positive(tolerance, "높이 검토 기준")
     cfg = Config.load(source)
+    cloud, measured = cfg.section("pointcloud"), cfg.section("measured")
+    reference = None
+    if measured.get("file") and ("vertical_reference" in cloud or "vertical_reference" in measured):
+        reference = string(cloud.get("vertical_reference"), "점군 표고 기준").strip()
+        if reference != string(measured.get("vertical_reference"), "실측 표고 기준").strip():
+            raise InputError("점군과 실측의 표고 기준이 다릅니다. 높이를 같은 기준으로 맞춘 뒤 비교하세요")
     for group, key, value in (("sections", "interval_m", interval), ("sections", "band_m", band),
                               ("drawing", "section_scale", scale), ("drawing", "sections_per_sheet", per_sheet)):
         if value is not None:
             cfg.data[group] = dict(cfg.section(group), **{key: value})
-    stats = dict(drawing=asdict(drawing_style(cfg)), sections=cfg.section("sections"),
+    stats = dict(drawing=asdict(drawing_style(cfg)), sections=cfg.section("sections"), vertical_reference=reference,
                  crs=cfg.section("crs").get("horizontal", "EPSG:5187"))
     if any(folder.iterdir()):
         raise InputError("도면은 새 폴더에만 저장할 수 있습니다")
@@ -74,6 +81,8 @@ def build(source: Path, folder: Path, *, tolerance=None, interval=None, band=Non
 
     with TemporaryDirectory(dir=folder) as temp:
         run = _SheetRun(Path(temp), "cad", cfg)
+        if measured.get("file") and reference is None:
+            run.warn("height_reference", "표고 기준이 기록되지 않았습니다. 점군과 실측의 높이 기준을 확인하세요")
         run.note(f"이번 실행에 반영한 횡단 설정 {stats['sections']}")
         run.note(f"도면 설정 {stats['drawing']}, 높이 검토 기준(m) {tolerance}")
         status = cross_sections(cfg, run, folder, None, review=review, cancel=cancel)

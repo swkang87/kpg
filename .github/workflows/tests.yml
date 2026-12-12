@@ -24,6 +24,15 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libegl1 libgl1 libxkbcommon0 libfontconfig1 fonts-noto-cjk
       - run: python -m pip install -r requirements-desktop.txt
+      - name: Windows 테스트용 한글 글꼴 준비
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          python -m pip install --no-deps koreanize-matplotlib==0.1.1
+          if ($LASTEXITCODE -ne 0) { throw "글꼴 설치 실패" }
+          $font = python -c "from importlib.metadata import distribution; print(distribution('koreanize-matplotlib').locate_file('koreanize_matplotlib/fonts/NanumGothic.ttf'))"
+          if (-not (Test-Path -LiteralPath $font)) { throw "글꼴 파일 없음" }
+          "KPG_FONT_FILE=$font" >> $env:GITHUB_ENV
       - name: 자동 검사
         run: python -m pytest -q -ra
         env:

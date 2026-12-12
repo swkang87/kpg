@@ -39,6 +39,8 @@ class _Page:
         from PySide6.QtCore import Qt, QRectF
 
         font = QFont(self.family)
+        # Noto CJK의 숫자 대체 글리프는 PDF에서 복사할 때 누락될 수 있다.
+        font.setStyleStrategy(QFont.StyleStrategy.PreferNoShaping)
         font.setPixelSize(size)
         font.setBold(bold)
         self.p.setFont(font)
@@ -193,16 +195,32 @@ class _Page:
         self.text(45, 996, 704, "전체 점의 성분별 오차와 차이는 quality_reference.csv에 있습니다.", 13, MUTED)
 
 
-def _paint(path, payload, cancel):
-    from PySide6.QtCore import QMarginsF
-    from PySide6.QtGui import QFontDatabase, QImage, QPageSize, QPainter, QPdfWriter
+def _korean_family():
+    from PySide6.QtGui import QFontDatabase, QRawFont
 
-    s, points, marks, photos, candidates, comparison = payload
+    custom = os.environ.get("KPG_FONT_FILE")
+    if custom:
+        raw = QRawFont(custom, 16.)
+        if raw.isValid() and all(raw.supportsCharacter(ord(c)) for c in "한글"):
+            key = QFontDatabase.addApplicationFont(custom)
+            if key >= 0:
+                names = QFontDatabase.applicationFontFamilies(key)
+                if names:
+                    return names[0]
+        raise InputError("KPG_FONT_FILE에 지정한 한글 글꼴을 읽지 못했습니다")
     available = QFontDatabase.families(QFontDatabase.WritingSystem.Korean)
     preferred = ("Malgun Gothic", "맑은 고딕", "Noto Sans CJK KR", "Noto Sans KR", "Apple SD Gothic Neo")
-    family = next((f for f in preferred if f in available), available[0] if available else None)
-    if not family:
+    if not available:
         raise InputError("PDF용 한글 글꼴이 없습니다. 맑은 고딕 또는 Noto Sans CJK KR을 설치하세요")
+    return next((f for f in preferred if f in available), available[0])
+
+
+def _paint(path, payload, cancel):
+    from PySide6.QtCore import QMarginsF
+    from PySide6.QtGui import QImage, QPageSize, QPainter, QPdfWriter
+
+    s, points, marks, photos, candidates, comparison = payload
+    family = _korean_family()
     writer = QPdfWriter(str(path))
     writer.setResolution(144)
     writer.setPageSize(QPageSize(QPageSize.PageSizeId.A4))

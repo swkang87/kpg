@@ -69,11 +69,13 @@ def test_add_reposition_reclassify_and_delete(dialog):
     d.layer.setCurrentText("도로 시설")
     click(d, (150, 130))
     feat, = d.state.features
-    assert feat.layer == "도로 시설" and feat.vertices[0] == pytest.approx((150, 130), abs=.6)
+    # QTest는 정수 화면 좌표로 클릭한다. 화면 반 픽셀을 원본 영상 단위로 환산한다.
+    assert feat.layer == "도로 시설"
+    assert feat.vertices[0] == pytest.approx((150, 130), abs=.500001 / d.view.scale)
     assert "E " in d.detail.text() and "N " in d.detail.text()
     d.tools["pan"].click()
     drag(d, feat.vertices[0], (190, 180))
-    assert d.state.features[0].vertices[0] == pytest.approx((190, 180), abs=.6)
+    assert d.state.features[0].vertices[0] == pytest.approx((190, 180), abs=.500001 / d.view.scale)
     QTest.keyClick(d.view, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
     assert d.state.features == (feat,)
     QTest.keyClick(d.view, Qt.Key.Key_Y, Qt.KeyboardModifier.ControlModifier)
