@@ -200,8 +200,8 @@ class Session:
     def add(self, path, side=None):
         """일반 열기와 새 처리 결과를 같은 방식으로 등록한다."""
         def task(job):
-            data = Workspace.open(path, side)
-            return data, Entry.create(data)
+            data = Workspace.open(path, side, cancel=job.cancel, log=job.line.emit)
+            return data, Entry.create(data, cancel=job.cancel)
 
         def done(pair):
             data, entry = pair
@@ -219,7 +219,7 @@ class Session:
             if data.info:
                 self.autosave()
 
-        self.w._run("자료와 원본 파일을 확인하고 있습니다", task, done)
+        self.w._run("자료와 원본 파일을 확인하고 있습니다", task, done, reading=True)
 
     def select(self, index, *, replacement=None, reopening=False):
         if self.w.job or not 0 <= index < len(self.project.entries):
@@ -239,7 +239,8 @@ class Session:
             if not reopening:
                 self.changed()
 
-        self.w._run("프로젝트 자료를 확인하고 있습니다", lambda job: target.load(replacement), done)
+        self.w._run("프로젝트 자료를 확인하고 있습니다",
+                    lambda job: target.load(replacement, cancel=job.cancel, log=job.line.emit), done, reading=True)
 
     def relink(self, index=None):
         if self.w.job or not self.current:

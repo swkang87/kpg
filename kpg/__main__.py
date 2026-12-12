@@ -9,7 +9,7 @@ import yaml
 
 from . import __version__
 from .compare import compare_sections, parse_runs
-from .config import Config, InputError, safe_output
+from .config import Config, InputError, number, positive, safe_output
 from .dji_meta import FIELDS, inspect
 from .gcp_writer import make_gcp
 from .geo_writer import DETAIL_FIELDS, make_geo
@@ -19,10 +19,62 @@ from .sections import cross_sections
 from .verify_ab import verify_ab
 
 
+def _cloud_index(args, cmd):
+    if (args.nearest is None) != (args.radius is None):
+        cmd.error("--nearest E N과 --radius를 함께 지정하세요")
+    if args.nearest is not None:
+        try:
+            east = float(number(args.nearest[0], "동쪽 좌표 E"))
+            north = float(number(args.nearest[1], "북쪽 좌표 N"))
+            radius = positive(args.radius, "검색 반경")
+        except InputError as exc:
+            cmd.error(str(exc))
+
+    from .cloud_index import open_index
+
+    try:
+        index = open_index(args.cloud, cache_dir=args.cache_dir, log=print)
+        action = "재사용" if index.reused else "생성"
+        print(f"점군 색인 {action}  원본 {index.count:,}점  {len(index.sizes):,}페이지  좌표계 {index.crs}")
+        print(f"색인 폴더 {index.folder}")
+        unit = "m"
+        if index.crs == "미지정":
+            unit = "원본 좌표 단위"
+            print("경고: 좌표계가 미지정입니다. 반경과 거리는 원본 좌표 단위로 해석하세요.", file=sys.stderr)
+        if args.nearest is None:
+            return 0
+        from .cloud_query import nearest
+
+        hit = nearest(index, east, north, radius)
+        index.check_source()
+        if hit is None:
+            print(f"반경 {radius:.15g} {unit} 안에 점이 없습니다.")
+            return 3
+        e, n, z = hit.xyz
+        print(f"원본 점 번호 {int(hit.id) + 1}  E={e:.15g}  N={n:.15g}  Z={z:.15g}  "
+              f"평면 거리 {hit.distance:.9g} {unit}  분류 {hit.classification}")
+        return 0
+    except (OSError, ValueError, ProjError) as exc:
+        print(f"오류: {exc}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("점군 색인 작업을 중단했습니다", file=sys.stderr)
+        return 130
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m kpg", description="관보 드론 사진측량과 점군 비교시험")
     parser.add_argument("--version", action="version", version=__version__)
     commands = parser.add_subparsers(dest="command", required=True)
+    cloud_cmd = commands.add_parser(
+        "cloud-index", help="LAS/LAZ 색인 생성과 원본 점 검색",
+        description="LAS/LAZ의 색인을 만들거나 재사용합니다. 평면 검색 시 원본 점 번호는 1부터 셉니다.",
+        epilog="종료 코드 0은 성공, 1은 처리 오류, 2는 인수 오류, 3은 반경 내 점 없음입니다.",
+    )
+    cloud_cmd.add_argument("--cloud", type=Path, required=True, metavar="PATH", help="원본 LAS/LAZ 파일")
+    cloud_cmd.add_argument("--cache-dir", type=Path, metavar="DIR", help="색인을 저장하고 재사용할 폴더")
+    cloud_cmd.add_argument("--nearest", nargs=2, metavar=("E", "N"), help="점군 좌표계의 동·북 좌표에서 최근접점 검색")
+    cloud_cmd.add_argument("--radius", metavar="METERS", help="평면 검색 반경 (m, --nearest 사용 시 필수)")
     process_cmd = commands.add_parser("process", help="ODX 사진 정렬, 점군과 정사사진 생성 (Docker)")
     source = process_cmd.add_mutually_exclusive_group(required=True)
     source.add_argument("--photos", type=Path, help="예비 처리할 JPG 폴더 (현장 비교용으로 사용 불가)")
@@ -60,6 +112,8 @@ def main(argv=None):
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="backslashreplace")
+    if args.command == "cloud-index":
+        return _cloud_index(args, cloud_cmd)
     if args.command == "process":
         from .engine import process, verified_photos
 

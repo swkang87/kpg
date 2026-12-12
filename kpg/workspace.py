@@ -38,7 +38,7 @@ class Workspace:
         return self.path.name
 
     @classmethod
-    def open(cls, path: Path, side=None):
+    def open(cls, path: Path, side=None, *, cancel=None, log=lambda line: None, source_hash=None):
         path = path.absolute()
         if path.is_file() and path.name == "process.json":
             path = path.parent
@@ -50,7 +50,8 @@ class Workspace:
             return result
         if path.is_file():
             if path.suffix.lower() in (".las", ".laz"):
-                return cls(path, mode="external", cloud=load_cloud(path), cloud_file=path)
+                cloud = load_cloud(path, cancel=cancel, log=log, source_hash=source_hash)
+                return cls(path, mode="external", cloud=cloud, cloud_file=path)
             if path.suffix.lower() in (".tiff", ".tif"):
                 return cls(path, mode="external", ortho=load_ortho(path), ortho_file=path)
             raise InputError("사진 폴더 또는 LAS, LAZ, GeoTIFF, process.json 파일을 선택하세요")
@@ -68,7 +69,7 @@ class Workspace:
         result = cls(path, info=info, mode=mode)
         result.cloud_file = path / engine.CLOUD
         result.ortho_file = path / engine.ORTHO
-        result.cloud = load_cloud(result.cloud_file)
+        result.cloud = load_cloud(result.cloud_file, cancel=cancel, log=log, source_hash=source_hash)
         result.ortho = load_ortho(result.ortho_file)
         crs = CRS.from_user_input(info.get("crs"))
         if not all(crs.equals(other, ignore_axis_order=True)

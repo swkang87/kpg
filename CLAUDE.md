@@ -34,10 +34,13 @@
 
 ## 4. 현재 상태
 
-- **2차 개발판 0.2.0 (2026-12-12)**. `KPG.cmd` 또는 `python -m kpg.desktop`. `project.py`는 현장별 자료와 설정·화면 상태, `project_session.py`는 Qt 프로젝트 전환·최근 목록·복구, `project_io.py`는 충돌 검사와 원자적 저장, `photo_identity.py`는 사진명과 해시 대조를 맡는다. 이름이 있는 작업만 복구본을 쓴다. `.kpg`와 `.kpg.autosave`는 공개 저장소 밖에서 관리한다. 프로젝트는 원본이나 결과를 내장하지 않는다.
-- 예비 처리는 점군 품질, 지면 분류, 정사사진 해상도와 동시 처리 수를 바꿀 수 있다. CLI는 `--no-ground`, `--resolution`, `--concurrency`를 추가했다. A/B 설정은 그대로 고정한다. 실제 4장을 medium·8 cm/픽셀·3개·분류 끄기로 시험해 311,725점과 792 × 779 정사사진을 확인했다. 원본 해시와 ODX 실제 옵션이 일치한다. Linux Qt 의존성과 Windows 자동 검사 대기 문제를 수정했다. 다음 차수는 대용량 3D 뷰어와 원본 점군을 활용한 측량 도구다. 마킹 편집의 보류 조건은 그대로다.
+- **3차 개발판 0.3.0 (2026-12-12)**. cloud_index.py는 LAS/LAZ의 원본 정수 좌표, RGB, 분류와 점 번호를 해시별 외부 색인에 보존한다. cloud_query.py는 화면 영역에 맞춰 45만 점까지 그릴 표본을 구하고 원본에서 클릭 위치 또는 평면 최근접점을 찾는다. cloud_view.py는 이동 중 전역 표본을 쓰고 멈추면 영역 조회를 비동기로 실행한다. gl_points.py는 OpenGL 3.3을 사용하며 실패하면 CPU로 그린다. 명령행 cloud-index로 색인과 평면 조회를 시험할 수 있다. 캐시에도 원본 좌표가 있으니 공개하지 않는다.
+- 공식 PIX4Dmatic 매뉴얼의 LAS/LAZ 가져오기, 3D 표시와 단일 선택을 참고했다. S로 선택, Shift+F로 확대, Ctrl+Shift+C로 동·북·높이 순서 복사, Esc로 해제한다. 1억 점 합성 LAS와 기존 M4E 고품질 A 점군으로 확인했다. 수치·재현 명령은 README에 있다. 월요일 사무실에서 설치판의 화면과 조작을 대조할 때까지 기존 배치와 마우스 조작은 유지한다. 실제 그래픽 카드와 전체 촬영분 검증, 거리·면적 등 3D 측정은 남아 있다. 3절의 마킹 편집 보류는 그대로다.
 
-- KPG 개발판은 `inspect-photos`, `make-gcp`, `make-geo`, `verify-ab`, `process`, `odx-report`, `cross-sections`, `compare-sections` 여덟 명령과 한국어 데스크톱을 제공한다.
+- **2차 개발판 0.2.0 (2026-12-12)**. `KPG.cmd` 또는 `python -m kpg.desktop`. `project.py`는 현장별 자료와 설정·화면 상태, `project_session.py`는 Qt 프로젝트 전환·최근 목록·복구, `project_io.py`는 충돌 검사와 원자적 저장, `photo_identity.py`는 사진명과 해시 대조를 맡는다. 이름이 있는 작업만 복구본을 쓴다. `.kpg`와 `.kpg.autosave`는 공개 저장소 밖에서 관리한다. 프로젝트는 원본이나 결과를 내장하지 않는다.
+- 예비 처리는 점군 품질, 지면 분류, 정사사진 해상도와 동시 처리 수를 바꿀 수 있다. CLI는 `--no-ground`, `--resolution`, `--concurrency`를 추가했다. A/B 설정은 그대로 고정한다. 실제 4장을 medium·8 cm/픽셀·3개·분류 끄기로 시험해 311,725점과 792 × 779 정사사진을 확인했다. 원본 해시와 ODX 실제 옵션이 일치한다. Linux Qt 의존성과 Windows 자동 검사 대기 문제를 수정했다.
+
+- KPG 개발판은 `cloud-index`, `inspect-photos`, `make-gcp`, `make-geo`, `verify-ab`, `process`, `odx-report`, `cross-sections`, `compare-sections` 아홉 명령과 한국어 데스크톱을 제공한다.
 - **데스크톱**(2026-12-12)은 `KPG.cmd` 또는 `python -m kpg.desktop`으로 시작한다. 사진 위치로만 예비 처리하거나, 현장 YAML에서 `prepare.py`로 A/B 사본·검증 기록을 만든 뒤 한 조건씩 처리한다. 기존 마킹은 사진 위에 표시만 한다. `engine.py`는 Docker로 ODX 3.8.7을 실행하고 정렬·점군·정사사진을 검사한다. `workspace.py`는 완료된 `process.json`이나 단독 LAS/LAZ·GeoTIFF를 연다. 원본 전체를 내보내며 화면만 최대 45만 점과 긴 변 4,096픽셀로 제한한다.
 - **실행 검증**(2026-12-12, Linux)에서 M4E 원본 4장이 모두 정렬됐다. 사진 위치만 쓴 예비 처리는 307,480점, 고품질 A는 1,203,270점, B는 1,228,349점이며 두 조건의 `odx-report --verified … --pair …`가 통과했다. 점군·정사사진의 좌표계는 모두 EPSG:32652였다. 역산한 모의 기준점·검사점 각 6점과 마킹 39개를 썼으므로 정확도 근거로 쓰지 않는다. SMRF 지면 분류는 완료됐고 OpenPointClass 추가 분류는 모델 다운로드 중 인증서 오류로 실패했다. 화면에 경고를 표시한다.
 - `cross-sections`(4단계 1차): 중심선 CSV + 측점 간격 + 좌우 폭으로 점군에서 횡단 지반선을 뽑아 DXF(R12)·CSV로 낸다. 실제 ODX 점군(M4E 4장)으로 읽기·좌표 변환·분류 선택까지 통과했다(9절). 실측 대조는 합성 점군으로만 시험했다. ZWCAD 열기 확인, 실제 점군 조정이 남았다.
@@ -58,7 +61,7 @@
 - 연습용 자료: `examples/make_demo.py`가 합성 점군 2개(현장 좌표계, UTM+분류)·중심선·실측 CSV·설정을 만든다. 그 결과 DXF가 `examples/demo_output/`에 있다(ZWCAD 열기 확인용).
 - `requirements-desktop.txt` 설치 후 `python -m pytest -q`로 이전 개발판의 Linux 검사 351개가 통과했다(2026-12-12, 기존 294개에 합성 검사 57개 추가). 원본 사진 4장이 없는 배포본에서는 원본 검사 1개를 건너뛴다. GitHub Actions(`.github/workflows/tests.yml`)에 Windows·Linux의 데스크톱 검사와 연습용 자료 절차를 설정했다. 2차 개발판 0.2.0은 Linux에서 전체 458개가 통과했다. 사무실 한글 Windows와 Docker Desktop 실기 확인은 아직이다.
 - LAS에 기록된 좌표계는 글자가 아니라 좌표로 견준다(`sections.plane_gap`). LAS의 WKT1 표기에는 축 순서가 없어, 글자로 견주면 같은 EPSG:5187 점군(PIX4D가 낼 형식)을 다르다며 멈췄다(2026-12-04 수정).
-- 큰 점군: 1억 점 LAZ를 47초, 메모리 0.5 GB로 처리한다(조각 읽기).
+- 기존 횡단 추출 시험에서 1억 점 LAZ를 47초, 메모리 0.5 GB로 처리한다(조각 읽기).
 - 작업 브랜치: `phase1-review-fixes`. 5절 필수·권장 항목(1~7) 모두 완료(2026-12-04). 남은 것은 실제 자료 검증과 ODX 단계. 재현 검사 파일 `tests/test_probe_review.py`는 모두 정식 검사로 옮기고 지웠다.
 - 2026-12-04: 실제 M4E 원본이 MPO 형식이라 모든 명령이 사진 읽기에서 실패하던 결함을 고쳤다(아래 8절).
 - 실제 M4E 원본 4장으로 전체 흐름(입력 생성 → ODX A/B → 보고서 → 횡단)을 한 번 통과시켰다(9절). 이때 마킹과 측량표는 정렬 결과에서 거꾸로 만든 것이다. 실제 마킹·측량표·지오이드, Windows 실기, 사무실 ODX 설치판은 아직이다.

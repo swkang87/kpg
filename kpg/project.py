@@ -7,10 +7,9 @@ import os
 from pathlib import Path
 import re
 
-from . import engine
+from . import cloud_index, engine
 from .config import InputError
 from .photo_identity import check_identity, make_identity, validate_identity
-from .report import sha256
 from .workspace import Workspace
 
 FORMAT = "KPG"
@@ -49,11 +48,11 @@ def _options(data):
     return Options(**{key: data.info[key] for key in asdict(Options()) if key in data.info})
 
 
-def _digest(path, role, mode):
+def _digest(path, role, mode, *, source_hash=None, cancel=None):
     if role == "photos":
         return ""
     if role != "result":
-        return sha256(path)
+        return source_hash.get(path, cancel) if source_hash else cloud_index.hash_file(path, cancel)
     # 결과를 옮긴 경우 처리 기록뿐 아니라 연결한 사본과 두 산출물까지 같은지 확인한다.
     root = path.parent
     files = [path, root / engine.CLOUD, root / engine.ORTHO]
@@ -65,7 +64,13 @@ def _digest(path, role, mode):
         if item.is_symlink() or not item.is_file():
             raise InputError(f"처리 폴더에 필요한 파일이 없습니다. {item}")
         digest.update(item.relative_to(root).as_posix().encode("utf-8") + b"\0")
-        digest.update(bytes.fromhex(sha256(item)))
+        if item == root / engine.CLOUD and source_hash:
+            value = source_hash.get(item, cancel)
+        else:
+            value = cloud_index.hash_file(item, cancel)
+        digest.update(bytes.fromhex(value))
+    if source_hash:
+        source_hash.check(root / engine.CLOUD)
     return digest.hexdigest()
 
 
@@ -96,7 +101,7 @@ class Entry:
         return f"{mode} 결과  ·  {self.stamp[5:16].replace('T', ' ')}"
 
     @classmethod
-    def create(cls, data: Workspace):
+    def create(cls, data: Workspace, *, cancel=None):
         path = data.path
         if data.info:
             path, role = path / "process.json", "result"
@@ -110,18 +115,30 @@ class Entry:
         identity = make_identity(data.photos) if data.is_input else {}
         if data.verified and identity != json.loads(path.read_text(encoding="utf-8")).get("images"):
             raise InputError("검증한 비교시험의 사진과 다릅니다")
+        source_hash = data.cloud.index.source_hash if data.cloud and data.cloud.index else None
         return cls(path, role, data.mode, stamp.isoformat(timespec="seconds"), identity,
-                   _digest(path, role, data.mode), _options(data))
+                   _digest(path, role, data.mode, source_hash=source_hash, cancel=cancel), _options(data))
 
-    def load(self, replacement: Path | None = None):
+    def load(self, replacement: Path | None = None, *, cancel=None, log=lambda line: None):
         """경로를 바꿀 때에도 저장한 원본과 일치해야 한다. 성공 전에는 문서를 바꾸지 않는다."""
         path = replacement.absolute() if replacement else self.path
         if not _file(path, self.role):
             raise InputError(f"연결한 자료의 위치와 형식을 확인하세요. {path}")
+        source_hash = None
         if self.role != "photos":
-            if not path.is_file() or path.is_symlink() or _digest(path, self.role, self.mode) != self.digest:
+            if not path.is_file() or path.is_symlink():
                 raise InputError(f"저장한 자료와 파일이 다르거나 이동했습니다. {path}")
-        data = Workspace.open(path, self.mode if self.role == "verified" else None)
+            # 문서의 확인값은 비교에만 사용한다. 이번에 직접 읽은 원본만 색인과 공유한다.
+            if self.role == "result":
+                source_hash = cloud_index.SourceHash(path.parent / engine.CLOUD)
+            elif path.suffix.lower() in (".las", ".laz"):
+                source_hash = cloud_index.SourceHash(path)
+            if _digest(path, self.role, self.mode, source_hash=source_hash, cancel=cancel) != self.digest:
+                raise InputError(f"저장한 자료와 파일이 다르거나 이동했습니다. {path}")
+        data = Workspace.open(path, self.mode if self.role == "verified" else None,
+                              cancel=cancel, log=log, source_hash=source_hash)
+        if source_hash:
+            source_hash.check(data.cloud_file)
         if data.mode != self.mode:
             raise InputError("저장된 처리 방식과 자료가 일치하지 않습니다")
         if data.info and self.options != _options(data):

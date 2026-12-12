@@ -1,15 +1,21 @@
 """LAS/LAZ 미리보기. 원본의 좌표와 색은 그대로 두고 표시용 표본만 회전한다."""
+from concurrent.futures import CancelledError, ThreadPoolExecutor
 from dataclasses import dataclass
 from math import cos, floor, log10, pi, radians, remainder, sin, tau
 from pathlib import Path
+from threading import Event
 
-import laspy
 import numpy as np
-from PySide6.QtCore import QPointF, QRect, Qt, Signal
+from PySide6.QtCore import QPointF, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPen, QTransform
 from PySide6.QtWidgets import QWidget
 
-from .config import InputError
+from .cloud_index import PointIndex, open_index, sample_indices
+from .cloud_query import Camera, pick, projected_bounds, visible
+from .gl_points import PointsRenderer
+
+# 작업 스레드에서 Qt 객체를 만지지 않는다. 창이 닫혀도 살아 있는 신호 수신자가 필요 없다.
+_QUERIES = ThreadPoolExecutor(max_workers=2, thread_name_prefix="kpg-cloud")
 
 
 MAX_POINTS = 450_000
@@ -23,55 +29,18 @@ class Cloud:
     xyz: np.ndarray
     crs: str
     rgb: np.ndarray | None = None
+    index: PointIndex | None = None
 
 
-def load_cloud(path: Path) -> Cloud:
-    """파일 전체를 조각으로 검사하되, 각 구간에서 한 점씩 뽑아 메모리 사용을 제한한다."""
-    try:
-        with laspy.open(path) as source:
-            count = source.header.point_count
-            if not count:
-                raise InputError("점군이 비어 있습니다")
-            crs = source.header.parse_crs()
-            if crs and (crs.is_geographic or any(axis.unit_conversion_factor != 1 for axis in crs.axis_info)):
-                raise InputError("점군을 미터 단위의 투영 좌표계로 변환한 뒤 열어 주세요")
-            label = "미지정"
-            if crs:
-                epsg = crs.to_epsg()
-                label = f"EPSG:{epsg}" if epsg else crs.name
-
-            size = min(count, MAX_POINTS)
-            # 일정한 간격으로 건너뛰면 행 단위로 저장된 점군에 줄무늬가 생긴다.
-            edges = np.linspace(0, count, size + 1, dtype=np.int64)
-            indices = np.random.default_rng(0).integers(edges[:-1], edges[1:])
-            xyz = np.empty((size, 3), dtype=np.float64)
-            has_rgb = {"red", "green", "blue"}.issubset(source.header.point_format.dimension_names)
-            colors = np.empty((size, 3), dtype=np.uint16) if has_rgb else None
-            read = start = 0
-            for chunk in source.chunk_iterator(250_000):
-                end = indices.searchsorted(read + len(chunk))
-                selected = chunk[indices[start:end] - read]
-                xyz[start:end] = np.column_stack((selected.x, selected.y, selected.z))
-                if has_rgb:
-                    colors[start:end] = np.column_stack((selected.red, selected.green, selected.blue))
-                read += len(chunk)
-                start = end
-            if read != count:
-                raise InputError(f"점군 파일이 잘렸습니다. 머리글 {count}점, 실제 {read}점")
-            if not np.isfinite(xyz).all():
-                raise InputError("점군 좌표에 유효하지 않은 값이 있습니다")
-    except InputError:
-        raise
-    except Exception as exc:  # laspy와 LAZ 압축 해제기에서 서로 다른 예외가 발생한다.
-        raise InputError(f"점군을 읽지 못했습니다. {path.name} ({exc})") from exc
-
-    rgb = None
-    if colors is not None and colors.any():
-        # LAS 색은 16비트이나 8비트 값을 그대로 넣는 프로그램도 있다.
-        if colors.max() > 255:
-            colors >>= 8
-        rgb = colors.astype(np.uint8)
-    return Cloud(count, xyz, label, rgb)
+def load_cloud(path: Path, *, cancel=None, log=lambda line: None, source_hash=None) -> Cloud:
+    index = open_index(path, memory_limit=MAX_POINTS, cancel=cancel, log=log, source_hash=source_hash)
+    xyz, rgb = index.overview.xyz, index.overview.rgb
+    if len(xyz) > MAX_POINTS:
+        sample = sample_indices(len(xyz), MAX_POINTS)
+        xyz = xyz[sample]
+        if rgb is not None:
+            rgb = rgb[sample]
+    return Cloud(index.count, xyz, index.crs, rgb, index)
 
 
 def elevation_colors(heights, low, high):
@@ -97,7 +66,7 @@ def framing_bounds(points, initial):
     return points.min(axis=0), points.max(axis=0)
 
 
-def rasterize(xyz, colors, axes, center, scale, width, height):
+def rasterize(xyz, colors, axes, center, scale, width, height, point_size=2):
     """같은 화소에 투영된 점은 깊이가 가장 가까운 점의 ARGB를 쓴다."""
     x, y, depth = np.einsum("ij,kj->ik", axes, xyz)
     x = np.rint(x * scale + center.x()).astype(np.int32)
@@ -108,9 +77,10 @@ def rasterize(xyz, colors, axes, center, scale, width, height):
     packed = (z * 2**30).astype(np.uint64) << 32 | colors
     buffer = np.zeros((height, width), dtype=np.uint64)
     np.maximum.at(buffer, (y[visible], x[visible]), packed[visible])
-    # 점을 2 x 2 화소로 그릴 때에도 앞뒤 관계를 유지한다.
-    np.maximum(buffer[:, 1:], buffer[:, :-1], out=buffer[:, 1:])
-    np.maximum(buffer[1:], buffer[:-1], out=buffer[1:])
+    # 원래 화소를 기준으로 오른쪽과 아래로 넓힌다. 깊이 순서는 유지한다.
+    for _ in range(point_size - 1):
+        np.maximum(buffer[:, 1:], buffer[:, :-1], out=buffer[:, 1:])
+        np.maximum(buffer[1:], buffer[:-1], out=buffer[1:])
     return buffer.astype(np.uint32)
 
 
@@ -118,50 +88,241 @@ class CloudView(QWidget):
     """왼쪽 끌기로 회전, 오른쪽·가운데 끌기로 이동, 휠로 확대, 두 번 눌러 전체 보기."""
 
     view_changed = Signal()
+    detail_changed = Signal()
+    message = Signal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self._points = None
-        self._drag = None
+        self._cloud = self._points = self._drag = None
+        self._renderer = PointsRenderer()
+        self._detail = None
+        self._pending = {}
+        self._settle = QTimer(self)
+        self._settle.setSingleShot(True)
+        self._settle.setInterval(150)
+        self._settle.timeout.connect(self._redraw)
+        self._poll = QTimer(self)
+        self._poll.setInterval(25)
+        self._poll.timeout.connect(self._receive)
+        self.hit = None
+        self.selecting = False
+        self.point_size = 2
+        self.view_changed.connect(self._moved)
         self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
         self.setMinimumSize(180, 150)
 
+    @property
+    def pending(self):
+        return self._settle.isActive() or bool(self._pending)
+
+    @property
+    def rendered_count(self):
+        return 0 if self._points is None else len(self._points)
+
+    @property
+    def display_mode(self):
+        if self._detail is not None:
+            return "영역 표시"
+        if self._cloud and self._cloud.count > len(self._base):
+            return "전체 표본"
+        return "표시"
+
+    @property
+    def backend(self):
+        return "OpenGL" if self._renderer.renderer and not self._renderer.reason else "CPU"
+
+    @property
+    def backend_info(self):
+        return self._renderer.reason or self._renderer.renderer
+
+    def release(self):
+        self._cancel()
+        self._renderer.close()
+
     def set_cloud(self, cloud: Cloud | None):
+        self.release()
         self._cloud = cloud
-        self._points = None
-        self._colors = None
+        self._points = self._colors = self._base = self._detail = None
+        self.hit = None
+        self._drag = None
+        self.point_size = 2
         if cloud is not None:
-            # 큰 현장 좌표에서 mm 차이를 보존하도록 원점 이동은 float64에서 먼저 한다.
             low, high = framing_bounds(cloud.xyz, initial=True)
-            center = (low + high) * 0.5
-            self._points = (cloud.xyz - center).astype(np.float32)
-            self._floor = low[2] - center[2]
+            self._origin = (low + high) * 0.5
+            self._base = (cloud.xyz - self._origin).astype(np.float32)
+            self._points = self._base
+            self._floor = low[2] - self._origin[2]
+            self._range = np.percentile(cloud.xyz[:, 2], [1, 99])
             self.set_elevation(cloud.rgb is None)
             self._yaw, self._pitch = radians(-26), radians(48)
             self.fit(initial=True)
+            self._moved()
         self.update()
 
     def set_elevation(self, enabled: bool):
         if self._points is None:
             return
-        rgb = self._cloud.rgb
+        self._height = enabled
+        batch = self._detail.points if self._detail is not None else self._cloud
+        rgb = batch.rgb
         self._legend = None
         if enabled or rgb is None:
-            heights = self._cloud.xyz[:, 2]
-            low, high = np.percentile(heights, [1, 99])
-            rgb = elevation_colors(heights, low, high)
+            low, high = self._range
+            rgb = elevation_colors(batch.xyz[:, 2], low, high)
             if high > low:
-                self._legend = (low, high)
+                self._legend = low, high
         r, g, b = rgb.T.astype(np.uint32)
         self._colors = 0xFF000000 | (r << 16) | (g << 8) | b
         self.update()
+
+    def camera(self):
+        center = self._center() + self._offset * self._scale
+        return Camera(self._origin, view_axes(self._yaw, self._pitch), (center.x(), center.y()),
+                      self._scale, self.width(), self.height())
+
+    def _cancel(self, kind=None):
+        if not kind or kind == "view":
+            self._settle.stop()
+        for key in list(self._pending):
+            if kind is None or key == kind:
+                future, stop = self._pending.pop(key)
+                stop.set()
+                future.cancel()
+        if not self._pending:
+            self._poll.stop()
+
+    def _moved(self):
+        if "pick" in self._pending:
+            self.message.emit("시점이 바뀌어 원본 점 검색을 취소했습니다")
+        self._cancel()
+        if not self._cloud or self._cloud.index is None or self._cloud.count <= len(self._base):
+            return
+        # 움직이는 동안 전역 표본을 사용하므로 직전 영역의 경계에 빈 띠가 생기지 않는다.
+        if self._detail is not None:
+            self._detail = None
+            self._points = self._base
+            self.set_elevation(self._height)
+            self.detail_changed.emit()
+        if self.isVisible():
+            self._settle.start()
+
+    def _submit(self, kind, fn, *args):
+        index, camera = self._cloud.index, self.camera()
+        stop = Event()
+
+        def work():
+            index.check_source()
+            result = fn(index, camera, *args, cancel=stop)
+            index.check_source()
+            return result
+
+        self._pending[kind] = _QUERIES.submit(work), stop
+        self._poll.start()
+
+    def _redraw(self):
+        if not self._cloud or not self.isVisible():
+            return
+        self._submit("view", visible, MAX_POINTS)
+
+    def _receive(self):
+        for kind, (future, stop) in list(self._pending.items()):
+            if not future.done() or stop.is_set():
+                continue
+            del self._pending[kind]
+            try:
+                value = future.result()
+            except CancelledError:
+                continue
+            except Exception as exc:
+                self.message.emit(f"점군 조회 실패   /   {exc}")
+                continue
+            if kind == "view":
+                self._detail = value
+                self._points = (value.points.xyz - self._origin).astype(np.float32)
+                self.set_elevation(self._height)
+            else:
+                self.hit = value
+                self.message.emit(self.hit_text() if value else "선택 범위 안에 원본 점이 없습니다")
+            self.update()
+            self.detail_changed.emit()
+        if not self._pending:
+            self._poll.stop()
+
+    def set_selecting(self, enabled):
+        self.selecting = enabled
+        self.setCursor(Qt.CursorShape.CrossCursor if enabled else Qt.CursorShape.ArrowCursor)
+        if not enabled:
+            self.clear_hit()
+            self.message.emit("점 선택을 해제했습니다")
+        else:
+            self.detail_changed.emit()
+            self.message.emit("좌표를 확인할 점을 클릭하세요")
+
+    def set_point_size(self, size):
+        if type(size) is int and 1 <= size <= 5 and size != self.point_size:
+            self.point_size = size
+            self.update()
+            self.view_changed.emit()
+            self.detail_changed.emit()
+
+    def clear_hit(self):
+        self._cancel("pick")
+        self.hit = None
+        self.detail_changed.emit()
+        self.update()
+
+    def select_point(self, x, y):
+        if self._cloud and self._cloud.index is not None:
+            self.clear_hit()
+            self.message.emit("원본 점을 찾고 있습니다")
+            self._submit("pick", pick, x, y, 5)
+
+    def hit_text(self, multiline=False):
+        if self.hit is None:
+            return ""
+        x, y, z = self.hit.xyz
+        sep = "\n" if multiline else "   ·   "
+        space = "\n" if multiline else "   "
+        prefix = f"원본 #{self.hit.id + 1:,}{sep}분류 {self.hit.classification}{sep}"
+        if self._cloud.crs == "미지정":
+            return f"{prefix}X {x:.4f}{space}Y {y:.4f}{space}Z {z:.4f}{space}(좌표계 미지정)"
+        return f"{prefix}E {x:.4f}{space}N {y:.4f}{space}Z {z:.4f} m"
+
+    def focus_hit(self):
+        if self.hit is None:
+            return
+        projected = self.camera().axes[:2] @ (self.hit.xyz - self._origin)
+        self._offset = QPointF(*(-projected))
+        self._zoom = min(200, self._zoom * 2)
+        self.update()
+        self.view_changed.emit()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._moved()
+
+    def hideEvent(self, event):
+        self._cancel()
+        super().hideEvent(event)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._moved()
+
+    def closeEvent(self, event):
+        self.release()
+        super().closeEvent(event)
 
     def fit(self, *, initial=False):
         if self._points is None:
             return
         axes = view_axes(self._yaw, self._pitch)
-        projection = np.einsum("ij,kj->ki", axes[:2], self._points)
-        low, high = framing_bounds(projection, initial)
+        if not initial and self._cloud.index and self._cloud.count > len(self._base):
+            # 전체 보기는 화면 밖의 원본점과 이상점까지 모두 포함한다.
+            low, high = projected_bounds(self._cloud.index, self._origin, axes)
+        else:
+            projection = np.einsum("ij,kj->ki", axes[:2], self._base)
+            low, high = framing_bounds(projection, initial)
         # 투영면 단위로 저장해야 창 크기가 바뀌어도 같은 지점을 본다.
         self._frame_width, self._frame_height = map(float, np.maximum(high - low, 0.001))
         self._offset = QPointF(*(-0.5 * (high + low)))
@@ -179,7 +340,7 @@ class CloudView(QWidget):
             return {}
         return dict(yaw=self._yaw, pitch=self._pitch, zoom=self._zoom,
                     x=self._offset.x(), y=self._offset.y(),
-                    width=self._frame_width, height=self._frame_height)
+                    width=self._frame_width, height=self._frame_height, size=self.point_size)
 
     def restore_view(self, state: dict) -> bool:
         limits = {"yaw": (-pi, pi), "pitch": (-pi / 2, pi / 2), "zoom": (0.1, 200),
@@ -191,9 +352,15 @@ class CloudView(QWidget):
                 return False
         if max(abs(state["x"]), abs(state["y"])) > 100 * max(state["width"], state["height"]):
             return False
+        size = state.get("size", 2)
+        if type(size) is not int or not 1 <= size <= 5:
+            return False
         self._yaw, self._pitch, self._zoom = state["yaw"], state["pitch"], state["zoom"]
         self._frame_width, self._frame_height = state["width"], state["height"]
         self._offset = QPointF(state["x"], state["y"])
+        self.point_size = size
+        self._moved()
+        self.detail_changed.emit()
         self.update()
         return True
 
@@ -222,12 +389,16 @@ class CloudView(QWidget):
         self.zoom(1.2 ** (event.angleDelta().y() / 120), event.position())
 
     def mousePressEvent(self, event):
-        self._drag = event.position()
+        self._drag = self._press = event.position()
         self.setCursor(Qt.CursorShape.ClosedHandCursor)
 
     def mouseMoveEvent(self, event):
         if self._points is None or self._drag is None:
             return
+        if self.selecting and self._press is not None:
+            if (event.position() - self._press).manhattanLength() < 4:
+                return
+            self._press = None
         move = event.position() - self._drag
         self._drag = event.position()
         if event.buttons() & Qt.MouseButton.LeftButton:
@@ -239,8 +410,12 @@ class CloudView(QWidget):
         self.view_changed.emit()
 
     def mouseReleaseEvent(self, event):
+        if self._drag is not None and self.selecting and self._press is not None and (
+                event.button() == Qt.MouseButton.LeftButton and
+                (event.position() - self._press).manhattanLength() < 4):
+            self.select_point(event.position().x(), event.position().y())
         self._drag = None
-        self.unsetCursor()
+        self.setCursor(Qt.CursorShape.CrossCursor if self.selecting else Qt.CursorShape.ArrowCursor)
 
     def mouseDoubleClickEvent(self, event):
         self.fit()
@@ -254,9 +429,25 @@ class CloudView(QWidget):
             center = self._center() + self._offset * self._scale
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             self._grid(painter, axes, center)
-            pixels = rasterize(self._points, self._colors, axes, center, self._scale, self.width(), self.height())
-            image = QImage(pixels.data, self.width(), self.height(), QImage.Format.Format_ARGB32)
-            painter.drawImage(0, 0, image)
+            if len(self._points):
+                args = self._points, self._colors, axes, center, self._scale, self.width(), self.height()
+                backend = self.backend_info
+                image = self._renderer.render(*args, point_size=self.point_size)
+                if backend != self.backend_info:
+                    self.detail_changed.emit()
+                if image is None:
+                    pixels = rasterize(*args, point_size=self.point_size)
+                    image = QImage(pixels.data, self.width(), self.height(), QImage.Format.Format_ARGB32)
+                painter.drawImage(0, 0, image)
+            if self.hit is not None:
+                x, y = self.camera().project([self.hit.xyz])[0, :2]
+                if 0 <= x < self.width() and 0 <= y < self.height():
+                    pos = QPointF(x, y)
+                    painter.setPen(QPen(QColor("#10212c"), 4))
+                    painter.drawEllipse(pos, 8, 8)
+                    painter.setPen(QPen(QColor("#ffe070"), 2))
+                    painter.drawEllipse(pos, 8, 8)
+                    painter.drawPoint(pos)
             self._compass(painter, axes)
             if self._legend and self.width() >= 350:
                 self._draw_legend(painter)

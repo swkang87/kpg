@@ -34,6 +34,7 @@ def test_read_color_precision_and_crs(tmp_path, extension, multiplier):
 
 
 def test_stratified_sample_across_chunks(tmp_path, monkeypatch):
+    monkeypatch.setenv("KPG_CLOUD_CACHE", str(tmp_path / "cache"))
     path = tmp_path / "sample.las"
     cloud = laspy.create(point_format=1)
     cloud.x = np.arange(300000)

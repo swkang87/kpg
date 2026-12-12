@@ -1,5 +1,6 @@
 """python -m kpg.desktop [사진 폴더, 프로젝트 또는 점군·정사사진 파일]"""
 import argparse
+from concurrent.futures import CancelledError
 from dataclasses import asdict
 from pathlib import Path
 import re
@@ -15,6 +16,7 @@ import qtawesome as qta
 
 from . import __version__, engine
 from .cloud_view import CloudView
+from .config import InputError
 from .desktop_style import ACCENT, apply_style
 from .imagery import ImageView, PhotoList, photo_preview
 from .prepare import prepare
@@ -106,6 +108,7 @@ class Window(QMainWindow):
         self.job = None
         self.processing = False
         self.preparing = False
+        self.reading = False
         self.setAcceptDrops(True)
         self.setWindowTitle("KPG  |  관보 드론 사진측량")
         self.setWindowIcon(icon("layers-outline", ACCENT))
@@ -174,6 +177,7 @@ class Window(QMainWindow):
     def blank(self):
         self.data = None
         self.model.replace([])
+        self.pick_button.setChecked(False)
         self.cloud.set_cloud(None)
         self.photo.display(None)
         self.ortho.display(None)
@@ -395,6 +399,9 @@ class Window(QMainWindow):
                             "기준점과 검사점 위치 표시")
         self.marks.setCheckable(True)
         row.addWidget(self.marks)
+        self.pick_button = button("", "target", None, "tool", "원본 점 선택  S")
+        self.pick_button.setCheckable(True)
+        row.addWidget(self.pick_button)
         row.addWidget(self.elevation)
         row.addWidget(self.top)
         row.addWidget(button("", "minus", lambda: self.view.currentWidget().zoom(0.8), "tool", "축소"))
@@ -405,6 +412,9 @@ class Window(QMainWindow):
         self.photo = ImageView()
         self.marks.toggled.connect(self.photo.toggle_marks)
         self.cloud = CloudView()
+        self.pick_button.toggled.connect(self.cloud.set_selecting)
+        self.cloud.detail_changed.connect(self._cloud_info)
+        self.cloud.message.connect(lambda message: self.status.setText(message) if not self.job else None)
         self.ortho = ImageView()
         for view in (self.photo, self.cloud, self.ortho):
             self.view.addWidget(view)
@@ -488,6 +498,10 @@ class Window(QMainWindow):
         self.run_settings = label("", "muted")
         self.run_settings.setWordWrap(True)
         layout.addWidget(self.run_settings)
+        self.selection = label("", "value")
+        self.selection.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.selection.setWordWrap(True)
+        layout.addWidget(self.selection)
         self.note = label("", "soon")
         self.note.setWordWrap(True)
         layout.addWidget(self.note)
@@ -526,6 +540,13 @@ class Window(QMainWindow):
                       for i, ((name, _), tab) in enumerate(zip(VIEWS, self.tabs))]
         view.addSeparator()
         self.a_fit = view.addAction("전체 보기", QKeySequence("F"), self._fit)
+        self.a_pick = view.addAction("원본 점 선택", QKeySequence("S"), self.pick_button.click)
+        self.a_focus = view.addAction("선택점으로 확대", QKeySequence("Shift+F"), self.cloud.focus_hit)
+        self.a_copy = view.addAction("선택 좌표 복사", QKeySequence("Ctrl+Shift+C"), self._copy_point)
+        self.a_clear = view.addAction("선택 해제", QKeySequence("Esc"), lambda: self.pick_button.setChecked(False))
+        self.sizes = view.addMenu("점 크기")
+        for size in range(1, 6):
+            self.sizes.addAction(f"{size} px", lambda checked=False, n=size: self.cloud.set_point_size(n))
         view.addAction("처리 로그", QKeySequence("Ctrl+L"), self.log_button.click)
         help_menu = self.menuBar().addMenu("도움말(&H)")
         help_menu.addAction("사용 방법", QKeySequence("F1"), self.help)
@@ -541,7 +562,9 @@ class Window(QMainWindow):
             "이미 검증한 ab_manifest.json을 선택하세요. "
             "A는 기준점만, B는 기준점과 사진 RTK 위치를 함께 사용합니다.\n\n"
             "완료된 프로젝트는 process.json으로 다시 엽니다. 점군은 왼쪽 끌기로 회전, 오른쪽 끌기로 이동합니다. "
-            "휠로 확대하고 두 번 클릭하면 전체가 보입니다.")
+            "휠로 확대하고 두 번 클릭하면 전체가 보입니다.\n\n"
+            "3D 점군에서 S를 누르고 한 점을 클릭하면 원본 좌표를 확인할 수 있습니다. "
+            "Shift+F로 선택점을 확대하고 Ctrl+Shift+C로 좌표를 복사합니다. Esc로 선택을 해제합니다.")
 
     def choose_photos(self):
         name = QFileDialog.getExistingDirectory(self, "원본 JPG 사진 폴더 선택")
@@ -617,7 +640,7 @@ class Window(QMainWindow):
         self._run("사진을 복사하고 입력을 점검합니다", process, self.open_path, processing=True)
 
     def stop_job(self):
-        if self.job and (self.processing or self.preparing):
+        if self.job and (self.processing or self.preparing or self.reading):
             self.job.cancel.set()
             self.stop.setEnabled(False)
             self.stop_prepare.setEnabled(False)
@@ -642,11 +665,12 @@ class Window(QMainWindow):
         if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path if path.is_dir() else path.parent))):
             self._error(f"폴더를 열 수 없습니다. {path}")
 
-    def _run(self, message, task, done, processing=False):
+    def _run(self, message, task, done, processing=False, reading=False):
         if self.job:
             return
         self.status.setText(message)
         self.processing = processing
+        self.reading = reading
         self.job = Job(task, self)
         self.job.line.connect(self._log)
         self.job.finished.connect(self._finished)
@@ -660,10 +684,14 @@ class Window(QMainWindow):
         job.deleteLater()
         if self.processing:
             self._stage(None)
+        aborted = self.reading and job.cancel.is_set()
+        self.reading = False
         self.processing = False
         self.preparing = False
         self._enable_controls()
-        if isinstance(job.error, engine.Cancelled):
+        if aborted or isinstance(job.error, CancelledError):
+            self.status.setText("자료 읽기를 중단했습니다")
+        elif isinstance(job.error, engine.Cancelled):
             self.status.setText("처리를 중단했습니다. 처리 로그를 확인하세요.")
         elif job.error:
             self._error(str(job.error))
@@ -672,6 +700,10 @@ class Window(QMainWindow):
 
     def _log(self, message):
         self.console.appendPlainText(message)
+        if self.reading:
+            if not self.job.cancel.is_set():
+                self.status.setText(message)
+            return
         stage = current_stage(message)
         if stage is not None:
             self.status.setText(f"ODX   /   {STAGES[stage]} 중")
@@ -724,11 +756,13 @@ class Window(QMainWindow):
         self.start.setEnabled(can_start)
         self.a_start.setEnabled(can_start)
         self.stop.setVisible(self.processing)
-        self.stop_prepare.setVisible(self.preparing)
-        self.stop_prepare.setEnabled(self.preparing)
+        self.stop_prepare.setText("읽기 중단" if self.reading else "입력 준비 중단")
+        self.stop_prepare.setVisible(self.preparing or self.reading)
+        self.stop_prepare.setEnabled(self.preparing or self.reading)
         self.stop.setEnabled(self.processing)
-        self.a_stop.setEnabled(self.processing or self.preparing)
+        self.a_stop.setEnabled(self.processing or self.preparing or self.reading)
         self.a_fit.setEnabled(bool(data))
+        self._cloud_info()
         for i, (tab, action) in enumerate(zip(self.tabs, self.views)):
             active = bool(data and (data.photos, data.cloud, data.ortho)[i])
             tab.setEnabled(active)
@@ -740,6 +774,7 @@ class Window(QMainWindow):
         self.show_folder.setVisible(bool(data and not ready))
 
     def _loaded(self, data):
+        self.pick_button.setChecked(False)
         self.data = data
         if data.verified:
             self.console.appendPlainText(f"비교시험 입력   {data.verified / 'ab_manifest.json'}")
@@ -825,6 +860,8 @@ class Window(QMainWindow):
             self.view.setCurrentIndex(index)
             self.session.changed()
         self.elevation.setVisible(index == 1)
+        self.pick_button.setVisible(index == 1)
+        self._cloud_info()
         self.top.setVisible(index == 1)
         self.marks.setVisible(index == 0 and bool(data.marks))
         if index == 0:
@@ -833,9 +870,7 @@ class Window(QMainWindow):
             if data.marks:
                 caption += f"      마킹 {len(self.photo.marks)}개 · 민트색 기준점 · 주황색 검사점"
             self.caption.setText(caption)
-        elif index == 1:
-            self.caption.setText(f"표시 {len(data.cloud.xyz):,}점     ·     왼쪽 회전     오른쪽 이동     휠 확대     두 번 클릭 전체 보기")
-        else:
+        elif index == 2:
             self.caption.setText(f"정사사진 미리보기     ·     {data.ortho.resolution}     ·     끌어서 이동     휠 확대")
         details = []
         if data.cloud:
@@ -855,6 +890,39 @@ class Window(QMainWindow):
             if i < len(details):
                 key.setText(details[i][0])
                 value.setText(details[i][1])
+
+    def _cloud_info(self):
+        active = bool(self.data and self.data.cloud and self.view.currentWidget() is self.cloud)
+        enabled = active and not self.job
+        hit = self.cloud.hit
+        self.a_pick.setEnabled(enabled)
+        self.pick_button.setEnabled(enabled)
+        self.a_clear.setEnabled(enabled and self.pick_button.isChecked())
+        self.a_copy.setEnabled(enabled and hit is not None)
+        self.a_focus.setEnabled(self.a_copy.isEnabled())
+        self.sizes.setEnabled(enabled)
+        self.selection.setVisible(active and hit is not None)
+        if not active:
+            return
+        if hit is not None:
+            self.selection.setText(self.cloud.hit_text(multiline=True)
+                                   + "\n\nShift+F  확대    Ctrl+Shift+C  복사")
+        hint = "클릭으로 원본 선택   ·   Esc 해제" if self.cloud.selecting else "S 원본 선택   ·   F 전체 보기"
+        self.caption.setText(f"{self.cloud.display_mode} {self.cloud.rendered_count:,}점   ·   "
+                             f"{self.cloud.point_size} px   ·   {self.cloud.backend}   ·   {hint}")
+        self.caption.setToolTip("왼쪽 회전   ·   오른쪽 이동   ·   휠 확대   ·   두 번 클릭 전체 보기\n"
+                                f"{self.cloud.backend_info}")
+
+    def _copy_point(self):
+        if self.cloud.hit is not None:
+            try:
+                self.data.cloud.index.check_source()
+            except InputError as exc:
+                self.cloud.clear_hit()
+                self.status.setText(str(exc))
+                return
+            QApplication.clipboard().setText("\t".join(str(float(x)) for x in self.cloud.hit.xyz))
+            self.status.setText("선택한 점의 X, Y, Z 좌표를 탭으로 구분해 복사했습니다")
 
     def _elevation(self, checked):
         self.cloud.set_elevation(checked)
@@ -876,13 +944,16 @@ class Window(QMainWindow):
     def closeEvent(self, event):
         if self.job:
             event.ignore()
-            if self.processing or self.preparing:
+            if self.reading:
+                self.stop_job()
+            elif self.processing or self.preparing:
                 result = QMessageBox.question(self, "처리 중", "진행 중인 사진측량을 중단할까요?")
                 if result == QMessageBox.StandardButton.Yes:
                     self.stop_job()
             else:
                 self.status.setText("작업이 끝난 뒤 창을 닫으세요")
         elif self.session.finish():
+            self.cloud.release()
             super().closeEvent(event)
         else:
             event.ignore()
