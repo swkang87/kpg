@@ -1,5 +1,7 @@
 """LAS/LAZ의 정수 좌표를 그대로 보관하는 화면 조회용 공간 색인."""
+from collections import OrderedDict
 from concurrent.futures import CancelledError
+from contextlib import contextmanager
 from dataclasses import dataclass
 from hashlib import sha256
 import json
@@ -8,6 +10,7 @@ from pathlib import Path
 import shutil
 import stat
 import tempfile
+from threading import Lock
 import zlib
 
 import laspy
@@ -20,6 +23,7 @@ from .report import sha256 as file_digest
 OVERVIEW = 450_000
 PAGE = 32_768
 BLOCK = 256
+QUERY_CACHE_BYTES = 32 * 1024**2
 VERSION = 2
 RECORD = np.dtype([("xyz", "<i4", 3), ("rgb", "<u2", 3),
                    ("classification", "u1"), ("id", "<u8")])
@@ -225,9 +229,14 @@ class PointIndex:
             raise InputError("점군의 좌표 범위와 저장 단위를 확인하세요")
         self.folder = None
         self.reused = False
+        self._recent = OrderedDict()
+        self._recent_bytes = 0
+        self._lock = Lock()
 
     def _decode(self, rows):
-        coords = rows["xyz"] * self._scales + self._offsets
+        coords = rows["xyz"].astype(np.float64)
+        coords *= self._scales
+        coords += self._offsets
         rgb = None
         if self._color:
             rgb = (rows["rgb"] >> (8 if self._color > 255 else 0)).astype(np.uint8)
@@ -285,19 +294,70 @@ class PointIndex:
         if self.folder is None:
             b = self.overview
             return Batch(b.xyz[:n], b.rgb[:n] if b.rgb is not None else None, b.ids[:n], b.classification[:n])
-        blocks = (n + BLOCK - 1) // BLOCK
-        length = min(size, blocks * BLOCK) * RECORD.itemsize
         with (self.folder / "points").open("rb", buffering=0) as stream:
-            stream.seek(int(self._start[i]) * RECORD.itemsize)
-            data = memoryview(stream.read(length))
+            data = self._blocks(stream, i, 0, (n + BLOCK - 1) // BLOCK)
+        return self._decode(np.frombuffer(data, dtype=RECORD, count=n))
+
+    def _blocks(self, stream, page, start, end):
+        """요청 범위를 포함하는 블록 전체를 읽어 마지막 부분 블록까지 검증한다."""
+        first = start * BLOCK
+        length = (min(int(self.sizes[page]), end * BLOCK) - first) * RECORD.itemsize
+        stream.seek((int(self._start[page]) + first) * RECORD.itemsize)
+        raw = stream.read(length)
+        data = memoryview(raw)
         if len(data) != length:
             raise self._corrupt()
-        start = int(self._check_start[i])
+        offset = int(self._check_start[page]) + start
         step = BLOCK * RECORD.itemsize
-        for j in range(blocks):
-            if zlib.crc32(data[j*step:(j+1)*step]) != self._crc[start+j]:
+        for j in range(end - start):
+            if zlib.crc32(data[j*step:(j+1)*step]) != self._crc[offset+j]:
                 raise self._corrupt()
-        return self._decode(np.frombuffer(data, dtype=RECORD, count=n))
+        return raw
+
+    def _range(self, stream, stamp, page, start, end):
+        """표본을 늘릴 때 앞의 점은 다시 읽거나 복원하지 않는다. 저장 단위는 불변 bytes다."""
+        key = stamp, page
+        left, right = start // BLOCK, (end + BLOCK - 1) // BLOCK
+        with self._lock:
+            cached = self._recent.get(key)
+            if cached:
+                self._recent.move_to_end(key)
+        if cached and cached[0] <= left <= cached[1]:
+            left, have, raw = cached
+        else:
+            have, raw = left, b""
+        if have < right:
+            raw += self._blocks(stream, page, have, right)
+            with self._lock:
+                old = self._recent.pop(key, None)
+                if old:
+                    self._recent_bytes -= len(old[2])
+                self._recent[key] = left, right, raw
+                self._recent_bytes += len(raw)
+                while self._recent_bytes > QUERY_CACHE_BYTES:
+                    _, (_, _, evicted) = self._recent.popitem(last=False)
+                    self._recent_bytes -= len(evicted)
+        offset = (start - left * BLOCK) * RECORD.itemsize
+        return self._decode(np.frombuffer(raw, dtype=RECORD, offset=offset, count=end - start))
+
+    @contextmanager
+    def query_reader(self):
+        """조회 하나에 전용 파일 하나를 쓴다. 다른 스레드와 파일 위치를 공유하지 않는다."""
+        self.check_source()
+        if self.folder is None:
+            b = self.overview
+            yield lambda i, a, z: Batch(b.xyz[a:z], b.rgb[a:z] if b.rgb is not None else None,
+                                        b.ids[a:z], b.classification[a:z])
+        else:
+            path = self.folder / "points"
+            stamp = _stamp(path)
+            if stamp[0] != self.count * RECORD.itemsize:
+                raise self._corrupt()
+            with path.open("rb", buffering=0) as stream:
+                yield lambda i, a, z: self._range(stream, stamp, i, a, z)
+            if _stamp(path) != stamp:
+                raise self._corrupt()
+        self.check_source()
 
 
 def open_index(path: Path, cache_dir=None, *, memory_limit=0, cancel=None, log=lambda line: None,

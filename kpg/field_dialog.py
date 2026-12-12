@@ -181,7 +181,7 @@ def summary_line(folder):
     if record.exists():
         data = json.loads(record.read_text(encoding="utf-8"))
         stats = data["summary"]
-        if data["command"] == "field-compare":
+        if data["command"] in ("field-compare", "cloud-tiles"):
             return stats["assessment"]
         if data["command"] == "cad-sheets":
             return (f"횡단 {stats['drawn']}/{stats['stations']}개   ·   실측 대조 {stats['compared']}/{stats['measured']}점"
@@ -240,9 +240,13 @@ class Results(QDialog):
         self.files.currentTextChanged.connect(self._select)
         self.files.itemDoubleClicked.connect(lambda item: self._open(folder / item.text()))
         record = json.loads((folder / "task.json").read_text(encoding="utf-8"))
+        self.command = record["command"]
+        if self.command == "cloud-tiles":
+            self.message.setText("점군 파일을 두 번 클릭하면 선택한 타일을 KPG에서 엽니다.")
         files = [p.name for p in folder.iterdir() if p.is_file() and not p.is_symlink()
                  and ("artifacts" not in record or p.name == "task.json" or p.name in record["artifacts"])]
-        self.files.addItems(sorted(files, key=lambda s: (not s.endswith(".png"), s)))
+        first = record["summary"].get("preview")
+        self.files.addItems(sorted(files, key=lambda s: (s != first, not s.endswith(".png"), s)))
         self.files.setCurrentRow(0)
 
     def _delivery(self):
@@ -250,6 +254,15 @@ class Results(QDialog):
         launch(self, self.folder)
 
     def _open(self, path):
+        if (self.command == "cloud-tiles" and path.parent == self.folder and not path.is_symlink()
+                and path.suffix in (".las", ".laz")):
+            window = self.parent()
+            while window and not hasattr(window, "open_path"):
+                window = window.parent()
+            if window and not window.job:
+                self.accept()
+                window.open_path(path)
+            return
         allowed = (".png", ".csv", ".dxf", ".pdf", ".xlsx", ".json", ".tif", ".xml", ".txt", ".geojson")
         if (path != self.folder and (path.suffix.lower() not in allowed or path.is_symlink())
                 or not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))):
@@ -275,7 +288,7 @@ class Results(QDialog):
 def run_dialog(window, command):
     if window.job:
         return
-    cloud = window.data.cloud_file if command == "terrain" and window.data else None
+    cloud = window.data.cloud_file if command in ("terrain", "cloud-tiles") and window.data else None
     dialog = Settings(window, command, cloud)
     result = dialog.exec()
     dialog.deleteLater()

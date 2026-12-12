@@ -15,10 +15,11 @@ from .config import InputError
 
 
 # 폴더명이나 task.json의 자유 입력값에서 ZIP 안의 경로를 만들지 않는다.
-TITLES = {"cloud-edit": "점군 편집", "terrain": "지형 모델", "quality-report": "품질 검토",
+TITLES = {"cloud-edit": "점군 편집", "cloud-tiles": "점군 타일", "terrain": "지형 모델", "quality-report": "품질 검토",
           "earthwork": "토공량", "cad-sheets": "종횡단 도면", "ortho-edit": "정사사진 벡터",
           "field-compare": "결과 비교"}
 LIGHT = {
+    "cloud-tiles": ("tiles.png", "tiles.csv"),
     "cloud-edit": (),
     "terrain": ("dsm.png", "dtm.png", "slope.png", "hillshade.png", "contours.dxf", "tin.dxf", "terrain.xml"),
     "quality-report": ("quality.png", "quality.pdf", "quality_points.csv", "quality_reference.csv"),
@@ -37,6 +38,8 @@ MANIFEST = "manifest.json"
 INDEX = "납품목록.txt"
 FORMAT = "KPG-delivery-1"
 MAX_SOURCES = 99
+MAX_PRODUCTS = 5000
+TILE = re.compile(r"T[0-9]{4}\.la[sz]")
 BLOCK = 1024 * 1024
 VERSION = re.compile(r"[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
@@ -140,7 +143,11 @@ def _collect(sources, include_data, *, verify=False, cancel=None, log=None):
             continue
         count += 1
         before = len(files)
-        for name in _names(task, include_data):
+        products = _names(task, include_data)
+        if task == "cloud-tiles" and include_data:
+            _require(isinstance(hashed, dict), "타일 목록을 확인하세요")
+            products += tuple(sorted(n for n in hashed if TILE.fullmatch(n)))
+        for name in products:
             if name == "quality.pdf":
                 # 사진 정렬 누락 시 3쪽에 작업 로그 원문과 절대 경로가 들어갈 수 있다.
                 alignment = summary.get("alignment") if isinstance(summary, dict) else None
@@ -160,6 +167,7 @@ def _collect(sources, include_data, *, verify=False, cancel=None, log=None):
                                stamp, hashed[name] if hashed is not None else None))
         _require(len(files) > before, f"납품할 수 있는 {TITLES[task]} 성과품이 없습니다")
     _require(files, "점군을 납품하려면 점군·격자 포함을 선택하세요")
+    _require(len(files) <= MAX_PRODUCTS, "한 ZIP에는 최대 5,000개까지 담을 수 있습니다. 결과를 나누어 주세요")
     return files, records
 
 
@@ -275,8 +283,9 @@ def _manifest(archive, items):
         _require(version is None if task == "ortho-edit" else isinstance(version, str) and VERSION.fullmatch(version),
                  "출처 버전이 잘못됐습니다")
         number, sep, filename = name.partition("/")
+        tile = task == "cloud-tiles" and data["include_data"] and TILE.fullmatch(filename)
         _require(sep and re.fullmatch(r"[0-9]{2}-" + re.escape(task), number)
-                 and filename in _names(task, data["include_data"]), "허용되지 않은 ZIP 경로입니다")
+                 and (tile or filename in _names(task, data["include_data"])), "허용되지 않은 ZIP 경로입니다")
         group = int(number[:2])
         _require(group > 0 and groups.setdefault(group, (task, version)) == (task, version),
                  "성과품 작업 번호 또는 버전이 서로 다릅니다")
@@ -300,7 +309,7 @@ def verify(path: Path, *, cancel=None, log=print) -> dict:
             _require(stream.read(4) == b"PK\x05\x06", "납품 ZIP의 끝 기록이 손상됐습니다")
         with zipfile.ZipFile(path, "r") as archive:
             items = {}
-            _require(not archive.comment and 3 <= len(archive.filelist) <= MAX_SOURCES * 20 + 2
+            _require(not archive.comment and 3 <= len(archive.filelist) <= MAX_PRODUCTS + 2
                      and archive.filelist[0].header_offset == 0,
                      "납품 ZIP의 파일 개수 또는 주석을 확인하세요")
             for info in archive.infolist():

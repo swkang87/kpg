@@ -20,6 +20,7 @@ _QUERIES = ThreadPoolExecutor(max_workers=2, thread_name_prefix="kpg-cloud")
 
 
 MAX_POINTS = 450_000
+MOTION_POINTS = 90_000
 RAMP = [(45, 98, 198), (41, 173, 220), (54, 208, 172),
         (209, 223, 116), (253, 173, 65), (222, 80, 71)]
 
@@ -107,6 +108,11 @@ class CloudView(QWidget):
         self._settle.setSingleShot(True)
         self._settle.setInterval(150)
         self._settle.timeout.connect(self._redraw)
+        self._motion = QTimer(self)
+        self._motion.setSingleShot(True)
+        self._motion.setInterval(120)
+        self._motion.timeout.connect(self._finish_motion)
+        self._preview = self._base_color = None
         self._poll = QTimer(self)
         self._poll.setInterval(25)
         self._poll.timeout.connect(self._receive)
@@ -119,14 +125,18 @@ class CloudView(QWidget):
 
     @property
     def pending(self):
-        return self._settle.isActive() or bool(self._pending)
+        return self._motion.isActive() or self._settle.isActive() or bool(self._pending)
 
     @property
     def rendered_count(self):
+        if self._preview is not None:
+            return len(self._preview[2])
         return 0 if self._points is None else len(self._points)
 
     @property
     def display_mode(self):
+        if self._preview is not None:
+            return "이동 표본"
         if self._detail is not None:
             return "영역 표시"
         if self._cloud and self._cloud.count > len(self._base):
@@ -150,6 +160,7 @@ class CloudView(QWidget):
         self.set_measurement(None)
         self._cloud = cloud
         self._points = self._colors = self._base = self._detail = None
+        self._base_color = None
         self.hit = None
         self._drag = None
         self.point_size = 2
@@ -170,6 +181,10 @@ class CloudView(QWidget):
         if self._points is None:
             return
         self._height = enabled
+        if self._detail is None and self._base_color and self._base_color[0] == enabled:
+            _, self._colors, self._legend = self._base_color
+            self.update()
+            return
         batch = self._detail.points if self._detail is not None else self._cloud
         rgb = batch.rgb
         self._legend = None
@@ -180,6 +195,8 @@ class CloudView(QWidget):
                 self._legend = low, high
         r, g, b = rgb.T.astype(np.uint32)
         self._colors = 0xFF000000 | (r << 16) | (g << 8) | b
+        if self._detail is None:
+            self._base_color = enabled, self._colors, self._legend
         self.update()
 
     def camera(self):
@@ -188,6 +205,9 @@ class CloudView(QWidget):
                       self._scale, self.width(), self.height())
 
     def _cancel(self, kind=None):
+        if not kind:
+            self._motion.stop()
+            self._preview = None
         if not kind or kind == "view":
             self._settle.stop()
         if not kind or kind == "vertex":
@@ -205,7 +225,7 @@ class CloudView(QWidget):
             self.message.emit("시점이 바뀌어 원본 점 검색을 취소했습니다")
         self._cancel("view")
         self._cancel("pick")
-        if not self._cloud or self._cloud.index is None or self._cloud.count <= len(self._base):
+        if not self._cloud:
             return
         # 움직이는 동안 전역 표본을 사용하므로 직전 영역의 경계에 빈 띠가 생기지 않는다.
         if self._detail is not None:
@@ -213,8 +233,25 @@ class CloudView(QWidget):
             self._points = self._base
             self.set_elevation(self._height)
             self.detail_changed.emit()
-        if self.isVisible():
+        if self._drag is not None:
+            self._preview_motion()
+        if self.isVisible() and self._cloud.index is not None and self._cloud.count > len(self._base):
             self._settle.start()
+
+    def _preview_motion(self):
+        """연속 조작 동안 같은 층화 표본을 재사용해 GPU 업로드와 CPU 투영량을 줄인다."""
+        if self._points is None or len(self._points) <= MOTION_POINTS:
+            return
+        self._motion.start()
+        if self._preview is None or self._preview[0] is not self._points or self._preview[1] is not self._colors:
+            rows = sample_indices(len(self._points), MOTION_POINTS)
+            self._preview = self._points, self._colors, self._points[rows], self._colors[rows]
+            self.detail_changed.emit()
+
+    def _finish_motion(self):
+        self._preview = None
+        self.update()
+        self.detail_changed.emit()
 
     def _submit(self, kind, fn, *args, camera=None):
         index = self._cloud.index
@@ -446,6 +483,7 @@ class CloudView(QWidget):
 
     def wheelEvent(self, event):
         self.zoom(1.2 ** (event.angleDelta().y() / 120), event.position())
+        self._preview_motion()
 
     def mousePressEvent(self, event):
         self._drag = self._press = event.position()
@@ -497,7 +535,10 @@ class CloudView(QWidget):
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             self._grid(painter, axes, center)
             if len(self._points):
-                args = self._points, self._colors, axes, center, self._scale, self.width(), self.height()
+                points, colors = self._points, self._colors
+                if self._preview and self._preview[0] is points and self._preview[1] is colors:
+                    points, colors = self._preview[2:]
+                args = points, colors, axes, center, self._scale, self.width(), self.height()
                 backend = self.backend_info
                 image = self._renderer.render(*args, point_size=self.point_size)
                 if backend != self.backend_info:

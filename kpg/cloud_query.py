@@ -1,5 +1,6 @@
 """점군의 화면 표본과 측량용 원본 점 검색. Qt나 렌더러에 의존하지 않는다."""
 from concurrent.futures import CancelledError
+from contextlib import contextmanager
 from dataclasses import dataclass
 from math import isfinite
 from numbers import Integral, Real
@@ -60,8 +61,9 @@ class Camera:
             raise InputError("점마다 동쪽, 북쪽, 높이 좌표가 필요합니다")
         with np.errstate(over="ignore", invalid="ignore"):
             result = np.einsum("ij,kj->ik", xyz - self.origin, self.axes)
-            result[:, :2] *= self.scale
-            result[:, :2] += self.center
+            for k in (0, 1):
+                result[:, k] *= self.scale
+                result[:, k] += self.center[k]
         if not np.isfinite(result).all():
             raise InputError("점군의 투영 좌표가 유한하지 않습니다")
         return result
@@ -111,6 +113,8 @@ def _prefixes(sizes, total, limit):
     if limit >= total:
         return sizes
     # 페이지별 버림 오차를 다음 페이지에 넘겨 합계를 맞춘다.
+    if total * limit <= np.iinfo(np.int64).max:
+        return np.diff(np.r_[0, sizes.cumsum() * limit // total])
     lengths = np.empty(len(sizes), dtype=np.int64)
     carry = 0
     for i, size in enumerate(sizes):
@@ -124,7 +128,9 @@ def _buffer(n, color):
 
 
 def _append(out, offset, source, indices):
-    end = offset + len(indices)
+    end = offset + (len(source) if indices is None else len(indices))
+    if indices is None:
+        indices = slice(None)
     out.xyz[offset:end] = source.xyz[indices]
     out.ids[offset:end] = source.ids[indices]
     out.classification[offset:end] = source.classification[indices]
@@ -135,22 +141,44 @@ def _append(out, offset, source, indices):
     return end
 
 
-def _sample(index, camera, pages, starts, ends, cancel):
+@contextmanager
+def _reader(index):
+    """기존 read(page, limit) 방식의 색인도 지원한다."""
+    if hasattr(index, "query_reader"):
+        with index.query_reader() as read:
+            yield read
+        return
+
+    def read(page, start, end):
+        batch = index.read(page, limit=None if end == index.sizes[page] else end)
+        if not start:
+            return batch
+        return Batch(batch.xyz[start:], batch.rgb[start:] if batch.rgb is not None else None,
+                     batch.ids[start:], batch.classification[start:])
+    yield read
+
+
+def _sample(read, camera, pages, inside, starts, ends, cancel):
     capacity = int((ends - starts).sum())
     out, used = None, 0
-    for page, start, end in zip(pages, starts, ends):
+    for page, full, start, end in zip(pages, inside, starts, ends):
         if start == end:
             continue
         _check(cancel)
-        batch = index.read(int(page), limit=None if end == index.sizes[page] else int(end))
+        batch = read(int(page), int(start), int(end))
         _check(cancel)
-        if len(batch.xyz) != end:
+        if len(batch.xyz) != end - start:
             raise InputError("점군 페이지의 실제 점 수가 색인과 다릅니다")
         if out is None:
             out = _buffer(capacity, batch.rgb is not None)
-        x, y, _ = camera.project(batch.xyz[start:]).T
-        rows = np.flatnonzero((x >= 0) & (x < camera.width) & (y >= 0) & (y < camera.height))
-        used = _append(out, used, batch, rows + start)
+        if full:
+            if not np.isfinite(batch.xyz).all():
+                raise InputError("점군의 투영 좌표가 유한하지 않습니다")
+            rows = None
+        else:
+            x, y, _ = camera.project(batch.xyz).T
+            rows = np.flatnonzero((x >= 0) & (x < camera.width) & (y >= 0) & (y < camera.height))
+        used = _append(out, used, batch, rows)
     return out, used
 
 
@@ -168,19 +196,29 @@ def visible(index, camera, budget, cancel=None) -> ViewResult:
         return ViewResult(_buffer(0, getattr(overview, "rgb", None) is not None), 0, 0, 0)
     scanned = min(budget, candidates)
     limits = _prefixes(sizes, candidates, scanned)
-    out, used = _sample(index, camera, pages, np.zeros_like(limits), limits, cancel)
-    if used < budget and candidates > budget:
-        # 한 페이지의 점은 임의 순서로 저장돼 있다. 추가 표본도 모든 페이지에서 고르게 뽑는다.
-        scanned = min(3 * budget, candidates)
-        ends = _prefixes(sizes, candidates, scanned)
-        extra, count = _sample(index, camera, pages, limits, ends, cancel)
-        take = min(budget - used, count)
-        if take:
-            rows = ((np.arange(take) + 0.5) * (count / take)).astype(np.intp)
-            used = _append(out, used, extra, rows)
+    # 페이지를 둘러싼 상자가 통째로 화면에 들어오면 점별 재투영이 필요 없다.
+    inside = ((low[pages] >= 0) & (high[pages] < (camera.width, camera.height))).all(axis=1)
+    with _reader(index) as read:
+        out, used = _sample(read, camera, pages, inside, np.zeros_like(limits), limits, cancel)
+        if used < budget and candidates > budget:
+            # 추가 표본도 모든 페이지에서 고르게 뽑는다.
+            scanned = min(3 * budget, candidates)
+            ends = _prefixes(sizes, candidates, scanned)
+            if np.any(ends < limits):
+                # 작은 표시 한도에서는 반올림으로 앞서 본 페이지의 할당량이 줄 수도 있다.
+                ends = limits + _prefixes(sizes - limits, candidates - budget, scanned - budget)
+            extra, count = _sample(read, camera, pages, inside, limits, ends, cancel)
+            take = min(budget - used, count)
+            if take:
+                rows = ((np.arange(take) + 0.5) * (count / take)).astype(np.intp)
+                used = _append(out, used, extra, rows)
     _check(cancel)
-    points = Batch(xyz=out.xyz[:used], rgb=out.rgb[:used] if out.rgb is not None else None,
-                   ids=out.ids[:used], classification=out.classification[:used])
+    # 화면 구석만 걸친 경우 작은 배열 뷰 때문에 큰 작업 버퍼가 남지 않게 한다.
+    def trim(array):
+        return array[:used].copy() if used * 2 < len(array) else array[:used]
+
+    points = Batch(trim(out.xyz), trim(out.rgb) if out.rgb is not None else None,
+                   trim(out.ids), trim(out.classification))
     return ViewResult(points, candidates, len(pages), scanned)
 
 
@@ -192,10 +230,22 @@ def _search(index, camera, x, y, radius, cancel):
     low, high = _boxes(index, camera)
     # 원의 중심에서 페이지 사각형까지의 최단거리. 접하는 경우도 검사한다.
     dx, dy = np.maximum(np.maximum(low - (x, y), (x, y) - high), 0).T
+    bounds = np.hypot(dx, dy)
+    pages = np.flatnonzero(bounds <= radius)
+    if not len(pages):
+        return None
+    with _reader(index) as read:
+        return _closest(read, index, camera, x, y, radius, pages, bounds, cancel)
+
+
+def _closest(read, index, camera, x, y, radius, pages, bounds, cancel):
     best = hit = None
-    for page in np.flatnonzero(np.hypot(dx, dy) <= radius):
+    for page in pages[np.argsort(bounds[pages], kind="stable")]:
         _check(cancel)
-        batch = index.read(int(page))
+        # 같은 거리라면 높이와 원본 번호까지 대조하므로 큰 경우에만 중단한다.
+        if best is not None and bounds[page] > best[0]:
+            break
+        batch = read(int(page), 0, int(index.sizes[page]))
         _check(cancel)
         if not len(batch.xyz) or len(batch.xyz) != index.sizes[page] or not np.isfinite(batch.xyz).all():
             raise InputError("점군 페이지의 점 수와 좌표를 확인하세요")
