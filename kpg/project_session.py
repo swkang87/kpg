@@ -79,6 +79,13 @@ class Session:
     def _commit(self):
         if self.file and self.dirty:
             return self.save()
+        if not self.file and any(e.measurements for e in self.project.entries):
+            buttons = QMessageBox.StandardButton
+            choice = QMessageBox.question(
+                self.w, "측정 기록 저장", "임시 프로젝트의 측정 기록을 저장할까요?\n"
+                "아니요를 선택하면 측정 기록을 버립니다.",
+                buttons.Yes | buttons.No | buttons.Cancel, buttons.Yes)
+            return choice == buttons.No or (choice == buttons.Yes and self.save())
         return True
 
     def _destination(self, title):
@@ -192,6 +199,8 @@ class Session:
     def finish(self):
         if self._commit():
             return True
+        if not self.file:
+            return False
         return QMessageBox.question(
             self.w, "저장 실패", "최신 변경 사항을 저장하지 못했습니다. 그래도 종료할까요?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,

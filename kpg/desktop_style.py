@@ -26,6 +26,10 @@ QLabel#hero { font-size: 24px; font-weight: bold; }
 QLabel#projectName { font-size: 15px; font-weight: 600; }
 QLabel#muted { color: #a1b3bf; font-size: 12px; }
 QLabel#value { font-size: 13px; font-weight: 600; }
+QLabel#reading { font-size: 17px; font-weight: bold; color: #65e1ce; }
+QPushButton#measure { padding: 7px 3px; }
+QPushButton#measure:checked { background: #234640; border-color: #398a80; color: #73e5d1; }
+QCheckBox { spacing: 7px; }
 QLabel#accent { color: #65e1ce; font-size: 12px; font-weight: bold; }
 QLabel#soon { color: #f5c17f; font-size: 12px; }
 QFrame#rule { background: #36424a; }

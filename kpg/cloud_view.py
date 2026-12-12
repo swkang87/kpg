@@ -1,4 +1,5 @@
 """LAS/LAZ 미리보기. 원본의 좌표와 색은 그대로 두고 표시용 표본만 회전한다."""
+from collections import deque
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 from dataclasses import dataclass
 from math import cos, floor, log10, pi, radians, remainder, sin, tau
@@ -90,6 +91,7 @@ class CloudView(QWidget):
     view_changed = Signal()
     detail_changed = Signal()
     message = Signal(str)
+    vertex_picked = Signal(object, bool)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -97,6 +99,10 @@ class CloudView(QWidget):
         self._renderer = PointsRenderer()
         self._detail = None
         self._pending = {}
+        self._clicks = deque()
+        self.measure_mode = None
+        self.measured_vertices = ()
+        self.measure_complete = self.measure_locked = False
         self._settle = QTimer(self)
         self._settle.setSingleShot(True)
         self._settle.setInterval(150)
@@ -141,6 +147,7 @@ class CloudView(QWidget):
 
     def set_cloud(self, cloud: Cloud | None):
         self.release()
+        self.set_measurement(None)
         self._cloud = cloud
         self._points = self._colors = self._base = self._detail = None
         self.hit = None
@@ -183,6 +190,8 @@ class CloudView(QWidget):
     def _cancel(self, kind=None):
         if not kind or kind == "view":
             self._settle.stop()
+        if not kind or kind == "vertex":
+            self._clicks.clear()
         for key in list(self._pending):
             if kind is None or key == kind:
                 future, stop = self._pending.pop(key)
@@ -194,7 +203,8 @@ class CloudView(QWidget):
     def _moved(self):
         if "pick" in self._pending:
             self.message.emit("시점이 바뀌어 원본 점 검색을 취소했습니다")
-        self._cancel()
+        self._cancel("view")
+        self._cancel("pick")
         if not self._cloud or self._cloud.index is None or self._cloud.count <= len(self._base):
             return
         # 움직이는 동안 전역 표본을 사용하므로 직전 영역의 경계에 빈 띠가 생기지 않는다.
@@ -206,8 +216,9 @@ class CloudView(QWidget):
         if self.isVisible():
             self._settle.start()
 
-    def _submit(self, kind, fn, *args):
-        index, camera = self._cloud.index, self.camera()
+    def _submit(self, kind, fn, *args, camera=None):
+        index = self._cloud.index
+        camera = camera or self.camera()
         stop = Event()
 
         def work():
@@ -234,12 +245,23 @@ class CloudView(QWidget):
             except CancelledError:
                 continue
             except Exception as exc:
+                if kind == "vertex":
+                    self._clicks.clear()
                 self.message.emit(f"점군 조회 실패   /   {exc}")
                 continue
             if kind == "view":
                 self._detail = value
                 self._points = (value.points.xyz - self._origin).astype(np.float32)
                 self.set_elevation(self._height)
+            elif kind == "vertex":
+                finish = self._clicks.popleft()[3]
+                if value is None:
+                    self._clicks.clear()
+                    self.message.emit("이 위치에 원본 점이 없습니다. 확대해서 다시 선택하세요")
+                else:
+                    self.vertex_picked.emit(value, finish)
+                    if self._clicks:
+                        self._next_vertex()
             else:
                 self.hit = value
                 self.message.emit(self.hit_text() if value else "선택 범위 안에 원본 점이 없습니다")
@@ -250,13 +272,50 @@ class CloudView(QWidget):
 
     def set_selecting(self, enabled):
         self.selecting = enabled
-        self.setCursor(Qt.CursorShape.CrossCursor if enabled else Qt.CursorShape.ArrowCursor)
+        self._cursor()
         if not enabled:
             self.clear_hit()
             self.message.emit("점 선택을 해제했습니다")
         else:
             self.detail_changed.emit()
             self.message.emit("좌표를 확인할 점을 클릭하세요")
+
+    def _cursor(self):
+        picking = self.selecting or self.measure_mode
+        self.setCursor(Qt.CursorShape.CrossCursor if picking else Qt.CursorShape.ArrowCursor)
+
+    def set_measurement(self, mode, vertices=(), complete=False):
+        if self.measure_mode != mode or complete:
+            self.cancel_vertices()
+        self.measure_mode = mode
+        self.measured_vertices = tuple(vertices)
+        self.measure_complete = complete
+        self._cursor()
+        self.update()
+
+    def cancel_vertices(self):
+        self._cancel("vertex")
+
+    def undo_pending(self):
+        if not self._clicks:
+            return False
+        if len(self._clicks) == 1:
+            self.cancel_vertices()
+        else:
+            self._clicks.pop()
+        return True
+
+    def finish_pending(self):
+        if not self._clicks:
+            return False
+        camera, x, y, _ = self._clicks.pop()
+        self._clicks.append((camera, x, y, True))
+        return True
+
+    def _next_vertex(self):
+        # 클릭한 순간의 시점으로 검색한다. 빠른 연속 클릭도 입력 순서대로 반영한다.
+        camera, x, y, _ = self._clicks[0]
+        self._submit("vertex", pick, x, y, 5, camera=camera)
 
     def set_point_size(self, size):
         if type(size) is int and 1 <= size <= 5 and size != self.point_size:
@@ -395,7 +454,7 @@ class CloudView(QWidget):
     def mouseMoveEvent(self, event):
         if self._points is None or self._drag is None:
             return
-        if self.selecting and self._press is not None:
+        if (self.selecting or self.measure_mode) and self._press is not None:
             if (event.position() - self._press).manhattanLength() < 4:
                 return
             self._press = None
@@ -410,15 +469,23 @@ class CloudView(QWidget):
         self.view_changed.emit()
 
     def mouseReleaseEvent(self, event):
-        if self._drag is not None and self.selecting and self._press is not None and (
-                event.button() == Qt.MouseButton.LeftButton and
-                (event.position() - self._press).manhattanLength() < 4):
-            self.select_point(event.position().x(), event.position().y())
+        if (self._drag is not None and self._press is not None
+                and (event.position() - self._press).manhattanLength() < 4):
+            x, y = event.position().x(), event.position().y()
+            left = event.button() == Qt.MouseButton.LeftButton
+            right = event.button() == Qt.MouseButton.RightButton
+            if self.measure_mode and not self.measure_locked and (left or right):
+                self._clicks.append((self.camera(), x, y, right))
+                if len(self._clicks) == 1:
+                    self._next_vertex()
+            elif self.selecting and left:
+                self.select_point(x, y)
         self._drag = None
-        self.setCursor(Qt.CursorShape.CrossCursor if self.selecting else Qt.CursorShape.ArrowCursor)
+        self._cursor()
 
     def mouseDoubleClickEvent(self, event):
-        self.fit()
+        if not self.measure_mode:
+            self.fit()
 
     def paintEvent(self, event):
         with QPainter(self) as painter:
@@ -448,6 +515,10 @@ class CloudView(QWidget):
                     painter.setPen(QPen(QColor("#ffe070"), 2))
                     painter.drawEllipse(pos, 8, 8)
                     painter.drawPoint(pos)
+            if self.measure_mode and self.measured_vertices:
+                from .measure_drawing import draw_measurement
+                draw_measurement(painter, self.camera(), self.measured_vertices, self.measure_mode,
+                                 complete=self.measure_complete)
             self._compass(painter, axes)
             if self._legend and self.width() >= 350:
                 self._draw_legend(painter)

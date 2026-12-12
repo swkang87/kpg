@@ -9,6 +9,7 @@ import re
 
 from . import cloud_index, engine
 from .config import InputError
+from .measure_record import Record
 from .photo_identity import check_identity, make_identity, validate_identity
 from .workspace import Workspace
 
@@ -84,6 +85,7 @@ class Entry:
     digest: str = ""
     options: Options = field(default_factory=Options)
     view: dict = field(default_factory=dict)
+    measurements: list[Record] = field(default_factory=list)
 
     @property
     def key(self):
@@ -149,7 +151,8 @@ class Entry:
 
     def encode(self, base):
         return dict(path=_relative(self.path, base), role=self.role, mode=self.mode, stamp=self.stamp,
-                    identity=self.identity, digest=self.digest, options=asdict(self.options), view=self.view)
+                    identity=self.identity, digest=self.digest, options=asdict(self.options), view=self.view,
+                    measurements=[m.encode() for m in self.measurements])
 
     @classmethod
     def decode(cls, item, base):
@@ -180,7 +183,11 @@ class Entry:
         for key in ("height", "marks"):
             if key in view and type(view[key]) is not bool:
                 raise InputError("프로젝트의 표시 방식을 확인하세요")
-        return cls(path, role, mode, stamp, identity, digest, options, view)
+        saved = item.get("measurements", [])
+        cloud = role == "result" or (role == "external" and path.suffix.lower() in (".las", ".laz"))
+        if not isinstance(saved, list) or (saved and not cloud):
+            raise InputError("점군에 연결된 측정 기록을 확인하세요")
+        return cls(path, role, mode, stamp, identity, digest, options, view, [Record.decode(m) for m in saved])
 
 
 @dataclass
