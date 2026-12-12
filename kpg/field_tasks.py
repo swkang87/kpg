@@ -81,10 +81,11 @@ TASKS = {
             "encoding": Option("저장 형식", "laz", choices=(("laz", "LAZ (압축)"), ("las", "LAS"))),
         }),
     "cloud-classify": Task(
-        "점군 자동 분류 후보표", "분류 0·1에서 지면, 건물, 식생, 차량 후보를 찾습니다. "
+        "점군 자동 분류 후보표", "분류 0·1에서 지면, 건물, 식생, 차량, 전선 후보를 찾습니다. 외부 예측·학습표로 대조할 수 있습니다. "
         "승인표를 생략하면 검토 자료만 저장합니다. 분류를 개별 수정하려면 점군 편집 및 분류를 여세요.",
         "cloud_classify", (Source("source", "점군", "LAS · LAZ (*.las *.laz)"),
-                           Source("review", "승인표 (선택)", "승인표 (*.csv)", optional=True)),
+                           Source("review", "승인표 (선택)", "승인표 (*.csv)", optional=True),
+                           Source("predictions", "외부 분류·학습표 (선택)", "분류표 (*.csv)", optional=True)),
         {
             "cell": Option("격자 간격 (m)", 0.5, 0.05, 5),
             "terrain_radius": Option("지면 추정 반경 (m)", 6., 0.5, 50),
@@ -92,6 +93,18 @@ TASKS = {
             "building_height": Option("건물 최소 높이 (m)", 2.5, 1, 100),
             "tree_height": Option("식생 최소 높이 (m)", 2., 0.5, 100),
             "green": Option("녹색 우세 기준", 0.08, 0.01, 1),
+        }),
+    "photo-quality": Task(
+        "사진 품질 자동 점검", "폴더 바로 아래의 JPG·JPEG를 분석합니다. 흐림과 흔들림, 노출, 중복과 유사 사진을 "
+        "검토할 수 있습니다. 원본을 변경하거나 처리 대상에서 자동 제외하지 않습니다.",
+        "photo_quality", (Source("source", "원본 사진 폴더"),),
+        {
+            "focus": Option("최소 선명도 (라플라시안 분산)", 40., 0., 1000000),
+            "motion": Option("흔들림 검토 방향 비율", 5., 1.1, 1000),
+            "dark": Option("최소 평균 밝기 (0~255)", 45., 0., 254),
+            "bright": Option("최대 평균 밝기 (0~255)", 210., 1., 255),
+            "clip": Option("암부·명부 포화 검토 비율 (%)", 20., 0.01, 100),
+            "similar": Option("유사 사진 최대 해시 차이 (비트)", 6, 0, 16),
         }),
     "coverage": Task(
         "사진측량 정밀 검수", "ODX 처리 폴더에서 정렬 누락, 촬영 범위 추정과 점군 밀도를 함께 확인합니다. "
@@ -101,6 +114,14 @@ TASKS = {
             "cell": Option("검수 격자 한 변 (m)", 2., 0.1, 100),
             "min_views": Option("최소 중복 사진 수", 3, 1, 100),
             "min_density": Option("최소 점군 밀도 (점/㎡)", 20., 0, 1000000),
+        }),
+    "camera-audit": Task(
+        "카메라 보정 검수", "ODX 처리 폴더에서 사진별 초기 위치와 정렬 위치 차이, 연결점 재투영 잔차를 확인합니다. "
+        "허용값은 검토 후보 표시용으로만 사용하며 독립 검사점의 측량 정확도와 구분합니다.",
+        "camera_audit", (Source("source", "ODX 처리 폴더"),),
+        {
+            "position": Option("위치 차이 검토 기준 (m)", None, 0.000001, 100000),
+            "residual": Option("재투영 잔차 검토 기준 (px)", 2., 0.001, 10000),
         }),
     "quality-report": Task(
         "기준점과 검사점 품질보고서", "검증한 odx-report 폴더를 선택하세요. 원래 ODX 처리 폴더를 함께 지정하면 "
@@ -118,6 +139,39 @@ TASKS = {
                          Source("plan", "편집 지시서 또는 기록", "지형 편집 (*.json)"),
                          Source("reference", "계획고 (선택)", "표고 GeoTIFF (*.tif *.tiff)", optional=True)),
         {"step": Option("단면 간격 (m, 선택)", None, 0.001, 10000)}),
+    "tin": Task(
+        "제약 삼각망과 절점 편집", "동·북·표고 측점 CSV 또는 표고 GeoTIFF에서 TIN을 만듭니다. "
+        "브레이크라인과 절점 편집을 JSON으로 지정합니다. 미터 좌표계와 표고 기준, 최대 변 길이를 확인하세요.",
+        "tin", (Source("source", "표고 측점 또는 격자", "측점 CSV 또는 지형 (*.csv *.tif *.tiff)"),
+                Source("plan", "편집 지시 또는 surface.json (선택)", "편집 지시 (*.json)", optional=True),
+                Source("checks", "검증용 독립 측점 (선택)", "검증점 (*.csv)", optional=True)),
+        {
+            "epsg": Option("미터 투영 EPSG 번호", 5187, 1, 999999, local=True),
+            "datum": Option("확인한 표고 기준명", "", local=True),
+            "max_edge": Option("최대 수평 변 길이 (m)", 10., .001, 100000),
+            "max_slope": Option("최대 경사각 (도)", 85., .001, 90),
+            "stride": Option("격자 표본 간격 (칸)", 1, 1, 1000),
+        }),
+    "landform": Task(
+        "지형 경사와 배수 분석", "표고 격자의 경사·방향·음영과 원지형 D8 배수 방향, 누적 면적, 함몰 깊이를 봅니다. "
+        "결측에 닿는 곳은 함몰 계산에서 열린 경계로 봅니다. 실제 침수나 배수시설을 예측하지 않습니다.",
+        "landform", (Source("source", "표고 GeoTIFF", "표고 GeoTIFF (*.tif *.tiff)"),),
+        {
+            "azimuth": Option("광원 방위각 (도)", 315., 0, 360),
+            "altitude": Option("광원 고도각 (도)", 45., 0, 90),
+        }),
+    "elevation-change": Task(
+        "시기별 지형 변화", "촬영 순서대로 두 시기 또는 세 시기의 표고 격자를 비교합니다. 날짜는 쉼표로 구분하세요. "
+        "이후 표고에서 이전 표고를 뺍니다. 수직 기준과 정합, 지표 상태를 먼저 확인하세요.",
+        "elevation_change", (Source("source", "첫 시기 표고", "표고 GeoTIFF (*.tif *.tiff)"),
+                             Source("middle", "중간 시기 표고 (선택)", "표고 GeoTIFF (*.tif *.tiff)", optional=True),
+                             Source("reference", "마지막 시기 표고", "표고 GeoTIFF (*.tif *.tiff)")),
+        {
+            "dates": Option("촬영일 순서 (YYYY-MM-DD)", "", local=True),
+            "datum": Option("확인한 공통 표고 기준", "", local=True),
+            "threshold": Option("변화 검토 기준 (m)", 0.1, 0, 10000),
+            "min_area": Option("표시할 최소 구역 (㎡)", 1., 0, 1e12),
+        }),
     "earthwork": Task(
         "지형 간 토공량 비교", "기존 높이에서 설계 또는 이후 높이를 뺍니다. 양수는 절토, 음수는 성토입니다. "
         "양쪽의 좌표계와 격자, 수직 기준을 먼저 확인하세요. 결측은 계산에서 제외합니다.",
@@ -242,7 +296,8 @@ def add_commands(commands):
         cmd.add_argument("--preset", type=Path, help="이 작업에서 저장한 settings.json")
         for key, spec in task.options.items():
             cmd.add_argument("--" + key.replace("_", "-"), type=spec.kind, default=None,
-                             choices=list(dict(spec.choices)) or None, required=spec.local, help=spec.label)
+                             choices=list(dict(spec.choices)) or None, required=spec.local,
+                             help=spec.label.replace("%", "%%"))
 
 
 def run_command(args):

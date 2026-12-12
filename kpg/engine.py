@@ -16,6 +16,7 @@ from . import __version__
 from .config import InputError, boolean, choice, decoded, number
 from .dji_meta import photo_data
 from .photo_identity import check_file, check_names, validate_identity, validate_names
+from .process_monitor import Monitor, diagnosis
 from .report import sha256
 from .verify_ab import INPUT_FILES, check_gcp_run, check_inside, check_selection, read_project
 
@@ -281,7 +282,7 @@ def _check_products(project, cancel):
 
 def process(photos: Path, output: Path, *, quality="high", verified: Path | None = None,
             side="A", log=print, cancel=None, expected_photos=None, expected_identity=None,
-            ground=True, resolution=5.0, concurrency=4) -> Path:
+            ground=True, resolution=5.0, concurrency=4, progress=None) -> Path:
     """성공하면 새 프로젝트 경로를 준다. 실패·중단 시 실행 기록을 보존한다."""
     _check_cancel(cancel)
     validate_options(quality, ground, resolution, concurrency)
@@ -327,6 +328,8 @@ def process(photos: Path, output: Path, *, quality="high", verified: Path | None
     project = Path(tempfile.mkdtemp(prefix=f"{now:%Y%m%dT%H%M%SZ}-{mode}-", dir=output))
     info = dict(status="running", mode=mode, photos=len(sources), image=IMAGE, kpg_version=__version__, **options,
                 started=now.isoformat(), source=str(photos), verified=str(verified.resolve()) if verified else None)
+    monitor = Monitor(started, progress)
+    info["stages"] = monitor.rows
 
     def save():
         temp = project / "process.json.tmp"
@@ -337,6 +340,8 @@ def process(photos: Path, output: Path, *, quality="high", verified: Path | None
         def emit(message):
             print(message, file=stream, flush=True)
             log(message)
+            if monitor.observe(message):
+                save()
 
         save()
         try:
@@ -359,8 +364,12 @@ def process(photos: Path, output: Path, *, quality="high", verified: Path | None
             info.update(status="cancelled" if isinstance(exc, (Cancelled, KeyboardInterrupt)) else "failed",
                         error=str(exc))
             emit(f"중단: {exc}" if info["status"] == "cancelled" else f"오류: {exc}")
+            if info["status"] == "failed":
+                info["suggestion"] = diagnosis(exc, monitor.tail)
+                emit("우선 점검  " + info["suggestion"])
             raise
         finally:
             info["duration_s"] = round(time.monotonic() - started, 3)
+            monitor.finish(info["duration_s"])
             save()
     return project

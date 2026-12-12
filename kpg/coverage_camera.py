@@ -90,7 +90,7 @@ def _lens(camera):
     return width/(2*size), height/(2*size), fx, fy, cx, cy, k1, k2, k3, p1, p2, limit
 
 
-def _in_image(points, origin, R, lens):
+def project_normalized(points, origin, R, lens):
     """영상 중심에서 긴 변으로 정규화한 OpenSfM brown/perspective 순방향 투영."""
     w, h, fx, fy, cx, cy, k1, k2, k3, p1, p2, limit = lens
     x, y, z = ((points - origin) @ R.T).T
@@ -102,10 +102,15 @@ def _in_image(points, origin, R, lens):
     radial = 1 + r*(k1 + r*(k2 + r*k3))
     u = fx*(x*radial + 2*p1*x*y + p2*(r + 2*x*x)) + cx
     v = fy*(y*radial + 2*p2*x*y + p1*(r + 2*y*y)) + cy
-    return front & (r < limit) & (np.abs(u) <= w) & (np.abs(v) <= h)
+    return u, v, front & (r < limit)
 
 
-def _record(source, warnings):
+def _in_image(points, origin, R, lens):
+    u, v, front = project_normalized(points, origin, R, lens)
+    return front & (np.abs(u) <= lens[0]) & (np.abs(v) <= lens[1])
+
+
+def _record(source, warnings, *, keep_points=False):
     top = source / "opensfm/reconstruction.topocentric.json"
     plain = source / "opensfm/reconstruction.json"
     path = top if top.exists() else plain
@@ -117,7 +122,8 @@ def _record(source, warnings):
         raise InputError("정렬 묶음이 하나인 OpenSfM 재구성 결과가 필요합니다")
     part = parts[0]
     del parts
-    part.pop("points", None)
+    if not keep_points:
+        part.pop("points", None)
     shots = part["shots"]
     for name in shots:
         _name(name)

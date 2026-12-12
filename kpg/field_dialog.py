@@ -73,7 +73,8 @@ class Settings(QDialog):
                 if option.default is None:
                     control.setPlaceholderText("선택")
                 elif option.local:
-                    control.setPlaceholderText("두 표고 자료에서 같은지 확인 후 직접 입력")
+                    control.setPlaceholderText({"dates": "예) 2026-03-01, 2026-06-15", "epsg": "예) 5187"}.get(
+                        key, "공통 표고 기준을 확인한 후 직접 입력"))
                 else:
                     control.setText(str(option.default))
                 if option.kind is not str:
@@ -181,7 +182,7 @@ def summary_line(folder):
     if record.exists():
         data = json.loads(record.read_text(encoding="utf-8"))
         stats = data["summary"]
-        if data["command"] in ("field-compare", "cloud-tiles", "coverage", "cloud-classify", "surface-edit"):
+        if "assessment" in stats and data["command"] != "cad-sheets":
             return stats["assessment"]
         if data["command"] == "cad-sheets":
             return (f"횡단 {stats['drawn']}/{stats['stations']}개   ·   실측 대조 {stats['compared']}/{stats['measured']}점"
@@ -232,6 +233,8 @@ class Results(QDialog):
         self.message = label("파일을 두 번 클릭하면 연결된 프로그램에서 엽니다.", "muted")
         row = QHBoxLayout()
         row.addWidget(self.message, 1)
+        if (folder / "tin.png").is_file() and (folder / "nodes.csv").is_file():
+            row.addWidget(button("삼각망 편집", "vector-triangle", self._tin))
         if (folder / "dtm.tif").is_file() and not (folder / "dtm.tif").is_symlink():
             row.addWidget(button("DTM 편집과 단면", "terrain", self._surface))
         row.addWidget(button("납품 ZIP", "archive-outline", self._delivery))
@@ -251,6 +254,12 @@ class Results(QDialog):
         first = record["summary"].get("preview")
         self.files.addItems(sorted(files, key=lambda s: (s != first, not s.endswith(".png"), s)))
         self.files.setCurrentRow(0)
+
+    def _tin(self):
+        from .tin_dialog import launch
+        folder = launch(self, self.folder)
+        if folder:
+            Results(self, TASKS["tin"].title, folder).open()
 
     def _surface(self):
         from .surface_dialog import launch
@@ -297,8 +306,15 @@ class Results(QDialog):
 def run_dialog(window, command):
     if window.job:
         return
-    cloud = window.data.cloud_file if command in ("terrain", "cloud-tiles", "cloud-classify") and window.data else None
-    dialog = Settings(window, command, cloud)
+    initial = None
+    data = window.data
+    if data and command in ("terrain", "cloud-tiles", "cloud-classify"):
+        initial = data.cloud_file
+    elif data and command == "photo-quality" and data.photos:
+        initial = data.photos[0].path.parent
+    elif data and command == "camera-audit" and data.info:
+        initial = data.path
+    dialog = Settings(window, command, initial)
     result = dialog.exec()
     dialog.deleteLater()
     if not result:

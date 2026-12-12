@@ -13,17 +13,20 @@ from PIL import Image, ImageDraw, ImageFont
 from scipy import ndimage
 
 from .cad_preview import _korean_font
-from .cloud_edit import CHUNK, CODES, MAX_POINTS, Editor, Rules, _check, _contains, _surface
+from .cloud_classify_geometry import footprints, wires
+from .cloud_classify_model import CONFLICT, ModelCheck, combine, read_table, write_table
+from .cloud_edit import CHUNK, CODES as BASE_CODES, MAX_POINTS, Editor, Rules, _check, _contains, _surface
 from .cloud_index import open_index
 from .config import InputError, decoded
 from .measure_source import check_index
 from .report import write_csv
 
 
-KINDS = {"ground": "지면", "building": "건물", "tree": "높은 식생", "vehicle": "차량"}
+CODES = {**BASE_CODES, "wire": 14}
+KINDS = {"ground": "지면", "building": "건물", "tree": "높은 식생", "vehicle": "차량", "wire": "전선 추정"}
 EVIDENCE = {2: "지면 근접·주변 지지", 6: "높은 평탄면·면적", 5: "거친 수관·녹색 또는 큰 높이 변화",
-            64: "낮은 평탄면·차량 크기"}
-COLORS = {2: "#dbb180", 5: "#28b67e", 6: "#e0887b", 64: "#60e7f4", 0: "#778391", 255: "#374756"}
+            64: "낮은 평탄면·차량 크기", 14: "가는 공중선·아래 지면 관측·처짐 적합"}
+COLORS = {2: "#dbb180", 5: "#28b67e", 6: "#e0887b", 14: "#f1a4ff", 64: "#60e7f4", 0: "#778391", 255: "#374756"}
 PROTECTED = 255
 FIELDS = ("kind", "label", "points", "suggested", "apply_code", "source_sha256", "proposal_sha256")
 
@@ -39,7 +42,7 @@ def _settings(rules, green):
                          "건물 높이 1~100 m, 식생 높이 0.5~100 m를 확인하세요")
     if rules.ground_tol >= min(rules.vehicle_low, rules.tree_height):
         raise InputError("지면 허용차는 차량과 식생의 최소 높이보다 작아야 합니다")
-    return dict(algorithm=1, green=float(green), rules={k: float(v) for k, v in asdict(rules).items()
+    return dict(algorithm=2, green=float(green), rules={k: float(v) for k, v in asdict(rules).items()
                                                      if k not in ("noise_radius", "min_neighbors")})
 
 
@@ -63,7 +66,7 @@ def _withheld(index, ids, cancel):
     return result
 
 
-def _objects(surface, rules, kind):
+def _objects(surface, rules, kind, cancel):
     """인접 수평 칸의 면적과 형태를 쓴다. 같은 칸에 있는 아래쪽 점을 같이 바꾸지 않는다."""
     ij, relative, support, top, _ = surface
     minimum = {"building": rules.building_height, "tree": rules.tree_height, "vehicle": rules.vehicle_low}[kind]
@@ -74,6 +77,8 @@ def _objects(surface, rules, kind):
     useful = raised & (support >= 5)
     if kind == "tree":
         useful &= spread > rules.roughness
+        # 높이가 불규칙해도 폭이 없는 전선·난간은 수관 근거로 삼지 않는다.
+        useful &= ndimage.binary_opening(raised, structure=np.ones((2, 2)))
     else:
         # 경계값 부근은 확정하지 않는다. 얇은 난간이나 전선도 제외한다.
         useful &= spread <= .8*rules.roughness
@@ -83,17 +88,13 @@ def _objects(surface, rules, kind):
     labels, n = ndimage.label(useful)
     size = np.bincount(labels.ravel(), minlength=n+1)
     area = size * rules.cell**2
-    if kind == "vehicle":
-        keep = (area >= rules.vehicle_area_min) & (area <= rules.vehicle_area_max)
-        # 면적만 맞는 정사각형·긴 울타리와 듬성듬성한 띠는 보류한다.
-        for i, region in enumerate(ndimage.find_objects(labels), 1):
-            if keep[i]:
-                w, h = (v.stop-v.start for v in region)
-                keep[i] = 1.2 <= max(w, h)/min(w, h) <= 4.5 and size[i] >= .5*w*h
-    elif kind == "building":
-        keep = area >= rules.building_area
-    else:
+    if kind == "tree":
         keep = size >= 3
+    else:
+        vehicle = kind == "vehicle"
+        keep = ((area >= rules.vehicle_area_min) & (area <= rules.vehicle_area_max)
+                if vehicle else area >= rules.building_area)
+        footprints(labels, keep, rules.cell, vehicle, cancel)
     keep[0] = False
     ok = keep[labels[ij]] & (relative >= minimum)
     if kind != "tree":
@@ -101,9 +102,9 @@ def _objects(surface, rules, kind):
     return ok, spread[ij]
 
 
-def _infer(xyz, rgb, rules, green, cancel):
+def _infer(xyz, rgb, rules, green, cancel, features):
     surface = _surface(xyz, rules, cancel)
-    ij, dz, support, _, floor = surface
+    ij, dz, support, top, floor = surface
     dominance = np.full(len(xyz), np.nan, np.float32)
     if rgb is not None:
         r, g, b = rgb.T.astype(np.float32)
@@ -112,11 +113,16 @@ def _infer(xyz, rgb, rules, green, cancel):
     leafy = dominance >= green
     base = (abs(dz) <= rules.ground_tol) & (support[ij] >= 5)
     base &= abs(xyz[:, 2] - floor[ij]) <= rules.ground_tol
+    # 높은 구조물 밑에서 지면 부근 관측이 한두 칸뿐인 경우를 보류한다.
+    observed = np.zeros_like(support)
+    observed[ij[0][base], ij[1][base]] = 1
+    neighbors = ndimage.convolve(observed, np.ones((3, 3)), mode="constant")[ij]
+    base &= neighbors >= 3
     codes = np.where(base & ~leafy, CODES["ground"], 0).astype(np.uint8)
     conflict = np.zeros(len(xyz), dtype=bool)
     for kind in ("building", "vehicle", "tree"):
         _check(cancel)
-        use, spread = _objects(surface, rules, kind)
+        use, spread = _objects(surface, rules, kind, cancel)
         if kind == "tree":
             # 색 정보가 없거나 갈색 수관인 경우 더 큰 높이 변화가 있어야 한다.
             use &= leafy | (spread > 1.5*rules.roughness)
@@ -125,7 +131,20 @@ def _infer(xyz, rgb, rules, green, cancel):
         conflict |= use & (codes != 0)
         codes[use] = CODES[kind]
     codes[conflict] = 0
-    return codes, dz, dominance
+    line = wires(surface, xyz, leafy, rules, cancel)
+    # 면 형상과 동시에 잡힌 교차부는 두 분류 중 어느 쪽도 우선하지 않는다.
+    codes[line] = np.where((codes[line] == 0) & ~conflict[line], CODES["wire"], 0)
+    vectors = None
+    if features:
+        upper = np.where(top >= rules.vehicle_low, top, np.nan)
+        high = ndimage.maximum_filter(np.where(np.isnan(upper), -np.inf, upper), size=3)
+        low = ndimage.minimum_filter(np.where(np.isnan(upper), np.inf, upper), size=3)
+        spread = np.maximum(0, high[ij] - low[ij])
+        density = ndimage.convolve(np.isfinite(upper).astype("u1"), np.ones((3, 3)), mode="constant")[ij]
+        vectors = np.column_stack((dz / 2., top[ij]-dz, spread, density/3., neighbors/3.,
+                                   np.nan_to_num(dominance)*2, np.isfinite(dominance)))
+        vectors = np.round(np.clip(vectors, -20, 20), 3).astype(np.float32)
+    return codes, dz, dominance, vectors
 
 
 @dataclass(frozen=True, eq=False)
@@ -139,9 +158,17 @@ class Review:
     dominance: np.ndarray
     condition: dict
     _history: tuple
+    model: ModelCheck | None = None
 
     def counts(self):
         return {key: int(np.count_nonzero(self.codes == CODES[key])) for key in KINDS}
+
+    def conflicts(self, ids):
+        """현재 화면 표본 중 모델과 형상이 달라 자동 적용에서 뺀 점."""
+        if self.model is None:
+            return np.zeros(len(ids), bool)
+        pos = np.minimum(np.searchsorted(self.ids, ids), len(self.ids)-1)
+        return (self.ids[pos] == ids) & (self.model.outcome[pos] == CONFLICT)
 
     def colors(self, ids):
         """현재 화면 표본에 해당하는 미적용 후보의 추천 번호. 나머지는 0이다."""
@@ -180,7 +207,7 @@ class Review:
                 raise InputError("편집 이력이 바뀌었습니다. 후보를 다시 분석하세요")
 
 
-def propose(editor, rules, green, cancel):
+def propose(editor, rules=Rules(), green=.08, cancel=None, *, predictions=None):
     check_index(editor.index, cancel)
     settings = _settings(rules, green)
     if editor._bounds is None:
@@ -210,30 +237,46 @@ def propose(editor, rules, green, cancel):
     tags = np.full(len(ids), PROTECTED, np.uint8)
     dz = np.full(len(ids), np.nan)
     color = np.full(len(ids), np.nan, np.float32)
-    if (scope & ~locked).any():
-        tags[context], dz[context], color[context] = _infer(
-            xyz[context], rgb[context] if rgb is not None else None, rules, green, cancel)
+    model = features = None
+    table = read_table(predictions, editor.index, {CODES[k] for k in KINDS}, cancel) if predictions else None
+    training = table is not None and table.training
+    if (scope & ~locked).any() or (training and context.any()):
+        tags[context], dz[context], color[context], vectors = _infer(
+            xyz[context], rgb[context] if rgb is not None else None, rules, green, cancel, training)
     tags[locked] = PROTECTED
     check_index(editor.index, cancel)
     data = [v[scope] for v in (ids, orig, xyz, tags, dz, color)]
+    if training:
+        if not context.any():
+            raise InputError("학습 예시를 분석할 수 있는 관측점이 없습니다")
+        features = np.full((len(data[0]), vectors.shape[1]), np.nan, np.float32)
+        features[context[scope]] = vectors[scope[context]]
+    if table:
+        model = combine(table, data[0], data[3], features, cancel)
+        settings["model"] = model.summary
+        check_index(editor.index, cancel)
     for v in data:
         v.flags.writeable = False
     recipe = dict(kind="automatic", settings=settings, within=editor._condition, filters=editor._filters())
-    return Review(editor, *data, recipe, tuple(editor._undo))
+    return Review(editor, *data, recipe, tuple(editor._undo), model)
 
 
-def _rows(review, digest):
-    h = sha256(json.dumps(review.condition["settings"], sort_keys=True, allow_nan=False).encode("utf-8"))
+def _rows(review, digest, *, legacy=False):
+    settings = review.condition["settings"]
+    if legacy:
+        settings = dict(settings, algorithm=1)
+    h = sha256(json.dumps(settings, sort_keys=True, allow_nan=False).encode("utf-8"))
     h.update(review.ids.astype("<u8", copy=False).tobytes())
     h.update(review.codes.tobytes())
     names = {**KINDS, "held": "보류", "protected": "기존 분류·편집·제외점 보호"}
     counts = dict(review.counts(), held=int(np.sum(review.codes == 0)),
                   protected=int(np.sum(review.codes == PROTECTED)))
     return [dict(kind=k, label=names[k], points=n, suggested=CODES.get(k, ""), apply_code="",
-                 source_sha256=digest, proposal_sha256=h.hexdigest()) for k, n in counts.items()]
+                 source_sha256=digest, proposal_sha256=h.hexdigest()) for k, n in counts.items()
+            if not legacy or k != "wire"]
 
 
-def _decisions(path, rows, maximum):
+def _decisions(path, rows, maximum, legacy=None):
     if not path.is_file() or path.is_symlink() or path.stat().st_size > 64*1024:
         raise InputError("64 KB 이하인 승인표 CSV 사본을 선택하세요")
     try:
@@ -243,6 +286,9 @@ def _decisions(path, rows, maximum):
         actual = list(reader)
     except csv.Error as exc:
         raise InputError("승인표 CSV 형식이 올바르지 않습니다") from exc
+    # 15차 표는 새 계산과 원본 점 번호·추천 분류가 한 점도 다르지 않을 때만 허용한다.
+    if legacy and len(actual) == len(legacy):
+        rows = legacy
     expected = {r["kind"]: r for r in rows}
     approved = {}
     for row in actual:
@@ -300,29 +346,34 @@ def _preview(path, review, rows):
     x, y = np.rint((xy-low-.5*extent)*factor + (406, 325)).astype(int).T
     raster = np.full((652, 814, 3), [18, 31, 42], dtype=np.uint8)
     size = max(2, min(7, int(.65 * np.sqrt(np.prod(extent * factor) / len(xy)))))
-    for code in (PROTECTED, 0, 2, 5, 6, 64):
-        mask = review.codes == code
+    layers = [(review.codes == code, COLORS[code]) for code in (PROTECTED, 0, 2, 5, 6, 64, 14)]
+    if review.model:
+        layers.append((review.model.outcome == CONFLICT, "#ff832b"))
+    for mask, color in layers:
         row, col = 650-y[mask], x[mask]
         for i in range(size):
             for j in range(size):
                 rr = np.clip(row+i-size//2, 0, 651)
                 cc = np.clip(col+j-size//2, 0, 813)
-                raster[rr, cc] = tuple(bytes.fromhex(COLORS[code][1:]))
+                raster[rr, cc] = tuple(bytes.fromhex(color[1:]))
     canvas.paste(Image.fromarray(raster), (40, 151))
     draw.text((896, 159), "분류별 검토 대상", fill=ink, font=font)
     for n, row in enumerate(rows):
-        y = 226+n*66
+        y = 219+n*57
         code = CODES.get(row["kind"], PROTECTED if row["kind"] == "protected" else 0)
         draw.rectangle((897, y+5, 916, y+24), fill=COLORS[code])
         name = row["label"] if code != PROTECTED else "보호"
         draw.text((932, y), name, fill=ink, font=font)
         draw.text((1216, y+4), f"{row['points']:,}점", font=font, anchor="rt", fill=ink)
-    draw.multiline_text((896, 657), "검토 전 추정 결과입니다.\n현장 사진과 원본 점군을 대조하고\n승인할 분류만 선택하세요.",
+    note = ("검토 전 추정 결과입니다." if review.model is None else
+            f"주황색 · 불일치 {review.model.summary['conflicts']:,}점 보류")
+    draw.multiline_text((896, 657), note + "\n현장 사진과 원본 점군을 대조하고\n승인할 분류만 선택하세요.",
                         font=font, fill="#a03c1e", spacing=12)
     canvas.save(path)
 
 
-def build(source: Path, folder: Path, *, review: Path | None = None, green=.08, cancel=None, **options):
+def build(source: Path, folder: Path, *, review: Path | None = None, predictions: Path | None = None,
+          green=.08, cancel=None, **options):
     """첫 실행은 읽기 전용이다. 승인표가 있으면 같은 후보를 다시 만든 뒤 승인한 종류만 사본에 쓴다."""
     _check(cancel)
     if not folder.is_dir() or folder.is_symlink() or any(folder.iterdir()):
@@ -339,17 +390,21 @@ def build(source: Path, folder: Path, *, review: Path | None = None, green=.08, 
         raise InputError("LAS/LAZ 머리글을 확인하세요") from exc
     idx = open_index(source, memory_limit=MAX_POINTS, cancel=cancel)
     editor = Editor(idx)
-    result = editor.propose(rules, green=green, cancel=cancel)
+    result = editor.propose(rules, green=green, cancel=cancel, predictions=predictions)
     digest = idx.source_hash.get(idx.path, cancel)
     rows = _rows(result, digest)
-    approved = _decisions(review, rows, editor.max_class) if review else {}
     counts = result.counts()
+    legacy = _rows(result, digest, legacy=True) if review and not predictions and not counts["wire"] else None
+    approved = _decisions(review, rows, editor.max_class, legacy) if review else {}
     stats = dict(points=len(result.ids), candidates=sum(counts.values()), counts=counts, held=rows[-2]["points"],
                  protected=rows[-1]["points"], preview="candidates.png", crs=idx.crs, max_class=editor.max_class,
                  source_sha256=digest, proposal_sha256=rows[0]["proposal_sha256"],
                  applied=0, approved=approved, settings=result.condition["settings"])
     write_csv(folder / "candidate_counts.csv", FIELDS, rows)
     _write_candidates(folder, result, cancel)
+    if result.model:
+        stats["model"] = result.model.summary
+        write_table(folder, result.ids, result.model, cancel)
     _check(cancel)
     _preview(folder / stats["preview"], result, rows)
     if approved:
@@ -366,6 +421,8 @@ def build(source: Path, folder: Path, *, review: Path | None = None, green=.08, 
         write_csv(folder / "approved.csv", FIELDS,
                   [dict(row, apply_code=approved.get(row["kind"], "")) for row in rows])
     summary = f"후보 {stats['candidates']:,}점 · 보류 {stats['held']:,}점 · 보호 {stats['protected']:,}점"
+    if result.model:
+        summary += f" · 모델 불일치 {result.model.summary['conflicts']:,}점"
     stats["assessment"] = summary + (f" · 사본 반영 {stats['applied']:,}점" if approved else " · 검토 대기")
     check_index(idx, cancel)
     return stats

@@ -15,6 +15,15 @@
 
 | 작업 | 일반에 포함 | 전체에서 추가 |
 |---|---|---|
+| 사진 품질 | 사진 원본과 파일명을 뺀 요약 PNG | 없음 |
+| 카메라 보정 | 보정 검수 PNG와 카메라 모델 CSV | 없음 |
+| 점군 타일 | 배치도 PNG와 타일 목록 CSV | LAS 또는 LAZ 타일 |
+| 사진측량 정밀 검수 | 중복·밀도·취약 구역 PNG와 구역 CSV | 검수 GeoTIFF |
+| 자동 분류 후보 | 후보 PNG와 개수 CSV | 승인한 경우 edited.laz |
+| 지형 편집 | 평면도·차이도와 편집 도형, 단면 PNG·CSV·DXF | 편집 표고와 차이 GeoTIFF |
+| 제약 삼각망 | PNG, 3DFACE DXF, LandXML, 집계 검산표 | 없음 |
+| 경사와 배수 | 전체 지도, 개별 지도 6개와 요약 CSV | 수치 GeoTIFF 6개 |
+| 시기별 지형 변화 | 변화 PNG, 기간·구역 CSV와 계산서 XLSX | 차이와 구역 GeoTIFF, 3시기 사용 시 두 구간의 차이도 |
 | 점군 편집 | 없음 | 편집 사본 edited.las 또는 edited.laz |
 | 지형 모델 | DSM·DTM·경사·음영 PNG, 등고선·TIN DXF, LandXML | 네 종류의 GeoTIFF |
 | 품질 검토 | 품질 PNG, 점별 검토·외부 대조 CSV, 로그 노출 위험이 없는 품질 PDF | 없음 |

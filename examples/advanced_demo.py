@@ -32,7 +32,7 @@ def _ground(path, z):
         ds.update_tags(vertical_datum="합성 기준 Z")
 
 
-def _scene(root):
+def _scene(root, *, wire=False):
     # 중앙 자오선과 적도에서 시작하는 64 m × 48 m 가상 부지다.
     row, col = np.indices((384, 512))
     x, y = (col+.5)/8, (row+.5)/8
@@ -56,10 +56,18 @@ def _scene(root):
     las.header.add_crs(CRS.from_epsg(32652))
     las.header.scales = np.full(3, .001)
     las.header.offsets = np.array([499968., 0., 0.])
-    las.x, las.y, las.z = x[use]+499968, y[use], z[use]
+    east, north, height, colors = x[use], y[use], z[use], rgb[use]
+    if wire:
+        # 도로 위 56 m에 걸쳐 처진 공중선을 가상 점군에만 449점 덧붙인다.
+        u = np.arange(4., 60.01, .125)
+        east = np.r_[east, u]
+        north = np.r_[north, np.full_like(u, 24.)]
+        height = np.r_[height, 16.5 + .004*(u - 32)**2]
+        colors = np.vstack((colors, np.tile([70, 77, 86], (len(u), 1))))
+    las.x, las.y, las.z = east+499968, north, height
     las.classification[:] = 1
     las.return_number[:] = las.number_of_returns[:] = 1
-    las.red, las.green, las.blue = rgb[use].astype("uint16").T * 257
+    las.red, las.green, las.blue = colors.astype("uint16").T * 257
     (root/CLOUD).parent.mkdir(parents=True)
     las.write(root/CLOUD)
     (root/ORTHO).parent.mkdir(parents=True)
@@ -94,11 +102,11 @@ def _photos(root, rgb):
         dict(message="Cannot align 연습_09.jpg (synthetic exercise)", type="warning")])]))
 
 
-def generate(dest):
+def generate(dest, *, wire=False):
     dest = Path(dest)
     dest.mkdir(parents=True, exist_ok=False)
     project = dest/"모의 ODX"
-    _photos(project, _scene(project))
+    _photos(project, _scene(project, wire=wire))
     y, x = np.indices((96, 128))
     x, y = x*.5+.25, 47.75-y*.5
     z = _surface(x, y)

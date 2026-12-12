@@ -60,3 +60,32 @@ def test_panel_class_preview_restrict_change_and_undo(app, tmp_path, monkeypatch
     assert not dialog.review_panel.isVisible() and dialog.review is None
     dialog.reject()
     assert not errors
+
+
+def test_wire_preview_external_conflicts_and_manual_undo(app, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QFileDialog
+    from test_cloud_classify21 import line_scene, table
+
+    source, n = line_scene(tmp_path / "모의 전선.laz")
+    csv = table(tmp_path / "예측.csv", source, [(61*65+1, 5, .92)])
+    dialog = EditDialog(None, source)
+    dialog.show()
+    wait(dialog)
+    options = AutoSettings(dialog, dialog.rules, dialog.green)
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: (str(csv), ""))
+    options.browse()
+    assert options.predictions == csv
+    dialog.predictions = options.predictions
+    options.defaults()
+    assert options.predictions is None
+    dialog.auto.click()
+    wait(dialog)
+    assert "불일치 보류 1점" in dialog.remaining.text()
+    dialog.kinds["wire"].click()
+    wait(dialog)
+    assert len(dialog.editor.selected) == n-1 and dialog.code.currentData() == 14
+    dialog.classify.click()
+    assert dialog.editor.can_undo
+    dialog.undo.click()
+    assert dialog.review is None and dialog.editor.can_redo
+    dialog.reject()

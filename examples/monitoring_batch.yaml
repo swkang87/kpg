@@ -1,0 +1,43 @@
+# examples.monitoring_demo가 생성한 모의 자료 전용 예시입니다.
+format: KPG-batch-plan-1
+jobs:
+  - name: 사진 품질
+    command: photo-quality
+    inputs:
+      source: 화질 예제
+  - name: 카메라
+    command: camera-audit
+    inputs:
+      source: 모의 ODX
+    options:
+      position: 0.1
+      residual: 2
+  - name: 분류 검토
+    command: cloud-classify
+    inputs:
+      source: 모의 ODX/odm_georeferencing/odm_georeferenced_model.laz
+  - name: 삼각망
+    command: tin
+    inputs:
+      source: 표고 측점.csv
+      plan: 삼각망 편집.json
+      checks: 독립 검증점.csv
+    options:
+      epsg: 32652
+      datum: 합성 기준 Z
+      max_edge: 10
+  - name: 경사와 배수
+    command: landform
+    inputs:
+      source: 최종 지형.tif
+  - name: 시기별 변화
+    command: elevation-change
+    inputs:
+      source: 기존 지형.tif
+      middle: 중간 지형.tif
+      reference: 최종 지형.tif
+    options:
+      dates: "2026-03-01, 2026-06-01, 2026-09-01"
+      datum: 합성 기준 Z
+      threshold: 0.1
+      min_area: 4

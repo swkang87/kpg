@@ -300,10 +300,10 @@ class Editor:
         points = self._read(low, high, cancel, inside)
         return self._set(*points, dict(**recipe, **self._filters()), cancel)
 
-    def propose(self, rules=Rules(), *, green=.08, cancel=None):
-        """선택·상태·이력을 변경하지 않고 동시에 네 종류의 검토 후보를 구한다."""
+    def propose(self, rules=Rules(), *, green=.08, predictions=None, cancel=None):
+        """선택·상태·이력을 변경하지 않고 다섯 종류의 검토 후보를 구한다."""
         from .cloud_classify import propose
-        return propose(self, rules, green, cancel)
+        return propose(self, rules, green, cancel, predictions=predictions)
 
     def detect(self, kind, rules=Rules(), *, cancel=None):
         if kind not in CODES or not isinstance(rules, Rules):

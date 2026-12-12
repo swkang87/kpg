@@ -54,7 +54,7 @@ def test_distinct_groups_hold_color_withheld_and_no_mutation(tmp_path, monkeypat
     digest = sha256(e.index.path)
     r = e.propose()
     assert not e.can_undo and not len(e.selected)
-    assert r.counts() == dict(ground=4800-100-64-32-7, building=100, tree=64, vehicle=32)
+    assert r.counts() == dict(ground=4800-100-64-32-7, building=100, tree=64, vehicle=32, wire=0)
     assert r.codes[100] == r.codes[101] == 255 and r.codes[102] == 0
     assert np.count_nonzero(r.codes == 0) == 5
     assert r.select("building") == 100

@@ -139,11 +139,30 @@ def _input_files(command, key, path):
             for group in ("pointcloud", "centerline", "measured"):
                 if cfg.section(group).get("file"):
                     yield cfg.file(group, "file")
-        elif command == "earthwork" or (command == "surface-edit" and key != "plan"):
-            for ext in (".msk", ".aux.xml", ".ovr"):
-                side = Path(str(path) + ext)
+        elif command == "tin" and key == "plan" and path.name == "surface.json":
+            if read_record(path).get("format") == "KPG-surface-1":
+                record = verify_result(path.parent)
+                yield path.parent / "task.json"
+                for name in record["artifacts"]:
+                    if name != path.name:
+                        yield path.parent / name
+        elif (command in ("earthwork", "landform", "elevation-change") or
+              (command == "tin" and key == "source" and path.suffix.lower() in (".tif", ".tiff")) or
+              (command == "surface-edit" and key != "plan")):
+            # 월드 파일(.tfw 등)과 마스크 등 GDAL이 실제로 읽는 보조 파일도 재사용 조건에 넣는다.
+            import rasterio
+            with rasterio.Env(GTIFF_REPORT_COMPD_CS=True), rasterio.open(path, driver="GTiff") as src:
+                extras = {Path(f) for f in src.files}
+            extras.update(Path(str(path) + ext) for ext in (".msk", ".aux.xml", ".ovr"))
+            for side in sorted(extras - {path}):
                 if side.exists():
                     yield side
+    elif command == "photo-quality":
+        from .photo_quality import photo_files
+        yield from photo_files(path)
+    elif command == "camera-audit":
+        from .camera_audit import _inputs
+        yield from _inputs(path.resolve())
     elif command == "coverage":
         from .coverage import _inputs
         for item in _inputs(path.resolve()):

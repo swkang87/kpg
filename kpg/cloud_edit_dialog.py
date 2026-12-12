@@ -10,8 +10,8 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QF
                                QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSpinBox,
                                QVBoxLayout)
 
-from .cloud_classify import KINDS, _settings
-from .cloud_edit import CODES, Editor, Rules
+from .cloud_classify import CODES, KINDS, _settings
+from .cloud_edit import Editor, Rules
 from .cloud_view import CloudView, load_cloud
 from .config import InputError
 from .desktop_widgets import button, label, panel, rule
@@ -22,6 +22,7 @@ CLASSES = {
     3: ("낮은 식생", "#bdd888"), 4: ("중간 식생", "#78cd87"), 5: ("높은 식생", "#28b67e"),
     6: ("건물", "#e0887b"), 7: ("낮은 노이즈", "#ed78c4"), 9: ("수면", "#4babe0"),
     10: ("철도", "#9994eb"), 11: ("도로", "#8a9098"), 17: ("교량 상판", "#ca8aef"),
+    14: ("전선 추정", "#f1a4ff"),
     18: ("높은 노이즈", "#ee5d80"), 64: ("차량 (사용자 지정)", "#60e7f4"),
 }
 SELECTED = "#ffe474"
@@ -105,6 +106,8 @@ class PlanView(CloudView):
             proposal = self.preview.colors(batch.ids)
             suggested = proposal != 0
             colors[suggested] = self.palette32[proposal[suggested]]
+            if self.preview.model:
+                colors[self.preview.conflicts(batch.ids)] = QColor("#ff832b").rgba()
         colors[deleted] = QColor(DELETED).rgba()
         colors[selected] = QColor(SELECTED).rgba()
         self._colors = colors[visible]
@@ -229,7 +232,7 @@ def _scroll(content, width):
 class AutoSettings(QDialog):
     """한 번에 함께 적용할 후보 규칙을 점검한다. 기존 단일 형상 검색과 설정을 분리한다."""
 
-    def __init__(self, parent, rules, green):
+    def __init__(self, parent, rules, green, predictions=None):
         super().__init__(parent)
         self.setWindowTitle("자동 후보 조건")
         self.resize(420, 610)
@@ -255,6 +258,16 @@ class AutoSettings(QDialog):
             form.addRow(label(title), value)
             self.controls[key] = value
         column.addLayout(form)
+        column.addWidget(_note("전선은 높이 3 m, 길이 5 m 이상인 가는 공중선 중 아래 지면이 관측된 경우만 제안합니다."))
+        column.addWidget(_note("선택 사항 · 원본 점 번호가 있는 외부 예측 또는 학습 예시 CSV입니다. 강한 불일치만 추가로 보류합니다."))
+        self.file_note = _note("")
+        self.file_note.setTextFormat(Qt.TextFormat.PlainText)
+        column.addWidget(self.file_note)
+        self.set_predictions(predictions)
+        files = QHBoxLayout()
+        files.addWidget(button("분류·학습표 선택", "folder-open", self.browse))
+        files.addWidget(button("해제", "close", lambda: self.set_predictions(None)))
+        column.addLayout(files)
         column.addWidget(_note("녹색 우세 = (2G - R - B) / (R + G + B). RGB가 없으면 큰 높이 변화가 있는 수관만 제안합니다."))
         column.addWidget(_note("넓은 지붕, 교량, 적치물, 경사지와 그늘에서는 잘못 구분할 수 있습니다.", "soon"))
         box.addWidget(_scroll(pane, 390), 1)
@@ -265,7 +278,18 @@ class AutoSettings(QDialog):
         row.addWidget(button("조건 저장", "check", self.accept, "primary"))
         box.addLayout(row)
 
+    def set_predictions(self, path):
+        self.predictions = path
+        self.file_note.setText("사용 안 함" if path is None else path.name)
+        self.file_note.setToolTip(str(path) if path else "")
+
+    def browse(self):
+        path, _ = QFileDialog.getOpenFileName(self, "외부 예측 또는 학습 예시", "", "분류표 (*.csv)")
+        if path:
+            self.set_predictions(Path(path))
+
     def defaults(self):
+        self.set_predictions(None)
         for key, field in self.controls.items():
             field.setValue(getattr(Rules(), key, .08))
 
@@ -288,6 +312,7 @@ class EditDialog(QDialog):
         self.output = self.editor = self.job = None
         self.review = self.review_kind = None
         self.rules, self.green = Rules(), .08
+        self.predictions = None
         self.setWindowTitle("점군 편집  |  KPG")
         self.setWindowFlag(Qt.WindowType.WindowMaximizeButtonHint)
         self.resize(1240, 800)
@@ -580,7 +605,8 @@ class EditDialog(QDialog):
         self.search.setEnabled(not drawing and self.review is None)
         self.review_panel.setEnabled(not drawing)
         if self.review is None:
-            self.auto_scope.setText(f"선택 {n:,}점 중 미분류" if n else "표시한 미분류 전체 · 원본 보호")
+            scope = f"선택 {n:,}점 중 미분류" if n else "표시한 미분류 전체 · 원본 보호"
+            self.auto_scope.setText(scope + (" · 분류표 사용" if self.predictions else ""))
         else:
             self.auto_scope.setText("검토 중 · 적용한 점만 내보냅니다")
             for kind, item in self.kinds.items():
@@ -646,15 +672,18 @@ class EditDialog(QDialog):
                   lambda n: self.status(f"원본 {n:,}점을 선택했습니다."))
 
     def configure(self):
-        dialog = AutoSettings(self, self.rules, self.green)
+        dialog = AutoSettings(self, self.rules, self.green, self.predictions)
         if dialog.exec():
             self.rules, self.green = dialog.rules, dialog.green
+            self.predictions = dialog.predictions
+            self.refresh()
             self.status("새 조건으로 후보 분석을 실행하세요.")
         dialog.deleteLater()
 
     def analyze(self):
-        self._run("지면·건물·식생·차량 후보 분석 중",
-                  lambda job: self.editor.propose(self.rules, green=self.green, cancel=job.cancel),
+        self._run("지면·건물·식생·차량·전선 후보 분석 중",
+                  lambda job: self.editor.propose(self.rules, green=self.green, cancel=job.cancel,
+                                                  predictions=self.predictions),
                   self.show_review)
 
     def show_review(self, review):
@@ -676,7 +705,15 @@ class EditDialog(QDialog):
             item.setChecked(False)
             item.setEnabled(n > 0)
             item.setIcon(self.items[code].icon() if code in self.items else QIcon())
-        self.remaining.setText(f"보류 {np.sum(review.codes == 0):,}점 · 보호 {np.sum(review.codes == 255):,}점")
+        text = f"보류 {np.sum(review.codes == 0):,}점 · 보호 {np.sum(review.codes == 255):,}점"
+        if review.model:
+            result = review.model.summary
+            kind = "학습 예시" if result["method"] == "knn" else "외부 예측"
+            text += (f"\n{kind} 대조 · 일치 {result['agreements']:,}점"
+                     f"\n주황색 · 불일치 보류 {result['conflicts']:,}점")
+            if result["outside"]:
+                text += f"\n범위 밖 {result['outside']:,}점 제외"
+        self.remaining.setText(text)
 
     def choose(self, kind, region=None):
         def chosen(n):

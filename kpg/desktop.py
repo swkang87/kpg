@@ -3,8 +3,8 @@ import argparse
 from concurrent.futures import CancelledError
 from dataclasses import asdict
 from pathlib import Path
-import re
 import sys
+import time
 from threading import Event
 
 from PySide6.QtCore import Qt, QThread, Signal, QUrl, QSize, QTimer
@@ -24,6 +24,7 @@ from .measure_panel import MeasurePanel
 from .imagery import ImageView, PhotoList, photo_preview
 from .prepare import prepare
 from .project import Options
+from .process_monitor import STAGES, STEPS, current_stage, diagnosis
 from .project_session import Session
 from .project_widgets import Banner, LinkList
 from .workspace import export_file
@@ -32,20 +33,11 @@ from .workspace import export_file
 MODES = {"raw": "사진 위치만 사용 · 예비 처리", "A": "A 시험 · 기준점",
          "B": "B 시험 · 기준점 + RTK", "external": "외부 파일"}
 VIEWS = (("사진", "image-multiple-outline"), ("3D 점군", "cube-outline"), ("정사사진", "map-outline"))
-STAGES = ("사진 준비", "사진 정렬 · 보정", "점군 생성", "정사사진 생성", "결과 검증")
-
-
-def current_stage(message):
-    """ODX가 시작했다고 기록한 단계만 표시한다."""
-    if message.startswith("점군 및 정사사진 확인"):
-        return 4
-    match = re.search(r"\bRunning (\w+) stage\b", message)
-    if match:
-        return {"opensfm": 1, "openmvs": 2, "odm_orthophoto": 3}.get(match[1])
 
 
 class Job(QThread):
     line = Signal(str)
+    milestone = Signal(object)
 
     def __init__(self, task, parent):
         super().__init__(parent)
@@ -68,6 +60,10 @@ class Window(QMainWindow):
         self.data = None
         self.job = None
         self.processing = False
+        self.retry_output = None
+        self.current_update = None
+        self.timer = QTimer(self, interval=1000)
+        self.timer.timeout.connect(self._tick)
         self.preparing = False
         self.reading = False
         self.measuring = False
@@ -143,6 +139,7 @@ class Window(QMainWindow):
                 f"요청 해상도 {options.resolution:g} cm/px")
 
     def blank(self):
+        self.retry_output = None
         self.measure.exit_tool()
         self.data = None
         self.model.replace([])
@@ -371,6 +368,8 @@ class Window(QMainWindow):
         self.pick_button = button("", "target", None, "tool", "원본 점 선택  S")
         self.pick_button.setCheckable(True)
         row.addWidget(self.pick_button)
+        self.link_photo = button("", "image-search-outline", self._linked_photos, "tool", "선택점 사진 보기  Shift+I")
+        row.addWidget(self.link_photo)
         self.measure_button = button("측량", "ruler", self._toggle_measure, "tool", "3D 측량  D · A · V · P")
         self.measure_button.setCheckable(True)
         row.addWidget(self.measure_button)
@@ -444,6 +443,9 @@ class Window(QMainWindow):
         self.stop = button("처리 중단", "stop", self.stop_job, "stop")
         layout.addWidget(self.start)
         layout.addWidget(self.stop)
+        self.retry_button = button("새 폴더로 재처리", "refresh", self._retry, "tool",
+                                   "현재 조건으로 다시 검증하고 같은 상위 폴더에 새로 처리합니다.")
+        layout.addWidget(self.retry_button)
         layout.addWidget(rule())
         self.steps = []
         for name in STAGES:
@@ -513,6 +515,7 @@ class Window(QMainWindow):
         process = self.menuBar().addMenu("처리(&P)")
         self.a_start = process.addAction("처리 시작...", QKeySequence("Ctrl+Return"), self.select_output)
         self.a_stop = process.addAction("처리 중단", self.stop_job)
+        self.a_retry = process.addAction("새 폴더로 재처리...", self._retry)
         process.addSeparator()
         self.a_pair = process.addAction("A/B 연속 처리 및 검수...", self._pair)
         self.a_coverage = process.addAction("사진측량 정밀 검수...", self._coverage)
@@ -525,6 +528,7 @@ class Window(QMainWindow):
         self.a_pick = view.addAction("원본 점 선택", QKeySequence("S"), self.pick_button.click)
         self.a_focus = view.addAction("선택점으로 확대", QKeySequence("Shift+F"), self.cloud.focus_hit)
         self.a_copy = view.addAction("선택 좌표 복사", QKeySequence("Ctrl+Shift+C"), self._copy_point)
+        self.a_photo_link = view.addAction("선택점 사진 보기...", QKeySequence("Shift+I"), self._linked_photos)
         self.a_clear = view.addAction("선택 해제", QKeySequence("Esc"), lambda: self.pick_button.setChecked(False))
         self.sizes = view.addMenu("점 크기")
         for size in range(1, 6):
@@ -544,6 +548,8 @@ class Window(QMainWindow):
                 continue
             self.field_actions[command] = self.field_menu.addAction(
                 task.title + "...", lambda checked=False, key=command: run_dialog(self, key))
+            if command in ("photo-quality", "camera-audit"):
+                process.insertAction(self.a_pair if command == "photo-quality" else self.a_batch, self.field_actions[command])
         self.a_edit_ortho = self.field_menu.addAction("정사사진 편집과 벡터화...", self._edit_ortho)
         self.field_menu.addSeparator()
         self.field_menu.addAction(self.a_batch)
@@ -552,6 +558,12 @@ class Window(QMainWindow):
         self.a_delivery = self.field_menu.addAction("납품 ZIP 만들기 및 검증...", self._delivery)
         help_menu = self.menuBar().addMenu("도움말(&H)")
         help_menu.addAction("사용 방법", QKeySequence("F1"), self.help)
+
+    def _linked_photos(self):
+        if self.job or self.cloud.hit is None:
+            return
+        from .photo_link import launch
+        launch(self)
 
     def _surface(self):
         if self.job:
@@ -720,13 +732,35 @@ class Window(QMainWindow):
         options = self.read_options()
         identity = self.session.current.identity
         self.console.clear()
+        self.retry_output = output
         self._stage(0)
 
         def process(job):
             return engine.process(data.path, output, verified=data.verified, side=data.mode if data.verified else None,
                                   **asdict(options), log=job.line.emit, cancel=job.cancel, expected_identity=identity,
-                                  expected_photos=[photo.path for photo in data.photos])
+                                  expected_photos=[photo.path for photo in data.photos], progress=job.milestone.emit)
         self._run("사진을 복사하고 입력을 점검합니다", process, self.open_path, processing=True)
+
+    def _retry(self):
+        if not self.job and self.retry_output and self.data and self.data.is_input:
+            prompt = ("원본과 현재 설정을 다시 확인한 뒤 처음부터 계산합니다.\n"
+                      "기존 결과는 보존합니다. 이 위치에 새 실행 폴더를 만들까요?\n\n" + str(self.retry_output))
+            if QMessageBox.question(self, "사진측량 재처리", prompt) == QMessageBox.StandardButton.Yes:
+                self.process_into(self.retry_output)
+
+    def _milestone(self, update):
+        if not self.processing or self.sender() is not self.job or self.job.cancel.is_set():
+            return
+        self.current_update = update
+        self.progress.setRange(0, len(STEPS))
+        self.progress.setValue(update.step)
+        self._stage(STEPS[update.step][1])
+        self.timer.start()
+        self._tick()
+
+    def _tick(self):
+        if self.current_update and self.job and not self.job.cancel.is_set():
+            self.status.setText(self.current_update.display(time.monotonic()))
 
     def stop_job(self):
         if self.job and (self.processing or self.preparing or self.reading or self.measuring or self.field):
@@ -764,6 +798,8 @@ class Window(QMainWindow):
         self.field = field
         self.job = Job(task, self)
         self.job.line.connect(self._log)
+        if processing:
+            self.job.milestone.connect(self._milestone)
         self.job.finished.connect(self._finished)
         self.done = done
         self._enable_controls()
@@ -774,6 +810,15 @@ class Window(QMainWindow):
         self.job = None
         job.deleteLater()
         if self.processing:
+            self.timer.stop()
+            self.current_update = None
+            self.progress.setRange(0, 0)
+            if not job.error:
+                self.retry_output = None
+            elif not isinstance(job.error, engine.Cancelled):
+                log = self.console.toPlainText().splitlines()
+                hint = next((s for s in reversed(log) if s.startswith("우선 점검")), None)
+                job.error = InputError(f"{job.error}\n\n{hint or diagnosis(job.error, log[-40:])}")
             self._stage(None)
         measuring, field = self.measuring, self.field
         self.field = False
@@ -801,6 +846,8 @@ class Window(QMainWindow):
 
     def _log(self, message):
         self.console.appendPlainText(message)
+        if self.processing and (self.current_update or self.job.cancel.is_set()):
+            return
         if self.field:
             if self.job and message.startswith("비교시험 ") and not self.job.cancel.is_set():
                 self.status.setText(message)
@@ -860,6 +907,8 @@ class Window(QMainWindow):
         can_start = idle and ready and len(data.photos) >= 3
         self.start.setEnabled(can_start)
         self.a_start.setEnabled(can_start)
+        self.retry_button.setVisible(bool(can_start and self.retry_output))
+        self.a_retry.setEnabled(bool(can_start and self.retry_output))
         self.stop.setVisible(self.processing)
         self.stop_prepare.setText("현장 작업 중단" if self.field else "측량 중단" if self.measuring
                                   else "읽기 중단" if self.reading else "입력 준비 중단")
@@ -876,6 +925,8 @@ class Window(QMainWindow):
             action.setEnabled(active)
         self.export_cloud.setVisible(bool(data and data.cloud))
         self.field_menu.setEnabled(idle)
+        for key in ("photo-quality", "camera-audit"):
+            self.field_actions[key].setEnabled(idle)
         self.a_pair.setEnabled(idle)
         self.a_coverage.setEnabled(idle)
         self.a_batch.setEnabled(idle)
@@ -891,6 +942,7 @@ class Window(QMainWindow):
         self.show_folder.setVisible(bool(data and not ready))
 
     def _loaded(self, data):
+        self.retry_output = None
         self.measure.exit_tool()
         self.pick_button.setChecked(False)
         self.data = data
@@ -1018,6 +1070,9 @@ class Window(QMainWindow):
         self.pick_button.setEnabled(enabled)
         self.a_clear.setEnabled(enabled and self.pick_button.isChecked())
         self.a_copy.setEnabled(enabled and hit is not None)
+        self.link_photo.setVisible(active)
+        self.link_photo.setEnabled(self.a_copy.isEnabled())
+        self.a_photo_link.setEnabled(self.a_copy.isEnabled())
         self.a_focus.setEnabled(self.a_copy.isEnabled())
         self.sizes.setEnabled(enabled)
         self.selection.setVisible(active and hit is not None)
@@ -1025,7 +1080,7 @@ class Window(QMainWindow):
             return
         if hit is not None:
             self.selection.setText(self.cloud.hit_text(multiline=True)
-                                   + "\n\nShift+F  확대    Ctrl+Shift+C  복사")
+                                   + "\n\nShift+I  사진 보기\nShift+F  확대    Ctrl+Shift+C  복사")
         hint = "클릭으로 원본 선택   ·   Esc 해제" if self.cloud.selecting else "S 원본 선택   ·   F 전체 보기"
         if self.measure.mode:
             hint = "클릭 측정   ·   Backspace 한 점 취소   ·   Esc 종료"

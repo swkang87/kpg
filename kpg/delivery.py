@@ -15,11 +15,19 @@ from .config import InputError
 
 
 # 폴더명이나 task.json의 자유 입력값에서 ZIP 안의 경로를 만들지 않는다.
-TITLES = {"cloud-edit": "점군 편집", "cloud-tiles": "점군 타일", "terrain": "지형 모델", "quality-report": "품질 검토",
+TITLES = {"photo-quality": "사진 품질 점검", "camera-audit": "카메라 보정 검수", "tin": "제약 삼각망",
+          "landform": "지형 분석", "elevation-change": "시기별 지형 변화",
+          "cloud-edit": "점군 편집", "cloud-tiles": "점군 타일", "terrain": "지형 모델", "quality-report": "품질 검토",
           "earthwork": "토공량", "cad-sheets": "종횡단 도면", "ortho-edit": "정사사진 벡터",
           "field-compare": "결과 비교", "coverage": "사진측량 정밀 검수", "cloud-classify": "자동 분류 후보",
           "surface-edit": "지형 편집과 단면"}
+_LANDFORM = ("slope", "aspect", "hillshade", "flow_direction", "flow_area", "depression")
 LIGHT = {
+    "photo-quality": ("photo_quality.png",),
+    "camera-audit": ("camera_audit.png", "camera_models.csv"),
+    "tin": ("tin.png", "tin.dxf", "tin.xml", "tin_checks.csv"),
+    "landform": ("landform.png", "summary.csv") + tuple(s + ".png" for s in _LANDFORM),
+    "elevation-change": ("change.png", "periods.csv", "zones.csv", "changes.xlsx"),
     "surface-edit": ("preview.png", "difference.png", "edits.csv", "edits.dxf",
                      "section.csv", "section.dxf", "section.png"),
     "cloud-classify": ("candidates.png", "candidate_counts.csv"),
@@ -37,7 +45,9 @@ LIGHT = {
     "ortho-edit": ("preview.png", "vertices.csv", "vectors.dxf", "vectors.geojson"),
     "field-compare": ("compare.csv", "compare_points.csv", "compare_conditions.csv", "compare.xlsx", "compare.png"),
 }
-DATA = {"cloud-classify": ("edited.laz",), "coverage": ("coverage.tif",),
+DATA = {"landform": tuple(s + ".tif" for s in _LANDFORM),
+        "elevation-change": ("change.tif", "zones.tif", "first_middle.tif", "middle_last.tif"),
+        "cloud-classify": ("edited.laz",), "coverage": ("coverage.tif",),
         "surface-edit": ("edited.tif", "difference.tif"),
         "cloud-edit": ("edited.las", "edited.laz"), "ortho-edit": ("edited.tif",),
         "terrain": ("dsm.tif", "dtm.tif", "slope.tif", "hillshade.tif"), "earthwork": ("difference.tif",)}

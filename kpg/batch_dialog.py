@@ -39,6 +39,8 @@ class ItemSettings(Settings):
             choices.append(base)
             if item["command"] == "terrain":
                 choices.extend([base + "/dtm.tif", base + "/dsm.tif"])
+            elif item["command"] == "surface-edit":
+                choices.extend([base + "/edited.tif", base + "/surface.json"])
         for entry in self.paths.values():
             entry.setCompleter(QCompleter(choices, entry))
         if row < len(parent.jobs):
