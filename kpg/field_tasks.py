@@ -101,6 +101,10 @@ TASKS = {
             "scale": Option("횡단 축척 분모", None, 1, 100000),
             "per_sheet": Option("한 장의 단면 수", None, 1, 12, integer=True),
         }),
+    "field-compare": Task(
+        "두 실행 결과 비교", "같은 종류의 결과 폴더 두 개를 선택하세요. 변경 실행에서 기준 실행을 뺍니다. "
+        "지형, 품질보고서, 토공량, 종횡단을 지원합니다. 검토가 필요한 항목은 별도로 표시합니다.",
+        "field_compare", (Source("source", "기준 실행 폴더"), Source("reference", "변경 실행 폴더")), {}),
 }
 
 
@@ -183,8 +187,9 @@ def execute(command, output, *, inputs, options, cancel=None):
                 raise InputError(f"계산 중 원본이 변경됐습니다. {path}")
         _save(folder / "settings.json", dict(format="KPG-settings-1", command=command,
               options={k: v for k, v in params.items() if not task.options[k].local}))
-        _save(folder / "task.json", dict(format="KPG-result-1", command=command, version=__version__,
-              utc=now.isoformat(), inputs=data, options=params, summary=stats))
+        from .evidence import seal
+        seal(folder, dict(format="KPG-result-1", command=command, version=__version__,
+             utc=now.isoformat(), inputs=data, options=params, summary=stats), cancel)
         _check(cancel)
         folder.rename(parent / name)
     return parent / name

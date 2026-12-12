@@ -1,0 +1,52 @@
+# 실습용 점군과 계획고가 있는 폴더에 이 파일을 복사한다.
+format: KPG-batch-plan-1
+jobs:
+  - name: 지면
+    command: terrain
+    inputs:
+      source: 05 점군 편집/edited.laz
+    options:
+      ground_class: 2
+      resolution: 0.5
+      interval: 0.5
+      gap: 0
+  - name: 동쪽 단면
+    command: earthwork
+    inputs:
+      source: "@지면/dtm.tif"
+      reference: 계획고.tif
+    options:
+      datum: 합성 기준 Z
+      axis: x
+      spacing: 5
+  - name: 북쪽 단면
+    command: earthwork
+    inputs:
+      source: "@지면/dtm.tif"
+      reference: 계획고.tif
+    options:
+      datum: 합성 기준 Z
+      axis: y
+      spacing: 5
+  - name: 단면 비교
+    command: field-compare
+    inputs:
+      source: "@동쪽 단면"
+      reference: "@북쪽 단면"
+  - name: 검토 3cm
+    command: cad-sheets
+    inputs:
+      source: 현장.yaml
+    options:
+      tolerance: 0.03
+  - name: 검토 10cm
+    command: cad-sheets
+    inputs:
+      source: 현장.yaml
+    options:
+      tolerance: 0.1
+  - name: 검토 기준 비교
+    command: field-compare
+    inputs:
+      source: "@검토 3cm"
+      reference: "@검토 10cm"

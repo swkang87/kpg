@@ -15,6 +15,7 @@ from .field_tasks import TASKS, add_commands, run_command
 from .gcp_writer import make_gcp
 from .geo_writer import DETAIL_FIELDS, make_geo
 from .odx_report import odx_report
+from .operations import add_operations
 from .report import Run, publish, write_csv
 from .sections import cross_sections
 from .verify_ab import verify_ab
@@ -68,6 +69,7 @@ def main(argv=None):
     parser.add_argument("--version", action="version", version=__version__)
     commands = parser.add_subparsers(dest="command", required=True)
     add_commands(commands)
+    add_operations(commands)
     cloud_cmd = commands.add_parser(
         "cloud-index", help="LAS/LAZ 색인 생성과 원본 점 검색",
         description="LAS/LAZ의 색인을 만들거나 재사용합니다. 평면 검색 시 원본 점 번호는 1부터 셉니다.",
@@ -114,8 +116,10 @@ def main(argv=None):
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="backslashreplace")
-    if args.command in TASKS:
+    if args.command in TASKS or hasattr(args, "operation"):
         try:
+            if hasattr(args, "operation"):
+                return args.operation(args)
             print(f"완료: {run_command(args)}")
             return 0
         except ImportError as exc:

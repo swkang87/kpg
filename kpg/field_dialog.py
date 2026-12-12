@@ -19,10 +19,10 @@ def _choose(parent, caption, pattern):
 
 
 class Settings(QDialog):
-    def __init__(self, parent, command, initial=None):
+    def __init__(self, parent, command, initial=None, *, task=None):
         super().__init__(parent)
         self.command = command
-        task = TASKS[command]
+        self.task = task = task or TASKS[command]
         self.setWindowTitle("현장 작업  |  " + task.title)
         self.resize(620, 568)
         box = QVBoxLayout(self)
@@ -49,13 +49,15 @@ class Settings(QDialog):
         self._path(form, "output", "결과 상위 폴더", "")
         if command == "cad-sheets":
             body.addWidget(button("점군과 중심선으로 현장 YAML 만들기", "file-plus-outline", self._setup_route))
-        body.addWidget(rule())
-        row = QHBoxLayout()
-        row.addWidget(label("계산 조건", "title"))
-        row.addStretch()
-        row.addWidget(button("조건 불러오기", "folder-outline", self.load_preset, "tool",
-                             "이전에 저장한 settings.json을 불러옵니다"))
-        body.addLayout(row)
+        if task.options:
+            body.addWidget(rule())
+            row = QHBoxLayout()
+            row.addWidget(label("계산 조건", "title"))
+            row.addStretch()
+            if command in TASKS:
+                row.addWidget(button("조건 불러오기", "folder-outline", self.load_preset, "tool",
+                                     "이전에 저장한 settings.json을 불러옵니다"))
+            body.addLayout(row)
         form = QFormLayout()
         form.setVerticalSpacing(8)
         body.addLayout(form)
@@ -139,7 +141,7 @@ class Settings(QDialog):
         self.notice.setText("계산 조건을 불러왔습니다. 입력 자료와 현장 기준을 확인하세요.")
 
     def parameters(self):
-        task = TASKS[self.command]
+        task = self.task
         inputs = {}
         for s in task.sources:
             path = self.paths[s.key].text().strip()
@@ -179,6 +181,8 @@ def summary_line(folder):
     if record.exists():
         data = json.loads(record.read_text(encoding="utf-8"))
         stats = data["summary"]
+        if data["command"] == "field-compare":
+            return stats["assessment"]
         if data["command"] == "cad-sheets":
             return (f"횡단 {stats['drawn']}/{stats['stations']}개   ·   실측 대조 {stats['compared']}/{stats['measured']}점"
                     f"   ·   {stats['assessment']}   ·   경고 {stats['warnings']}건")
@@ -234,7 +238,9 @@ class Results(QDialog):
         self.pixmap = QPixmap()
         self.files.currentTextChanged.connect(self._select)
         self.files.itemDoubleClicked.connect(lambda item: self._open(folder / item.text()))
-        files = [p.name for p in folder.iterdir() if p.is_file() and not p.is_symlink()]
+        record = json.loads((folder / "task.json").read_text(encoding="utf-8"))
+        files = [p.name for p in folder.iterdir() if p.is_file() and not p.is_symlink()
+                 and ("artifacts" not in record or p.name == "task.json" or p.name in record["artifacts"])]
         self.files.addItems(sorted(files, key=lambda s: (not s.endswith(".png"), s)))
         self.files.setCurrentRow(0)
 
@@ -279,3 +285,65 @@ def run_dialog(window, command):
         Results(window, title, folder).open()
 
     window._run(f"{title} 작업 중", lambda job: execute(command, cancel=job.cancel, **options), done, field=True)
+
+
+def _review_folder(folder, cancel):
+    """저장한 실행의 의미를 확인한 뒤 GUI에서 읽을 수 있는 폴더를 돌려준다."""
+    from .evidence import read_record, verify_result
+    record = read_record(folder / "task.json")
+    if record.get("command") == "pair-run":
+        summary = record.get("summary")
+        name = summary.get("comparison") if isinstance(summary, dict) else None
+        if (record.get("status") != "success" or not isinstance(name, str)
+                or not name.startswith("field-compare-") or any(c in name for c in "/\\:")):
+            raise InputError("완료한 A/B 실행의 비교 폴더가 없습니다. task.json을 확인하세요")
+        folder = folder / name
+    record = verify_result(folder, cancel)
+    try:
+        summary_line(folder)
+    except (TypeError, KeyError, ValueError) as exc:
+        raise InputError("결과 요약을 읽을 수 없습니다") from exc
+    return folder, TASKS[record["command"]].title, "artifacts" in record
+
+
+def open_result(window, folder):
+    def done(info):
+        path, title, checked = info
+        window.status.setText(f"{title}   {path}")
+        dialog = Results(window, title, path)
+        if not checked:
+            dialog.message.setText("이전 버전의 결과입니다. 파일 생성 당시의 해시 기록이 없습니다.")
+        dialog.open()
+
+    window._run("저장한 결과와 파일을 대조하고 있습니다", lambda job: _review_folder(folder, job.cancel),
+                done, field=True)
+
+
+def run_pair_dialog(window):
+    from .field_tasks import Task, Source
+    from .pair_run import run_pair
+    if window.job:
+        return
+    task = Task("A/B 연속 처리 및 검수",
+                "Docker로 기준점만 쓰는 A와 사진 RTK 위치도 쓰는 B를 차례로 처리합니다. "
+                "두 조건은 고품질, 지면 분류, 5 cm/픽셀, 동시 처리 수 4로 고정합니다. "
+                "허용값을 비우면 초과 판정은 하지 않습니다.",
+                "pair_run", (Source("source", "검증 기록", "검증된 비교시험 (ab_manifest.json)"),),
+                TASKS["quality-report"].options)
+    verified = window.data.verified if window.data else None
+    dialog = Settings(window, "pair-run", verified / "ab_manifest.json" if verified else None, task=task)
+    dialog.run_button.setText("A/B 처리 시작")
+    ok = dialog.exec()
+    dialog.deleteLater()
+    if not ok:
+        return
+    request = dialog.request
+    window.console.clear()
+    window.log_button.setChecked(True)
+    window.console.show()
+
+    def process(job):
+        return run_pair(request["inputs"]["source"], request["output"], **request["options"],
+                        cancel=job.cancel, log=job.line.emit)
+
+    window._run("검증된 입력을 확인하고 있습니다", process, lambda root: open_result(window, root), field=True)

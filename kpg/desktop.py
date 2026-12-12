@@ -513,6 +513,9 @@ class Window(QMainWindow):
         process = self.menuBar().addMenu("처리(&P)")
         self.a_start = process.addAction("처리 시작...", QKeySequence("Ctrl+Return"), self.select_output)
         self.a_stop = process.addAction("처리 중단", self.stop_job)
+        process.addSeparator()
+        self.a_pair = process.addAction("A/B 연속 처리 및 검수...", self._pair)
+        self.a_batch = process.addAction("일괄 작업...", self._batch)
         view = self.menuBar().addMenu("보기(&V)")
         self.views = [view.addAction(name, QKeySequence(str(i+1)), tab.click)
                       for i, ((name, _), tab) in enumerate(zip(VIEWS, self.tabs))]
@@ -534,8 +537,26 @@ class Window(QMainWindow):
             self.field_actions[command] = self.field_menu.addAction(
                 task.title + "...", lambda checked=False, key=command: run_dialog(self, key))
         self.a_edit_ortho = self.field_menu.addAction("정사사진 편집과 벡터화...", self._edit_ortho)
+        self.field_menu.addSeparator()
+        self.field_menu.addAction(self.a_batch)
+        self.field_menu.addAction(self.a_pair)
+        self.field_menu.addAction("저장한 결과 다시 보기...", self._open_field)
         help_menu = self.menuBar().addMenu("도움말(&H)")
         help_menu.addAction("사용 방법", QKeySequence("F1"), self.help)
+
+    def _batch(self):
+        from .batch_dialog import launch
+        launch(self)
+
+    def _pair(self):
+        from .field_dialog import run_pair_dialog
+        run_pair_dialog(self)
+
+    def _open_field(self):
+        from .field_dialog import open_result
+        name = QFileDialog.getExistingDirectory(self, "task.json이 있는 결과 폴더")
+        if name:
+            open_result(self, Path(name))
 
     def _edit_cloud(self):
         if self.job:
@@ -596,7 +617,9 @@ class Window(QMainWindow):
             "측정 기록은 프로젝트에 저장됩니다.\n\n"
             "현장 작업에서 점군 편집, 지형 모델, 품질보고서, 지형 간 토공량, 종횡단 도면과 "
             "정사사진 벡터화를 선택하세요. 편집 사본은 프로젝트에 새 자료로 추가됩니다. "
-            "계산 조건은 각 결과 폴더의 settings.json으로 다시 불러올 수 있습니다.")
+            "계산 조건은 각 결과 폴더의 settings.json으로 다시 불러올 수 있습니다.\n\n"
+            "처리 메뉴에서 A/B 연속 처리 또는 작업 대기열을 엽니다. 현장 작업의 두 실행 결과 비교에서 "
+            "같은 종류의 결과 폴더를 비교하고 저장한 결과 다시 보기에서 성과품을 확인하세요.")
 
     def choose_photos(self):
         name = QFileDialog.getExistingDirectory(self, "원본 JPG 사진 폴더 선택")
@@ -744,6 +767,10 @@ class Window(QMainWindow):
 
     def _log(self, message):
         self.console.appendPlainText(message)
+        if self.field:
+            if self.job and message.startswith("비교시험 ") and not self.job.cancel.is_set():
+                self.status.setText(message)
+            return
         if self.reading:
             if not self.job.cancel.is_set():
                 self.status.setText(message)
@@ -815,6 +842,8 @@ class Window(QMainWindow):
             action.setEnabled(active)
         self.export_cloud.setVisible(bool(data and data.cloud))
         self.field_menu.setEnabled(idle)
+        self.a_pair.setEnabled(idle)
+        self.a_batch.setEnabled(idle)
         self.edit_cloud.setVisible(bool(data and data.cloud))
         self.edit_cloud.setEnabled(idle)
         self.terrain_button.setVisible(bool(data and data.cloud))
