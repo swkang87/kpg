@@ -18,7 +18,8 @@ def repo(tmp_path, monkeypatch):
     # 실제 작업 트리의 인덱스를 건드리지 않고 Git이 추적한 파일 목록을 재현한다.
     project = tmp_path / "소스"
     items = []
-    names = sorted(build.REQUIRED | {"designcore/section/__init__.py", "designcore/section/model.py",
+    names = sorted(build.REQUIRED | {"kpg/design_road.py", "designcore/road.py",
+                                     "designcore/section/__init__.py", "designcore/section/model.py",
                                      "designcore/model.py", "designcore/resources/sample-v1.json"})
     for name in [*names, "examples/design/field.csv", "examples/private.py", "designcore/resources/untracked.json"]:
         path = project / name
@@ -32,7 +33,8 @@ def repo(tmp_path, monkeypatch):
         assert ":(glob)designcore/**/*.py" in args and ":(glob)designcore/resources/*.json" in args
         assert {s for s in args if s.startswith("examples/")} == {
             "examples/design/design.json", "examples/design/fieldbook.csv",
-            "examples/design/design-v2.json", "examples/design/alignment.json"}
+            "examples/design/design-v2.json", "examples/design/alignment.json",
+            "examples/design/road.json", "examples/design/road_alignment.json", "examples/design/road_points.csv"}
         assert {s for s in args if s.startswith("designcore/schema/")} == {
             "designcore/schema/design-v1.schema.json", "designcore/schema/design-v2.schema.json"}
         return b"".join(items)
@@ -99,6 +101,62 @@ def test_git_link_rejected_even_if_checked_out_as_text(repo):
         build.sources()
 
 
+def write_road(folder, fault=None):
+    import ezdxf
+    from PIL import Image
+    from openpyxl import Workbook
+
+    folder.mkdir(parents=True)
+    rows, sections = [], []
+    for station in (0, 20):
+        key = {"station_id": f"S{station}", "station_m": station, "face": "single"}
+        rows.append({"section": key, "cut_m2": 2, "fill_m2": 0})
+        sections.append(dict(key, ground_z_m=10, design_z_m=9, issue="", cut_m2=2, fill_m2=0,
+                             ground=[[-1, 10], [1, 10]], stripped=[[-1, 10], [1, 10]],
+                             surface=[[-1, 9], [1, 9]], design=[[-1, 9], [1, 9]]))
+    if fault == "station":
+        sections[-1]["station_id"] = "잘못된 번호"
+    if fault == "line":
+        sections[0]["design"] = []
+    if fault == "road-change":
+        sections[0]["ground"][0][1] = 10.1
+    for name, record in (
+        ("result", {"rows": rows, "quantity_complete": True}),
+        ("table", {"format": "KPG-earthwork-table/1", "rows": rows}),
+        ("design", {"sources": [{"path": "fieldbook.csv"}]}),
+        ("road", {"format": "KPG-road-result/1", "sections": sections}),
+    ):
+        (folder / f"{name}.json").write_text(json.dumps(record), encoding="utf-8")
+    book = Workbook()
+    book.active["C2"] = "=2*20"
+    book.save(folder / "earthwork.xlsx")
+    (folder / "fieldbook.csv").write_text("station_id\nS0\nS20\n", encoding="utf-8-sig")
+    profile = "station_m\n0\n" if fault == "profile" else "station_m\n0\n20\n"
+    (folder / "profile.csv").write_text(profile, encoding="utf-8-sig")
+    image = Image.new("RGB", (8, 8), "white")
+    if fault != "png":
+        image.putpixel((2, 2), (0, 0, 0))
+    image.save(folder / "road.png")
+    drawing = ezdxf.new()
+    for layer in ("종단_지반", "종단_계획", "횡단_지반", "횡단_기존철거", "횡단_포장", "횡단_토공"):
+        drawing.layers.add(layer)
+        count = 1 if layer.startswith("종단") or fault == "dxf" and layer == "횡단_토공" else len(sections)
+        for i in range(count):
+            drawing.modelspace().add_lwpolyline([(0, i), (20, i)], dxfattribs={"layer": layer})
+    drawing.saveas(folder / "road.dxf")
+
+
+@pytest.mark.parametrize(("fault", "error"), [
+    ("station", "측점"), ("line", "횡단선"), ("profile", "종단표"), ("png", "미리보기"), ("dxf", "DXF")
+])
+def test_road_output_rejected(tmp_path, fault, error):
+    pytest.importorskip("openpyxl")
+    folder = tmp_path / "도로"
+    write_road(folder, fault)
+    with pytest.raises(RuntimeError, match=error):
+        design_smoke.road_result(folder)
+
+
 @pytest.mark.parametrize(("change", "error"), [
     (None, None),
     ("v1-warning", "design-run .*다릅니다"),
@@ -112,13 +170,15 @@ def test_git_link_rejected_even_if_checked_out_as_text(repo):
     ("revision", "판번호"),
     ("empty-comparison", "비었거나"),
     ("wrong-before", "비교표의 입력 지문 또는 판번호"),
+    ("road-change", "design-road .*다릅니다"),
 ])
 def test_compare_checks_full_result_and_formulas(tmp_path, monkeypatch, change, error):
     openpyxl = pytest.importorskip("openpyxl")
     repo, root = tmp_path / "repo", tmp_path / "압축 푼 곳" / "KPG"
     reference = {"rows": ["0", "10 직전", "10 직후"], "quantity_complete": True,
                  "cut_m3": 20, "fill_m3": 0, "warnings": ["확인"]}
-    projects = {"design-run": "examples/design/design.json", "design-pair": "examples/design/design-v2.json"}
+    projects = {"design-run": "examples/design/design.json", "design-pair": "examples/design/design-v2.json",
+                "design-road": "examples/design/road.json"}
     calls = []
 
     def run(args, *, cwd, env, check):
@@ -133,6 +193,9 @@ def test_compare_checks_full_result_and_formulas(tmp_path, monkeypatch, change, 
             assert cwd == root and args[0] == "portable" and "-I" in args and "PYTHONPATH" not in env
         fault = change if cwd == root else None
         folder = args[-1] / f"{command}-0001"
+        if command == "design-road":
+            write_road(folder, fault)
+            return
         versions = ["v1"] if command == "design-run" else ["reproduction", "improvement"]
         for version in versions:
             path = folder if version == "v1" else folder / version

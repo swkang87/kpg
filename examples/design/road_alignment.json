@@ -1,0 +1,9 @@
+{
+  "schema_version": "KPG-alignment/1",
+  "start_sta_m": 0,
+  "station_interval_m": 15,
+  "ips": [
+    {"e_m": 0, "n_m": 0},
+    {"e_m": 120, "n_m": 0}
+  ]
+}

@@ -1,0 +1,41 @@
+{
+  "schema_version": "KPG-road/1",
+  "name": "합성 도로 · 폭 변화와 포장 철거",
+  "revision": "R01",
+  "alignment_id": "본선",
+  "length_unit": "m",
+  "horizontal_crs": "합성 직교좌표 E N",
+  "vertical_datum": "합성 임의 표고",
+  "alignment": {"path": "road_alignment.json"},
+  "terrain": {
+    "kind": "tin",
+    "path": "road_points.csv",
+    "max_edge_m": 24,
+    "max_slope_deg": 80,
+    "breaklines": [
+      ["P0B", "P1B", "P2B", "P3B", "P4B", "P5B", "P6B"],
+      ["P0C", "P1C", "P2C", "P3C", "P4C", "P5C", "P6C"]
+    ]
+  },
+  "profile": [
+    {"station_m": 0, "elevation_m": 49.8},
+    {"station_m": 60, "elevation_m": 51, "curve_length_m": 90},
+    {"station_m": 120, "elevation_m": 50.4}
+  ],
+  "templates": {
+    "일반": {
+      "left": {"width_m": 3, "slope_pct": -2, "extension_m": 0.5},
+      "right": {"width_m": 3, "slope_pct": -2, "extension_m": 0.5},
+      "pavement_m": 0.35,
+      "removal": {"left_m": 2, "right_m": 2, "depth_m": 0.12}
+    },
+    "확폭": {
+      "left": {"width_m": 3, "slope_pct": -2, "extension_m": 0.5},
+      "right": {"width_m": 4.5, "slope_pct": -1.5, "extension_m": 0.5},
+      "pavement_m": 0.35
+    }
+  },
+  "template": "일반",
+  "changes": [{"station_m": 60, "template": "확폭"}],
+  "quantity_policy": {"transition_mode": "warn_and_suggest"}
+}

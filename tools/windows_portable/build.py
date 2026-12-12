@@ -13,7 +13,9 @@ from zipfile import ZIP_DEFLATED, ZipFile
 REPO = Path(__file__).resolve().parents[2]
 TOOLS = Path(__file__).resolve().parent
 EXAMPLES = ("examples/design/design.json", "examples/design/fieldbook.csv",
-            "examples/design/design-v2.json", "examples/design/alignment.json")
+            "examples/design/design-v2.json", "examples/design/alignment.json",
+            "examples/design/road.json", "examples/design/road_alignment.json",
+            "examples/design/road_points.csv")
 SCHEMAS = ("designcore/schema/design-v1.schema.json", "designcore/schema/design-v2.schema.json")
 REQUIRED = {*EXAMPLES, *SCHEMAS, "designcore/resources/rules.json", "designcore/resources/workbook.json",
             "designcore/__init__.py", "kpg/__init__.py", "kpg/__main__.py", "kpg/desktop.py"}

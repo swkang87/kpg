@@ -44,6 +44,9 @@ def _stations(line, interval):
     boundaries = set(marks)
     for c in line.curves:
         boundaries.update((c.bc_m, c.ec_m))
+    for s in getattr(line, "corner_stations", ()):
+        boundaries.add(s)
+        marks.setdefault(s, []).append("절점")
     # 0.1+0.2와 0.3처럼 표현이 한 칸 다른 정규점은 경계의 실제 누가거리를 쓴다.
     # 서로 다른 두 경계끼리는 절대로 합치지 않는다.
     upper = nextafter(line.end_sta_m, inf)

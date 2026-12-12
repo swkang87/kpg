@@ -550,6 +550,7 @@ class Window(QMainWindow):
                 task.title + "...", lambda checked=False, key=command: run_dialog(self, key))
             if command in ("photo-quality", "camera-audit"):
                 process.insertAction(self.a_pair if command == "photo-quality" else self.a_batch, self.field_actions[command])
+        self.a_road = self.field_menu.addAction("도로 종횡단 및 토공량...", self._road)
         self.a_edit_ortho = self.field_menu.addAction("정사사진 편집과 벡터화...", self._edit_ortho)
         self.field_menu.addSeparator()
         self.field_menu.addAction(self.a_batch)
@@ -584,6 +585,12 @@ class Window(QMainWindow):
     def _batch(self):
         from .batch_dialog import launch
         launch(self)
+
+    def _road(self):
+        from .design_road_dialog import launch
+        folder = launch(self)
+        if folder:
+            self.status.setText(f"도로 종횡단 검토 결과   {folder}")
 
     def _delivery(self):
         from .delivery_dialog import launch

@@ -1,6 +1,9 @@
-"""한글 경로에 푼 실행판과 같은 커밋의 소스에서 동일한 합성 야장을 계산한다."""
+"""한글 경로에 푼 실행판과 같은 커밋의 소스에서 합성 야장과 도로를 계산한다."""
+from collections import Counter
+import csv
 from importlib.resources import files
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -10,6 +13,7 @@ import sys
 
 PROJECT = "examples/design/design.json"
 PAIR_PROJECT = "examples/design/design-v2.json"
+ROAD_PROJECT = "examples/design/road.json"
 
 
 def check_assets(repo, root):
@@ -23,7 +27,8 @@ def check_assets(repo, root):
         data = design.joinpath(name).read_bytes()
         if not json.loads(data) or data != (repo / "designcore" / name).read_bytes():
             raise RuntimeError(f"설계 자료가 비었거나 원본과 다릅니다. {name}")
-    for name in (PROJECT, "examples/design/fieldbook.csv", PAIR_PROJECT, "examples/design/alignment.json"):
+    for name in (PROJECT, "examples/design/fieldbook.csv", PAIR_PROJECT, "examples/design/alignment.json",
+                 ROAD_PROJECT, "examples/design/road_alignment.json", "examples/design/road_points.csv"):
         if (root / name).read_bytes() != (repo / name).read_bytes():
             raise RuntimeError(f"합성 설계 입력이 원본과 다릅니다. {name}")
 
@@ -46,6 +51,52 @@ def calculation(folder):
     return record, formulas
 
 
+def road_result(folder):
+    """합성 도로의 측점, 재계산 자료, 실제로 읽을 수 있는 도면을 대조한다."""
+    import ezdxf
+    from PIL import Image
+
+    record, formulas = calculation(folder)
+    road = json.loads((folder / "road.json").read_bytes())
+    table = json.loads((folder / "table.json").read_bytes())
+    project = json.loads((folder / "design.json").read_bytes())
+    sections = road.get("sections", [])
+    if (road.get("format") != "KPG-road-result/1" or table.get("format") != "KPG-earthwork-table/1"
+            or not project.get("sources") or len(sections) < 2 or len(sections) != len(record["rows"])
+            or len(sections) != len(table["rows"])):
+        raise RuntimeError("도로 설계 자료의 형식 또는 측점 수가 다릅니다.")
+    for section, row, entry in zip(sections, record["rows"], table["rows"], strict=True):
+        if (section.get("issue") or any(section[key] != row["section"][key]
+                                        for key in ("station_id", "station_m", "face"))
+                or any(entry[key] != value for key, value in row.items())
+                or any(not math.isclose(section[key], row[key], abs_tol=1e-8) for key in ("cut_m2", "fill_m2"))):
+            raise RuntimeError("도로 단면과 토적표의 측점 또는 수량이 다릅니다.")
+        for key in ("ground", "stripped", "surface", "design"):
+            line = section[key]
+            if len(line) < 2 or not all(len(p) == 2 and all(map(math.isfinite, p)) for p in line):
+                raise RuntimeError(f"도로 횡단선이 비었거나 좌표가 올바르지 않습니다. {key}")
+        if not all(math.isfinite(section[key]) for key in ("station_m", "ground_z_m", "design_z_m")):
+            raise RuntimeError("도로 측점의 거리 또는 표고가 올바르지 않습니다.")
+    with (folder / "profile.csv").open(encoding="utf-8-sig", newline="") as stream:
+        profile = list(csv.reader(stream))
+    with (folder / "fieldbook.csv").open(encoding="utf-8-sig", newline="") as stream:
+        fieldbook = list(csv.reader(stream))
+    if len(profile) != len(sections) + 1 or len(fieldbook) < 2:
+        raise RuntimeError("도로 종단표 또는 재계산용 야장이 누락되었습니다.")
+    with Image.open(folder / "road.png") as image:
+        if image.format != "PNG" or all(lo == hi for lo, hi in image.convert("RGB").getextrema()):
+            raise RuntimeError("도로 미리보기가 비어 있습니다.")
+        size = image.size
+    drawing = ezdxf.readfile(folder / "road.dxf")
+    entities = Counter((entity.dxftype(), entity.dxf.layer) for entity in drawing.modelspace())
+    cross_layers = ("횡단_지반", "횡단_기존철거", "횡단_포장", "횡단_토공")
+    if (drawing.audit().has_errors
+            or any(not entities["LWPOLYLINE", layer] for layer in ("종단_지반", "종단_계획"))
+            or any(entities["LWPOLYLINE", layer] != len(sections) for layer in cross_layers)):
+        raise RuntimeError("도로 DXF의 종단선 또는 측점별 횡단선을 확인하세요.")
+    return record, formulas, road, table, project, profile, fieldbook, size, entities
+
+
 def result(parent, command):
     folders = list(parent.glob(f"{command}-*"))
     if len(folders) != 1 or not folders[0].is_dir():
@@ -53,6 +104,8 @@ def result(parent, command):
     folder = folders[0]
     if command == "design-run":
         return calculation(folder)
+    if command == "design-road":
+        return road_result(folder)
 
     reproduction = calculation(folder / "reproduction")
     improvement = calculation(folder / "improvement")
@@ -80,7 +133,7 @@ def compare(repo, root, work, source_python, portable_python):
     source_env = dict(os.environ, PYTHONPATH=paths)
     packaged_env = os.environ.copy()
     packaged_env.pop("PYTHONPATH", None)
-    for command, project in (("design-run", PROJECT), ("design-pair", PAIR_PROJECT)):
+    for command, project in (("design-run", PROJECT), ("design-pair", PAIR_PROJECT), ("design-road", ROAD_PROJECT)):
         args = ["-B", "-X", "utf8", "-m", "kpg", command, "--project", project, "--output"]
         reference, actual = work / f"소스 설계 결과 {command}", work / f"실행판 설계 결과 {command}"
         subprocess.run([source_python, "-s", *args, reference], cwd=repo, env=source_env, check=True)

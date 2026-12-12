@@ -1,0 +1,209 @@
+"""도로 설계 JSON을 실행하고 단면 결측과 토공량을 구분해 보여 준다."""
+from pathlib import Path
+
+from PySide6.QtCore import Qt, QUrl
+from PySide6.QtGui import QDesktopServices, QPixmap
+from PySide6.QtWidgets import (QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLineEdit,
+                               QProgressBar, QPushButton, QScrollArea, QVBoxLayout)
+
+from .desktop_widgets import button, label, panel
+
+
+def _example():
+    root = Path(__file__).resolve().parents[1]
+    if root.name.casefold() == "runtime":
+        root = root.parent
+    return root / "examples" / "design" / "road.json"
+
+
+class RoadDialog(QDialog):
+    def __init__(self, window=None):
+        super().__init__(window)
+        self.job = self.folder = None
+        self.pixmap = QPixmap()
+        self.setWindowTitle("현장 작업  |  도로 종횡단 및 토공량")
+        self.resize(910, 704)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 16, 20, 16)
+        layout.setSpacing(10)
+        self.form, body = panel("work", margin=0, gap=8)
+        layout.addWidget(self.form)
+        head = QHBoxLayout()
+        head.addWidget(label("도로 종횡단 및 토공량", "hero"))
+        head.addStretch()
+        self.demo = button("합성 예제 선택", "file-document-outline", self.example)
+        head.addWidget(self.demo)
+        body.addLayout(head)
+        body.addWidget(label("평면선형, 지형, 종단 계획과 횡단 조건을 지정한 설계 JSON을 선택하세요.", "muted"))
+        form = QFormLayout()
+        body.addLayout(form)
+        self.project = self._path(form, "설계 JSON", True)
+        self.output = self._path(form, "결과 상위 폴더", False)
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 0)
+        self.progress.setTextVisible(False)
+        self.progress.setFixedHeight(4)
+        self.progress.hide()
+        layout.addWidget(self.progress)
+        self.notice = label("", "reading")
+        self.notice.setWordWrap(True)
+        layout.addWidget(self.notice)
+        self.location = label("", "muted")
+        self.location.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.location.setWordWrap(True)
+        layout.addWidget(self.location)
+        self.preview = label("", "muted")
+        self.scroll = QScrollArea()
+        self.scroll.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
+        self.scroll.setWidget(self.preview)
+        layout.addWidget(self.scroll, 1)
+        row = QHBoxLayout()
+        self.files = {}
+        for title, name in (("토적표", "earthwork.xlsx"), ("도면", "road.dxf"),
+                            ("종단표", "profile.csv"), ("그림", "road.png"), ("결과 폴더", "")):
+            item = button(title, "", lambda checked=False, key=name: self.open_result(key), tooltip=name)
+            self.files[name] = item
+            row.addWidget(item)
+        row.addStretch()
+        self.close_button = button("닫기", "", self.reject)
+        self.calculate = button("계산", "play", self.start, "primary")
+        row.addWidget(self.close_button)
+        row.addWidget(self.calculate)
+        layout.addLayout(row)
+        for action in self.findChildren(QPushButton):
+            action.setAutoDefault(False)
+        self.calculate.setDefault(True)
+        self.project.textChanged.connect(self.clear_result)
+        self.output.textChanged.connect(self.clear_result)
+        self.clear_result()
+
+    def _path(self, form, title, is_file):
+        field = QLineEdit()
+        field.setObjectName("fieldValue")
+        field.setClearButtonEnabled(True)
+
+        def choose():
+            selected = (QFileDialog.getOpenFileName(self, title, field.text(), "설계 JSON (*.json)")[0]
+                        if is_file else QFileDialog.getExistingDirectory(self, title, field.text()))
+            if selected:
+                field.setText(selected)
+
+        row = QHBoxLayout()
+        row.addWidget(field, 1)
+        row.addWidget(button("", "folder-open-outline", choose, "tool", title))
+        form.addRow(title, row)
+        return field
+
+    def example(self):
+        path = _example()
+        if path.is_file():
+            self.project.setText(str(path))
+        else:
+            self.message("합성 예제 파일 examples/design/road.json을 찾을 수 없습니다.", True)
+
+    def message(self, text, warning=False):
+        self.notice.setStyleSheet("color: #f5c17f" if warning else "")
+        self.notice.setText(text)
+
+    def clear_result(self):
+        self.folder = None
+        self.location.clear()
+        self.pixmap = QPixmap()
+        self.preview.clear()
+        self.scroll.hide()
+        for item in self.files.values():
+            item.setEnabled(False)
+        self.message("계산할 때마다 새 결과 폴더를 만듭니다.")
+
+    def start(self):
+        from .desktop import Job
+        from .design_road import run
+        if self.job:
+            return
+        self.clear_result()
+        project = Path(self.project.text().strip())
+        target = self.output.text().strip()
+        if not project.is_file():
+            self.message("설계 JSON 파일을 선택하세요.", True)
+            return
+        if not target or (Path(target).exists() and not Path(target).is_dir()):
+            self.message("결과 상위 폴더를 지정하세요.", True)
+            return
+        self.form.setEnabled(False)
+        self.close_button.setEnabled(False)
+        self.calculate.setEnabled(False)
+        self.progress.show()
+        self.message("종단과 횡단을 계산하고 도면을 만들고 있습니다.")
+        self.job = Job(lambda job: run(project, Path(target)), self)
+        self.job.finished.connect(self._finished)
+        self.job.start()
+
+    def _finished(self):
+        job, self.job = self.job, None
+        job.deleteLater()
+        self.progress.hide()
+        self.form.setEnabled(True)
+        self.calculate.setEnabled(True)
+        self.close_button.setEnabled(True)
+        if job.error:
+            self.message(f"계산 실패   {job.error}", True)
+            return
+        self.folder, record = job.result
+        self.location.setText(str(self.folder))
+        complete = record["quantity_complete"]
+        for name, item in self.files.items():
+            item.setEnabled((name != "earthwork.xlsx" or complete) and (self.folder / name).exists())
+        rows = record["sections"]
+        if complete:
+            totals = record["summaries"][0]
+            self.message(f'단면 {len(rows):,}개    ·    절토 {totals["cut_m3"]:,.3f} ㎥'
+                         f'    ·    성토 {totals["fill_m3"]:,.3f} ㎥')
+        else:
+            missing = [r for r in rows if r["issue"]]
+            reason = f'   {missing[0]["station_label"]}  {missing[0]["issue"]}' if missing else ""
+            self.message(f"토공량 미산정   ·   결측 단면 {len(missing):,}개   ·   토적표를 만들지 않았습니다."
+                         + reason, True)
+        self.pixmap = QPixmap(str(self.folder / "road.png"))
+        if self.pixmap.isNull():
+            self.message(self.notice.text() + "   미리보기 파일을 확인하세요.", True)
+        else:
+            self.scroll.show()
+            self._fit()
+            self.scroll.verticalScrollBar().setValue(0)
+
+    def _fit(self):
+        if not self.pixmap.isNull():
+            width = max(1, min(self.pixmap.width(), self.scroll.viewport().width()))
+            self.preview.setPixmap(self.pixmap.scaledToWidth(width, Qt.TransformationMode.SmoothTransformation))
+            self.preview.adjustSize()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit()
+
+    def open_result(self, name):
+        if self.folder and name in self.files and self.files[name].isEnabled():
+            path = self.folder / name
+            if path.is_symlink() or not (path.is_file() if name else path.is_dir()) or not QDesktopServices.openUrl(
+                    QUrl.fromLocalFile(str(path))):
+                self.message("결과를 열 수 없습니다. 폴더 위치와 파일 연결 프로그램을 확인하세요.", True)
+
+    def done(self, result):
+        if self.job:
+            self.message("계산을 마친 뒤 창을 닫을 수 있습니다.")
+        else:
+            super().done(result)
+
+
+def launch(window):
+    if getattr(window, "job", None):
+        return None
+    dialog = RoadDialog(window)
+    try:
+        dialog.exec()
+        return dialog.folder
+    finally:
+        if dialog.job:
+            dialog.job.wait()
+        dialog.deleteLater()

@@ -34,6 +34,9 @@
 
 ## 4. 현재 상태
 
+- **34차 개발판 0.34.0 (2026-12-12)**. [도로 종횡단과 토공량](docs/design_road.md). 현장 작업 메뉴와 `design-road`가 같은 계산을 호출한다. `examples/design/road.json` 합성 예제는 120 m, 단면 10개, 절토 169.422 ㎥, 성토 165.456 ㎥다. 평면선형은 IP JSON 또는 DXF, 지형은 제약 삼각망 또는 높이가 있는 DXF 지형선이다. 종단·표준횡단 계산은 designcore/road.py, 입출력과 화면은 kpg/design_road*.py에 둔다. `stations`와 `axis_stations_m`으로 표기 누가거리와 실제 측선 위치를 구별한다. 단면 지형이 부족하면 전체 토적표와 재계산용 야장을 내지 않는다. 생성한 design.json으로 design-run 재계산이 가능하다.
+- 화면은 입력 설정 선택, 실행과 결과 열기까지 지원한다. 도면에서 설계 조건을 자동 추정하지 않는다. 사면·수로·구조물과 철거 범위, 각 공종의 수량 귀속 및 회사 서식은 추가 검토 대상이다. 실자료 검산은 저장소 밖에서 한다. Windows 실기, Excel 재계산과 ZWCAD의 한글·축척·편집은 사무실 확인이 필요하다.
+
 - **33차 개발판 0.33.1 (2026-12-12)**. [설계판 비교와 평면선형](docs/design_revisions.md). 구형 designcore/1 원본은 읽을 때만 v2로 변환한다. 세부 계산은 designcore, 파일·엑셀은 kpg가 맡는다. `design-pair`로 동일 입력 지문에서 재현판(-R, existing_only)과 개선판(-I, 명시한 전환만 채택)을 만들고, `design-compare`도 같은 비교 함수를 쓴다. v1·v2 모두 base_revision, scenario_role(reproduction/alternative), change_note, quantity_policy의 C·L은 생략하거나 null로 둘 수 있다. 절토량에서 성토량을 뺀 값은 순토량(환산계수 미적용)으로 표시한다. `table.json`과 임시 Excel 토적표·증감표를 분리했다. `design-alignment`는 교점과 반경을 받아 직선·원곡선의 측점과 방향을 계산한다. 평면선형과 야장 연결, 종단·횡단 생성, 회사 양식, 화면 통합은 후속이다. 새 설계 기능은 명령행에서 검증하며 실측 원본은 저장소 밖에 둔다.
 - **28~32차 개발판 0.32.0 (2026-12-12)**. [설계 야장 안내](docs/design.md)와 `examples/design/`을 먼저 확인한다. `design-run`은 KPG에서 독립 계산 패키지 designcore를 호출해 CSV 야장의 단면과 기입된 토공선을 적분하고 수식 토적표와 result.json을 만든다. 입력 규격·계산·출력을 분리한다. desktop 요구 패키지에 스키마 검증과 수식 초기값 저장을 위해 jsonschema와 XlsxWriter를 추가했다.
 - 28차 역할과 자료 지문, 29차 교점 적분, 30차 0 m 전후 단면·양단면·전환 후보, 31차 엑셀, 32차 배포 검사와 `design-hatch` 합성 도면까지 명령행으로 실행한다. `existing_only`는 입력 측점 재현, 기본 `warn_and_suggest`는 제안만 한다. 실제 선형·사면 생성, 회사 서식과 3뷰 통합은 후속이다. 사용자가 제출한 설계 자료는 공개 저장소에 넣지 않는다.

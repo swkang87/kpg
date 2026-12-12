@@ -12,6 +12,7 @@
 ```powershell
 .\KPG-CLI.cmd --help
 .\KPG-CLI.cmd earthwork --help
+.\KPG-CLI.cmd design-road --project examples\design\road.json --output "..\도로 검산"
 .\KPG-CLI.cmd design-run --project examples\design\design.json --output "..\설계 결과"
 .\KPG-CLI.cmd design-pair --project examples\design\design-v2.json --output "..\설계 결과"
 .\KPG-CLI.cmd design-alignment --project examples\design\alignment.json --output "..\설계 결과"
@@ -30,11 +31,17 @@
 - Microsoft Visual C++ 실행 라이브러리가 없는 PC에서 MSVCP140 또는 VCRUNTIME140 관련 오류가 나면 Microsoft 공식 x64 재배포 가능 패키지를 확인한다. 개별 DLL을 임의의 사이트에서 내려받지 않는다.
 - 이 개발판은 KPG 자체의 Windows 코드 서명이 없다. 신뢰할 수 있는 저장소의 빌드와 해시를 확인한다. 사무실 PC의 보안 설정, 실제 그래픽 카드, Excel·ZWCAD 연동은 별도로 확인한다.
 
+## 도로 설계 실습
+
+**현장 작업 → 도로 종횡단 및 토공량**에서 **합성 예제 선택**을 누르고 결과 상위 폴더를 지정한 후 **계산**을 누른다. 예제는 단면 10개, 절토 169.422 ㎥와 성토 165.456 ㎥가 나온다. 결과 폴더에서 road.png로 종단과 대표 단면을 확인한다. road.dxf에는 모든 단면이 들어 있다. profile.csv는 측점별 표고와 수량, earthwork.xlsx는 임시 서식의 토적표다. 지형이 필요한 폭만큼 없으면 미산정 단면을 표시하고 전체 토적표를 내지 않는다.
+
+자체 입력은 examples/design/road.json과 참조 파일을 별도 폴더에 복사해 편집한다. 출력 폴더의 road.json은 결과 기록이다. 생성한 야장으로 다시 계산할 때는 design-run에 결과 폴더의 design.json을 지정한다. 사면·측구·구조물 등 도로 본체 외부 수량은 별도로 검토한다.
+
 ## 빌드와 배포 범위
 
-`phase1-review-fixes`에 올리거나 GitHub Actions에서 수동 실행하면 Windows x64에서 공식 CPython 3.13.17 임베디드 배포본의 SHA-256을 대조한 뒤 실행용 wheel과 묶는다. Git이 추적하는 kpg, designcore 모듈과 입력 스키마, 기준표·서식, 설계 실습용 design.json, design-v2.json, fieldbook.csv, alignment.json, 실행 안내와 실행 스크립트를 포함한다. 작업 기록, 사용자 원본, 저장소 관리 파일은 넣지 않는다. 작업 결과의 보관 기간은 14일이며 GitHub Release는 만들지 않는다.
+`phase1-review-fixes`에 올리거나 GitHub Actions에서 수동 실행하면 Windows x64에서 공식 CPython 3.13.17 임베디드 배포본의 SHA-256을 대조한 뒤 실행용 wheel과 묶는다. Git이 추적하는 kpg, designcore 모듈과 입력 스키마, 기준표·서식, 설계 실습용 design.json, design-v2.json, fieldbook.csv, alignment.json, road.json, road_alignment.json, road_points.csv, 실행 안내와 실행 스크립트를 포함한다. 작업 기록, 사용자 원본, 저장소 관리 파일은 넣지 않는다. 작업 결과의 보관 기간은 14일이며 GitHub Release는 만들지 않는다.
 
-빌드 시 압축 파일을 한글과 공백이 있는 경로에 다시 풀고 외부 Python 경로를 제외해 두 실행 파일과 화면 없는 Qt 창, 좌표계·LAZ 라이브러리, 합성 자료 품질보고서 PDF를 확인한다. 합성 도로 일괄 작업 6개도 실행해 후보 수, 도면 7장과 PDF, 순토량과 엑셀 생성을 검사한다. 설계 실습은 소스와 실행판에서 각각 실행하고 v1 단일판과 v2 재현·개선판의 전체 result.json, 토적표 수식 셀과 comparison.json을 대조한다. 검사 글꼴과 설계 예제 이외의 합성 자료는 검사에만 사용한다.
+빌드 시 압축 파일을 한글과 공백이 있는 경로에 다시 풀고 외부 Python 경로를 제외해 두 실행 파일과 화면 없는 Qt 창, 좌표계·LAZ 라이브러리, 합성 자료 품질보고서 PDF를 확인한다. 합성 도로 일괄 작업 6개도 실행해 후보 수, 도면 7장과 PDF, 순토량과 엑셀 생성을 검사한다. 설계 실습은 소스와 실행판에서 각각 실행하고 v1 단일판과 v2 재현·개선판의 전체 result.json, 토적표 수식 셀과 comparison.json을 대조한다. 도로 예제의 종단표·야장·계산 기록과 토적표 수식, PNG와 DXF 구성도 검사한다. 검사 글꼴과 설계 예제 이외의 합성 자료는 검사에만 사용한다.
 
 ## 외부 구성 요소
 
