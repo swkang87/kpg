@@ -515,6 +515,7 @@ class Window(QMainWindow):
         self.a_stop = process.addAction("처리 중단", self.stop_job)
         process.addSeparator()
         self.a_pair = process.addAction("A/B 연속 처리 및 검수...", self._pair)
+        self.a_coverage = process.addAction("사진측량 정밀 검수...", self._coverage)
         self.a_batch = process.addAction("일괄 작업...", self._batch)
         view = self.menuBar().addMenu("보기(&V)")
         self.views = [view.addAction(name, QKeySequence(str(i+1)), tab.click)
@@ -534,6 +535,10 @@ class Window(QMainWindow):
         self.a_edit_cloud = self.field_menu.addAction("점군 편집 및 분류...", self._edit_cloud)
         self.field_actions = {}
         for command, task in TASKS.items():
+            if command == "coverage":
+                self.field_actions[command] = self.a_coverage
+                self.field_menu.addAction(self.a_coverage)
+                continue
             self.field_actions[command] = self.field_menu.addAction(
                 task.title + "...", lambda checked=False, key=command: run_dialog(self, key))
         self.a_edit_ortho = self.field_menu.addAction("정사사진 편집과 벡터화...", self._edit_ortho)
@@ -544,6 +549,12 @@ class Window(QMainWindow):
         self.a_delivery = self.field_menu.addAction("납품 ZIP 만들기 및 검증...", self._delivery)
         help_menu = self.menuBar().addMenu("도움말(&H)")
         help_menu.addAction("사용 방법", QKeySequence("F1"), self.help)
+
+    def _coverage(self):
+        if self.job:
+            return
+        from .coverage_dialog import launch
+        launch(self, self.data.path if self.data and self.data.info else None)
 
     def _batch(self):
         from .batch_dialog import launch
@@ -851,6 +862,7 @@ class Window(QMainWindow):
         self.export_cloud.setVisible(bool(data and data.cloud))
         self.field_menu.setEnabled(idle)
         self.a_pair.setEnabled(idle)
+        self.a_coverage.setEnabled(idle)
         self.a_batch.setEnabled(idle)
         self.edit_cloud.setVisible(bool(data and data.cloud))
         self.edit_cloud.setEnabled(idle)

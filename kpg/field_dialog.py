@@ -181,7 +181,7 @@ def summary_line(folder):
     if record.exists():
         data = json.loads(record.read_text(encoding="utf-8"))
         stats = data["summary"]
-        if data["command"] in ("field-compare", "cloud-tiles"):
+        if data["command"] in ("field-compare", "cloud-tiles", "coverage"):
             return stats["assessment"]
         if data["command"] == "cad-sheets":
             return (f"횡단 {stats['drawn']}/{stats['stations']}개   ·   실측 대조 {stats['compared']}/{stats['measured']}점"

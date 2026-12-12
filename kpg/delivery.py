@@ -17,8 +17,9 @@ from .config import InputError
 # 폴더명이나 task.json의 자유 입력값에서 ZIP 안의 경로를 만들지 않는다.
 TITLES = {"cloud-edit": "점군 편집", "cloud-tiles": "점군 타일", "terrain": "지형 모델", "quality-report": "품질 검토",
           "earthwork": "토공량", "cad-sheets": "종횡단 도면", "ortho-edit": "정사사진 벡터",
-          "field-compare": "결과 비교"}
+          "field-compare": "결과 비교", "coverage": "사진측량 정밀 검수"}
 LIGHT = {
+    "coverage": ("coverage.png", "density.png", "review.png", "areas.csv"),
     "cloud-tiles": ("tiles.png", "tiles.csv"),
     "cloud-edit": (),
     "terrain": ("dsm.png", "dtm.png", "slope.png", "hillshade.png", "contours.dxf", "tin.dxf", "terrain.xml"),
@@ -32,7 +33,7 @@ LIGHT = {
     "ortho-edit": ("preview.png", "vertices.csv", "vectors.dxf", "vectors.geojson"),
     "field-compare": ("compare.csv", "compare_points.csv", "compare_conditions.csv", "compare.xlsx", "compare.png"),
 }
-DATA = {"cloud-edit": ("edited.las", "edited.laz"), "ortho-edit": ("edited.tif",),
+DATA = {"coverage": ("coverage.tif",), "cloud-edit": ("edited.las", "edited.laz"), "ortho-edit": ("edited.tif",),
         "terrain": ("dsm.tif", "dtm.tif", "slope.tif", "hillshade.tif"), "earthwork": ("difference.tif",)}
 MANIFEST = "manifest.json"
 INDEX = "납품목록.txt"

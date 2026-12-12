@@ -144,6 +144,13 @@ def _input_files(command, key, path):
                 side = Path(str(path) + ext)
                 if side.exists():
                     yield side
+    elif command == "coverage":
+        from .coverage import _inputs
+        for item in _inputs(path.resolve()):
+            if item.is_dir():
+                yield from (p for p in item.iterdir() if p.suffix.lower() in (".jpg", ".jpeg") and p.is_file())
+            else:
+                yield item
     elif command == "quality-report" and key == "project":
         for rel in ("log.json", "gcp_list.txt", "geo.txt", "opensfm/config.yaml",
                     "opensfm/ground_control_points.json", "opensfm/stats/stats.json",
@@ -159,6 +166,8 @@ def _input_files(command, key, path):
 
 def _signature(command, inputs, options, cancel):
     files = {}
+    if command == "coverage":
+        files["images"] = (inputs["source"] / "images").is_dir()
     for key, path in inputs.items():
         for f in _input_files(command, key, path):
             regular(f)
