@@ -1,5 +1,6 @@
 """합성 원본 점과 단면 자료를 저장하고 DXF를 다시 읽어 검사한다."""
 import ezdxf
+from ezdxf import bbox
 import numpy as np
 import pytest
 
@@ -104,6 +105,24 @@ def test_independent_profiles_and_gaps(tmp_path, ground, layer, source):
     assert [[v.x for v in line.points()] for line in lines] == [[.2, 1.7], [3.2, 4.8]]
     assert len(sections.query(f'POINT[layer=="{layer}"]')) == 2
     assert any("NO DATA" in text.dxf.text for text in sections.query("TEXT"))
+
+
+@pytest.mark.parametrize("delta, angle", [((5.1, 0), 270), ((0, 5.1), 0)])
+def test_plan_station_labels_follow_cross_sections_without_overlap(tmp_path, delta, angle):
+    east, north, z = HITS[0].xyz
+    end = Hit((east + delta[0], north + delta[1], z), 1, 2, 0.)
+    results = [profile(None, [1.], [z])] + [
+        profile(station, [0.], [np.nan]) for station in (0., 5., 5.1)
+    ]
+    folder = export_measurement(tmp_path, mode="profile", hits=[HITS[0], end], result=results,
+                                crs=CRS, settings=dict(PROFILE_SETTINGS, spacing=5.), ground=True)
+    plan = ezdxf.readfile(folder / "measurement.dxf").modelspace()
+    labels = list(plan.query("TEXT"))
+    assert len(labels) == 3 and "GROUND CLASS 2" in labels[0].dxf.text
+    assert all(label.dxf.rotation == angle for label in labels)
+    boxes = [bbox.extents([label]) for label in labels]
+    assert not boxes[0].has_overlap(boxes[1])
+    assert not boxes[1].has_overlap(boxes[2])
 
 
 def test_changed_or_undefined_conditions_are_rejected(tmp_path):

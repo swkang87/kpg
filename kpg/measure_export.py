@@ -98,7 +98,7 @@ def _profiles(folder, hits, profiles, settings, ground):
                            easting=east, northing=north, z=height if count else None, points=count)
 
     report.write_csv(folder / "profiles.csv", PROFILE_FIELDS, rows())
-    draw_plan([start, end], sections[1:], folder / "measurement.dxf", text=0.3)
+    draw_plan([start, end], sections[1:], folder / "measurement.dxf", text=0.3, align_labels=True)
     # 긴 노선이나 넓은 횡단에서도 DXF 눈금 수가 측정점 수보다 지나치게 커지지 않도록 한다.
     tick = max(5, ceil(length / 1000), ceil(width / 10))
     draw_sections(sheets, {"offset_tick_m": tick}, folder / "profiles.dxf",

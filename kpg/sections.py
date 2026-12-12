@@ -857,16 +857,27 @@ def draw_sections(sheets, group, path, with_points, grounds=(("KPG_GROUND", 3),)
     dxf.save(path)
 
 
-def draw_plan(vertices, sections, path, text):
+def draw_plan(vertices, sections, path, text, *, align_labels=False):
     """횡단 위치 확인용 평면도. 도면 X=동, Y=북 실제 좌표."""
     dxf = Dxf()
     for name, color in (("KPG_CENTERLINE", 1), ("KPG_SECTION_LINE", 3), ("KPG_TEXT", 2)):
         dxf.layer(name, color)
     dxf.polyline("KPG_CENTERLINE", vertices)
-    for s in sections:
+    for i, s in enumerate(sections):
         left, right = s.at(-s.left), s.at(s.right)
         dxf.line("KPG_SECTION_LINE", *left, *right)
-        dxf.text("KPG_TEXT", right[0] + text, right[1], text, s.name)
+        if align_labels:
+            # 직선 측량에서는 긴 분류·결측 표시도 횡단선 연장선에 놓는다.
+            # 마지막 측점과 종점 사이가 설정 간격보다 좁을 수 있다.
+            height = text
+            for j in (i - 1, i + 1):
+                if 0 <= j < len(sections):
+                    height = min(height, 0.4 * abs(s.station - sections[j].station))
+            dx, dy = s.normal
+            dxf.text("KPG_TEXT", *s.at(s.right + text), max(0.0001, height), s.name,
+                     degrees(atan2(dy, dx)) % 360)
+        else:
+            dxf.text("KPG_TEXT", right[0] + text, right[1], text, s.name)
     dxf.save(path)
 
 
