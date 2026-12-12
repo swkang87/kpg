@@ -1,0 +1,72 @@
+name: Windows portable
+
+on:
+  push:
+    branches: [phase1-review-fixes]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  portable:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      PROJ_NETWORK: "OFF"
+      QT_QPA_PLATFORM: offscreen
+      PYTHONUTF8: "1"
+      KPG_CPYTHON_VERSION: "3.13.17"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          architecture: x64
+      - name: 공식 CPython 임베디드 런타임 확인
+        shell: pwsh
+        run: |
+          $v = $env:KPG_CPYTHON_VERSION
+          $zip = Join-Path $env:RUNNER_TEMP 'python-embed.zip'
+          $runtime = Join-Path $env:RUNNER_TEMP 'portable/KPG/runtime'
+          Invoke-WebRequest "https://www.python.org/ftp/python/$v/python-$v-embed-amd64.zip" -OutFile $zip -MaximumRetryCount 3
+          # https://www.python.org/downloads/release/python-31317/ 의 Windows embeddable package (64-bit)
+          $expected = '9e35319bffedab8b36ad44d8f377cb4f1733bcec257a0b6d04d94f01486ddb38'
+          if ((Get-FileHash -Algorithm SHA256 $zip).Hash -ne $expected) { throw 'CPython ZIP 해시 불일치' }
+          Expand-Archive -LiteralPath $zip -DestinationPath $runtime
+      - name: 실행용 wheel과 KPG 소스만 묶기
+        run: python tools/windows_portable/build.py
+      - name: 배포 ZIP을 한글 경로에 다시 풀고 GUI와 CLI 및 품질 PDF 확인
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $test = Join-Path $env:RUNNER_TEMP '한글 실행 검사'
+          $zip = Join-Path $env:RUNNER_TEMP 'KPG-Windows-x64.zip'
+          Expand-Archive -LiteralPath $zip -DestinationPath $test
+          # Windows Server에는 한글 글꼴이 없을 수 있다. 검사 환경에만 별도로 둔다.
+          python -m pip install --no-deps --only-binary=:all: koreanize-matplotlib==0.1.1
+          if ($LASTEXITCODE -ne 0) { throw '검사용 글꼴 준비 실패' }
+          $env:KPG_FONT_FILE = python -c "from importlib.metadata import distribution; print(distribution('koreanize-matplotlib').locate_file('koreanize_matplotlib/fonts/NanumGothic.ttf'))"
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          $root = Join-Path $test 'KPG'
+          Set-Location -LiteralPath $test
+          & "$root\KPG.cmd" --help
+          if ($LASTEXITCODE -ne 0) { throw '데스크톱 진입 실패' }
+          & "$root\KPG-CLI.cmd" --help
+          if ($LASTEXITCODE -ne 0) { throw 'CLI 진입 실패' }
+          & "$root\runtime\python.exe" -B "$env:GITHUB_WORKSPACE\tools\windows_portable\smoke.py"
+          if ($LASTEXITCODE -ne 0) { throw 'GUI 또는 합성 자료 생성 실패' }
+          & "$root\KPG-CLI.cmd" quality-report --source "합성 자료\report" --project "합성 자료\project" --output "검사 결과"
+          if ($LASTEXITCODE -ne 0) { throw '품질보고서 생성 실패' }
+          $pdf = @(Get-ChildItem -LiteralPath '검사 결과' -Recurse -Filter quality.pdf)
+          if ($pdf.Count -ne 1 -or $pdf[0].Length -lt 1000) { throw '품질 PDF 확인 실패' }
+          Get-FileHash -Algorithm SHA256 $zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KPG-Windows-x64
+          path: ${{ runner.temp }}/KPG-Windows-x64.zip
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14

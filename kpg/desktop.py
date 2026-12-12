@@ -541,12 +541,19 @@ class Window(QMainWindow):
         self.field_menu.addAction(self.a_batch)
         self.field_menu.addAction(self.a_pair)
         self.field_menu.addAction("저장한 결과 다시 보기...", self._open_field)
+        self.a_delivery = self.field_menu.addAction("납품 ZIP 만들기 및 검증...", self._delivery)
         help_menu = self.menuBar().addMenu("도움말(&H)")
         help_menu.addAction("사용 방법", QKeySequence("F1"), self.help)
 
     def _batch(self):
         from .batch_dialog import launch
         launch(self)
+
+    def _delivery(self):
+        from .delivery_dialog import launch
+        result = launch(self)
+        if result:
+            self.status.setText(f"납품 ZIP 생성 및 검증 완료   {result}")
 
     def _pair(self):
         from .field_dialog import run_pair_dialog
@@ -619,7 +626,8 @@ class Window(QMainWindow):
             "정사사진 벡터화를 선택하세요. 편집 사본은 프로젝트에 새 자료로 추가됩니다. "
             "계산 조건은 각 결과 폴더의 settings.json으로 다시 불러올 수 있습니다.\n\n"
             "처리 메뉴에서 A/B 연속 처리 또는 작업 대기열을 엽니다. 현장 작업의 두 실행 결과 비교에서 "
-            "같은 종류의 결과 폴더를 비교하고 저장한 결과 다시 보기에서 성과품을 확인하세요.")
+            "같은 종류의 결과 폴더를 비교하고 저장한 결과 다시 보기에서 성과품을 확인하세요. "
+            "납품 ZIP에서 검토한 결과를 선택해 묶거나 전달받은 ZIP을 검사할 수 있습니다.")
 
     def choose_photos(self):
         name = QFileDialog.getExistingDirectory(self, "원본 JPG 사진 폴더 선택")

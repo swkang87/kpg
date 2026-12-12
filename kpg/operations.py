@@ -19,6 +19,30 @@ def add_operations(commands):
     batch.add_argument("--keep-going", action="store_true", help="오류가 나도 독립 작업은 계속 실행")
     batch.set_defaults(operation=_batch)
 
+    pack = commands.add_parser("deliver", help="선택한 성과품을 새 납품 ZIP에 담고 재검증")
+    pack.add_argument("--source", type=Path, action="append", required=True, help="결과 폴더. 여러 번 지정 가능")
+    pack.add_argument("--output", type=Path, required=True, help="새 ZIP을 저장할 상위 폴더")
+    pack.add_argument("--include-data", action="store_true", help="편집 점군, 정사사진, 표고 격자도 포함")
+    pack.set_defaults(operation=_deliver)
+    check = commands.add_parser("verify-delivery", help="기존 납품 ZIP의 파일 목록과 SHA-256 검사")
+    check.add_argument("--source", type=Path, required=True, help="KPG 납품 ZIP")
+    check.set_defaults(operation=_verify)
+
+
+def _deliver(args):
+    from .delivery import create
+    result = create(args.source, args.output, include_data=args.include_data)
+    print(f"납품 ZIP 검증 완료  {result}")
+    print("성과품에 실제 좌표와 점명 등이 들어갈 수 있습니다. 외부 공유 전에 확인하세요.")
+    return 0
+
+
+def _verify(args):
+    from .delivery import verify
+    record = verify(args.source)
+    print(f"검증 완료  성과품 {record['count']:,}개  {record['size']:,} 바이트")
+    return 0
+
 
 def _pair(args):
     from .pair_run import run_pair

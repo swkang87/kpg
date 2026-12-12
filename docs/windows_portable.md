@@ -1,0 +1,41 @@
+# KPG Windows x64 휴대용 실행판
+
+한국어 Windows 10·11 x64에서 사용한다. 실행 폴더에 CPython과 필요한 라이브러리가 들어 있어 압축을 푼 뒤 Python 설치, 관리자 권한, 패키지 다운로드 없이 실행할 수 있다.
+
+## 처음 실행
+
+1. GitHub Actions에서 원하는 커밋의 **Windows portable** 실행이 성공했는지 확인하고 **KPG-Windows-x64** 아티팩트를 받는다. GitHub가 한 번 더 압축하므로 안쪽의 `KPG-Windows-x64.zip`까지 풀어야 한다. Actions 마지막 검사 단계에서 표시한 SHA-256은 안쪽 ZIP 기준이다.
+2. 폴더 전체를 짧은 로컬 경로에 푼다. 예를 들어 `C:\KPG` 아래에 `KPG.cmd`, `KPG-CLI.cmd`, `runtime` 폴더가 나란히 있어야 한다. 압축 탐색기 안에서 바로 실행하거나 실행 파일만 꺼내면 시작할 수 없다.
+3. **KPG.cmd**를 두 번 클릭하면 주 화면이 열린다. 프로젝트 파일을 이 실행 파일로 끌어다 놓아도 된다. 오류가 나면 콘솔 창에 표시된 내용을 확인한다.
+4. 명령행에서는 기존 문서의 `python -m kpg` 부분을 `.\KPG-CLI.cmd`로 바꾼다. 상대 경로는 명령을 실행한 폴더 기준이다.
+
+```powershell
+.\KPG-CLI.cmd --help
+.\KPG-CLI.cmd earthwork --help
+.\KPG.cmd "D:\실습 자료\점군과 정사사진.kpg"
+```
+
+원본과 프로젝트, 결과는 프로그램 폴더 밖에 보관한다. 새 판은 새 빈 폴더에 푼다. 소스 배포본의 동명 `KPG.cmd`는 별도의 Python 설치를 사용하는 방식이다.
+
+## 필요한 외부 환경
+
+- 기존 점군·정사사진 검토, 측량, 지형·토공량과 도면 생성에는 Docker가 필요 없다. 사진으로 새 점군과 정사사진을 만드는 ODX 처리는 별도 Docker Desktop과 지정된 엔진 이미지가 필요하다. 첫 이미지 다운로드는 인터넷이 필요하며 Docker 라이선스 조건은 별도로 확인한다.
+- 한글 화면과 품질 PDF에 Windows 한글 글꼴이 필요하다. 한글 글꼴이 없는 PC에서는 맑은 고딕 등 한글 표시가 가능한 글꼴을 준비한다. PDF와 도면 미리보기용 글꼴 파일을 지정하려면 실행 전 PowerShell에서 `$env:KPG_FONT_FILE`에 사용 권한이 있는 글꼴의 전체 경로를 지정한다.
+- Microsoft Visual C++ 실행 라이브러리가 없는 PC에서 MSVCP140 또는 VCRUNTIME140 관련 오류가 나면 Microsoft 공식 x64 재배포 가능 패키지를 확인한다. 개별 DLL을 임의의 사이트에서 내려받지 않는다.
+- 이 개발판은 KPG 자체의 Windows 코드 서명이 없다. 신뢰할 수 있는 저장소의 빌드와 해시를 확인한다. 사무실 PC의 보안 설정, 실제 그래픽 카드, Excel·ZWCAD 연동은 별도로 확인한다.
+
+## 빌드와 배포 범위
+
+`phase1-review-fixes`에 올리거나 GitHub Actions에서 수동 실행하면 Windows x64에서 공식 CPython 3.13.17 임베디드 배포본의 SHA-256을 대조한 뒤 실행용 wheel과 묶는다. KPG 파일은 Git이 추적하는 `kpg` 폴더의 파이썬 모듈과 실행 안내, 전용 실행 스크립트만 포함한다. 예제, 작업 기록, 사용자 원본, 저장소 관리 파일은 넣지 않는다. 작업 결과의 보관 기간은 14일이며 GitHub Release는 만들지 않는다.
+
+빌드 시 압축 파일을 한글과 공백이 있는 경로에 다시 풀고 외부 Python 경로를 제외해 두 실행 파일과 화면 없는 Qt 창, 좌표계·LAZ 라이브러리, 합성 자료 품질보고서 PDF를 확인한다. 검사 글꼴과 합성 자료는 검사에만 사용한다.
+
+## 외부 구성 요소
+
+사용한 CPython과 패키지 버전은 `THIRD-PARTY.txt`에서 확인한다. CPython 라이선스는 `runtime/LICENSE.txt`, 각 패키지의 라이선스와 고지는 `runtime/packages` 아래 패키지 및 `*.dist-info` 폴더에 있다. Qt와 PySide6는 별도 동적 라이브러리로 제공한다. 해당 라이브러리를 호환 버전으로 교체할 수 있다. 관련 라이선스에서 허용하는 교체·수정과 디버깅 목적의 역분석을 제한하지 않는다.
+
+- CPython 원본과 라이선스 https://www.python.org/downloads/windows/
+- Qt 및 Qt for Python 소스 https://download.qt.io/archive/qt/ 및 https://download.qt.io/official_releases/QtForPython/
+- Qt 오픈소스 배포 조건 https://www.qt.io/licensing/open-source-lgpl-obligations
+
+제3자에게 재배포할 때는 포함한 각 버전의 라이선스, 저작권 고지와 해당 소스 제공 의무를 검토한다. Windows 글꼴, Microsoft 재배포 패키지, Docker, ODX 이미지와 상용 프로그램은 동봉하지 않는다.

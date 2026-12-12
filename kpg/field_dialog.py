@@ -232,6 +232,7 @@ class Results(QDialog):
         self.message = label("파일을 두 번 클릭하면 연결된 프로그램에서 엽니다.", "muted")
         row = QHBoxLayout()
         row.addWidget(self.message, 1)
+        row.addWidget(button("납품 ZIP", "archive-outline", self._delivery))
         row.addWidget(button("결과 폴더", "folder-open-outline", lambda: self._open(folder)))
         row.addWidget(button("닫기", "", self.accept, "primary"))
         box.addLayout(row)
@@ -243,6 +244,10 @@ class Results(QDialog):
                  and ("artifacts" not in record or p.name == "task.json" or p.name in record["artifacts"])]
         self.files.addItems(sorted(files, key=lambda s: (not s.endswith(".png"), s)))
         self.files.setCurrentRow(0)
+
+    def _delivery(self):
+        from .delivery_dialog import launch
+        launch(self, self.folder)
 
     def _open(self, path):
         allowed = (".png", ".csv", ".dxf", ".pdf", ".xlsx", ".json", ".tif", ".xml", ".txt", ".geojson")
