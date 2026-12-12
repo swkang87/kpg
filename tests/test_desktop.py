@@ -9,7 +9,7 @@ pytest.importorskip("PySide6")
 pytest.importorskip("qtawesome")
 rasterio = pytest.importorskip("rasterio")
 
-from PySide6.QtTest import QTest
+from PySide6.QtCore import QEvent
 from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog
 
 from kpg import engine
@@ -38,14 +38,18 @@ def window(monkeypatch):
         win.stop_job()
         idle(win)
     win.close()
+    win.deleteLater()
+    app.sendPostedEvents(win, QEvent.Type.DeferredDelete)
 
 
 def idle(win):
-    limit = time.monotonic() + 20
-    while win.job and time.monotonic() < limit:
-        QTest.qWait(10)
-    assert win.job is None
+    # Windows에서 작업 스레드가 파일 입출력 사이에 Python 실행권을 얻도록 양보한다.
+    limit = time.monotonic() + 60
+    while win.job is not None and time.monotonic() < limit:
+        QApplication.processEvents()
+        time.sleep(0.01)
     QApplication.processEvents()
+    assert win.job is None, win.status.text()
 
 
 def fake_engine(project, quality, mode, emit, cancel):

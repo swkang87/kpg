@@ -18,6 +18,11 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
           cache: pip
+      - name: Qt 화면 없이 실행할 때 필요한 Linux 라이브러리 설치
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libegl1 libgl1 libxkbcommon0 libfontconfig1
       - run: python -m pip install -r requirements-desktop.txt
       - name: 자동 검사
         run: python -m pytest -q -ra
