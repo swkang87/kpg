@@ -2,3 +2,4 @@
 PySide6-Essentials>=6.7,<7
 QtAwesome>=1.4,<2
 rasterio>=1.4,<2
+scipy>=1.13,<2

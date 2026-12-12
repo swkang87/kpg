@@ -475,6 +475,8 @@ class Window(QMainWindow):
         self.note.setWordWrap(True)
         layout.addWidget(self.note)
         layout.addStretch()
+        self.edit_cloud = button("점군 편집 및 분류", "selection-drag", self._edit_cloud)
+        layout.addWidget(self.edit_cloud)
         self.export_cloud = button("점군 내보내기", "file-export-outline", lambda: self.choose_export(self.data.cloud_file))
         self.export_ortho = button("정사사진 내보내기", "file-image-outline", lambda: self.choose_export(self.data.ortho_file))
         self.show_folder = button("결과 폴더 열기", "folder-open-outline", self._folder, "tool")
@@ -518,8 +520,31 @@ class Window(QMainWindow):
             self.sizes.addAction(f"{size} px", lambda checked=False, n=size: self.cloud.set_point_size(n))
         view.addAction("처리 로그", QKeySequence("Ctrl+L"), self.log_button.click)
         self.measure.add_menu(self.menuBar().addMenu("측량(&M)"))
+        self.field_menu = self.menuBar().addMenu("현장 작업(&T)")
+        self.a_edit_cloud = self.field_menu.addAction("점군 편집 및 분류...", self._edit_cloud)
         help_menu = self.menuBar().addMenu("도움말(&H)")
         help_menu.addAction("사용 방법", QKeySequence("F1"), self.help)
+
+    def _edit_cloud(self):
+        if self.job:
+            return
+        source = self.data.cloud_file if self.data else None
+        if not source:
+            name, _ = QFileDialog.getOpenFileName(self, "편집할 점군", "", "점군 (*.las *.laz)")
+            if not name:
+                return
+            source = Path(name)
+        try:
+            from .cloud_edit_dialog import launch
+
+            if self.data and self.data.cloud and self.data.cloud.index:
+                self.data.cloud.index.check_source()
+            edited = launch(self, source)
+            if edited:
+                self.console.appendPlainText(f"편집한 점군   {edited}")
+                self.open_path(edited)
+        except Exception as exc:
+            self._error(str(exc))
 
     def help(self):
         QMessageBox.information(self, "KPG 사용 방법",
@@ -537,7 +562,8 @@ class Window(QMainWindow):
             "Shift+F로 선택점을 확대하고 Ctrl+Shift+C로 좌표를 복사합니다. Esc로 선택을 해제합니다.\n\n"
             "3D 점군에서 D 거리, A 면적, V 체적, P 종횡단을 선택하세요. 점을 차례로 찍습니다. "
             "다각형은 Enter로 완성합니다. Backspace로 마지막 점을 취소하고 Esc로 측량을 종료합니다. "
-            "측정 기록은 프로젝트에 저장됩니다.")
+            "측정 기록은 프로젝트에 저장됩니다.\n\n"
+            "현장 작업에서 점군을 편집하세요. 내보낸 사본은 프로젝트에 새 자료로 추가됩니다.")
 
     def choose_photos(self):
         name = QFileDialog.getExistingDirectory(self, "원본 JPG 사진 폴더 선택")
@@ -749,6 +775,9 @@ class Window(QMainWindow):
             tab.setEnabled(active)
             action.setEnabled(active)
         self.export_cloud.setVisible(bool(data and data.cloud))
+        self.field_menu.setEnabled(idle)
+        self.edit_cloud.setVisible(bool(data and data.cloud))
+        self.edit_cloud.setEnabled(idle)
         self.export_ortho.setVisible(bool(data and data.ortho))
         self.export_cloud.setEnabled(idle)
         self.export_ortho.setEnabled(idle)
