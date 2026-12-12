@@ -132,3 +132,14 @@ def test_decimal_boundaries(tmp_path):
     with (out / "tiles.csv").open(encoding="utf-8-sig") as f:
         row = next(csv.DictReader(f))
     assert float(row["west"]) == .3 and float(row["south"]) == .6
+
+
+def test_underreported_laz_count(tmp_path):
+    src = _source(tmp_path / "누락.laz")
+    with laspy.open(src) as f:
+        count = f.header.point_count
+    with src.open("r+b") as stream:
+        stream.seek(247)
+        stream.write((count-1).to_bytes(8, "little"))
+    with pytest.raises(InputError):
+        run(src)

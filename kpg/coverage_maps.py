@@ -1,4 +1,6 @@
 """검수 격자를 북쪽이 위인 같은 축척의 세 장으로 그린다."""
+import csv
+from itertools import islice
 import math
 
 import numpy as np
@@ -55,7 +57,7 @@ def render(folder, t, domain, views, density, flags, photos, s, cancel):
             values = flags & 3
             values[flags & 4 != 0] = 4
             values[flags & 8 != 0] = 5
-            notes = ["영상 공백과 점군 공백을 우선 표시합니다. 구역별 중복 사유는 areas.csv에서 확인하세요.",
+            notes = ["영상 공백과 점군 공백을 우선 표시합니다. 번호는 큰 구역의 대표점입니다. 전체 목록은 areas.csv를 확인하세요.",
                      "수면·수목·가림과 처리 오류도 원인이 됩니다. 원본과 현장 범위를 확인한 뒤 추가 촬영 여부를 결정하세요."]
             if not s["estimated"]:
                 sub = f"취약 {s['weak_cells']:,}칸   /   {s['areas']:,}구역   /   카메라 자료 부족으로 중복도 미산정"
@@ -69,6 +71,19 @@ def render(folder, t, domain, views, density, flags, photos, s, cancel):
         rgb = colors[values]
         rgb[~domain] = (237, 242, 245)
         image.paste(Image.fromarray(rgb).resize((w, h), Image.Resampling.NEAREST), (x0, y0))
+        if key == "review":
+            # 좁은 곳에서 번호가 서로 겹치면 넓은 구역을 우선한다.
+            placed = []
+            with (folder / "areas.csv").open(encoding="utf-8-sig", newline="") as table:
+                for area in islice(csv.DictReader(table), 12):
+                    px = x0+(float(area["easting_m"])-t.c)/t.a*scale
+                    py = y0+(t.f-float(area["northing_m"]))/t.a*scale
+                    radius = 18 + max(0, len(area["area_id"])-2)*6
+                    if any(math.hypot(px-u, py-v) < radius+r+5 for u, v, r in placed):
+                        continue
+                    placed.append((px, py, radius))
+                    draw.ellipse((px-radius, py-radius, px+radius, py+radius), fill=ink, outline="white", width=2)
+                    text(px, py, area["area_id"], 19, "white", "mm")
         if key == "coverage":
             for p in photos:
                 if "easting_m" not in p:
@@ -94,5 +109,11 @@ def render(folder, t, domain, views, density, flags, photos, s, cancel):
         text(52, 1140, notes[1], 19)
         draw.line((52, 1189, 1148, 1189), fill="#c9d6df")
         text(52, 1227, f"검사 {s['cells']:,}칸   ·   회색은 검사 밖   ·   확인 사항 {len(s['warnings'])}건", 19, muted)
-        text(1148, 1227, "원본과 대조 후 판단", 19, teal, "rm")
+        # 인쇄 크기와 무관하게 쓸 수 있는 1·2·5 계열 막대 축척.
+        target = 195*t.a/scale
+        unit = 10**math.floor(math.log10(target))
+        length = max(m*unit for m in (1, 2, 5) if m*unit <= target)
+        left = 1148-length*scale/t.a
+        draw.line([(left, 1227), (left, 1238), (1148, 1238), (1148, 1227)], fill=ink, width=3)
+        text((left+1148)/2, 1216, f"{length:g} m", 19, ink, "mm")
         image.save(folder / (key+".png"))

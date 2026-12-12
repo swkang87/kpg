@@ -139,7 +139,7 @@ def _input_files(command, key, path):
             for group in ("pointcloud", "centerline", "measured"):
                 if cfg.section(group).get("file"):
                     yield cfg.file(group, "file")
-        elif command == "earthwork":
+        elif command == "earthwork" or (command == "surface-edit" and key != "plan"):
             for ext in (".msk", ".aux.xml", ".ovr"):
                 side = Path(str(path) + ext)
                 if side.exists():

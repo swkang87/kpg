@@ -111,6 +111,13 @@ TASKS = {
             "horizontal": Option("수평 허용 오차 (m)", None, 0.000001, 100000),
             "vertical": Option("수직 허용 오차 (m)", None, 0.000001, 100000),
         }),
+    "surface-edit": Task(
+        "3D 지형 편집과 단면", "표고 GeoTIFF에 구역 편집과 브레이크라인을 적용하고 직선 단면을 만듭니다. "
+        "편집 지시서 또는 같은 원본에 저장한 surface.json을 선택하세요. 계획고 대조에는 공통 표고 기준명이 필요합니다.",
+        "surface_task", (Source("source", "원본 표고", "표고 GeoTIFF (*.tif *.tiff)"),
+                         Source("plan", "편집 지시서 또는 기록", "지형 편집 (*.json)"),
+                         Source("reference", "계획고 (선택)", "표고 GeoTIFF (*.tif *.tiff)", optional=True)),
+        {"step": Option("단면 간격 (m, 선택)", None, 0.001, 10000)}),
     "earthwork": Task(
         "지형 간 토공량 비교", "기존 높이에서 설계 또는 이후 높이를 뺍니다. 양수는 절토, 음수는 성토입니다. "
         "양쪽의 좌표계와 격자, 수직 기준을 먼저 확인하세요. 결측은 계산에서 제외합니다.",

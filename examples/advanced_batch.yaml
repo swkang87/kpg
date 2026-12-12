@@ -1,0 +1,36 @@
+# advanced_demo로 만든 연습 폴더 안에 복사한다. 수치는 실습 전용이다.
+format: KPG-batch-plan-1
+jobs:
+  - name: 타일
+    command: cloud-tiles
+    inputs:
+      source: 모의 ODX/odm_georeferencing/odm_georeferenced_model.laz
+    options:
+      size: 16
+  - name: 촬영 검수
+    command: coverage
+    inputs:
+      source: 모의 ODX
+    options:
+      cell: 2
+      min_views: 3
+      min_density: 20
+  - name: 분류 후보
+    command: cloud-classify
+    inputs:
+      source: 모의 ODX/odm_georeferencing/odm_georeferenced_model.laz
+  - name: 지형 보정
+    command: surface-edit
+    inputs:
+      source: 기존 지형.tif
+      plan: 편집 지시.json
+      reference: 계획고.tif
+  - name: 보정 전후 물량
+    command: earthwork
+    inputs:
+      source: 기존 지형.tif
+      reference: "@지형 보정/edited.tif"
+    options:
+      datum: 합성 기준 Z
+      axis: x
+      spacing: 2

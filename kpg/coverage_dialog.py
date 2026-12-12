@@ -101,34 +101,60 @@ class Report:
 
 
 def _load(folder, cancel):
+    from .coverage import AREA_FIELDS, PHOTO_FIELDS
+
     record = evidence.verify_result(folder, cancel=cancel)
     required = {"photos.csv", "areas.csv", "evidence.csv", "coverage.tif"}
     if record["command"] != "coverage" or not required.issubset(record.get("artifacts", {})):
         raise InputError("사진측량 정밀 검수를 실행해 만든 결과 폴더를 고르세요.")
     summary = record["summary"]
+    counters = ("width", "height", "photos", "aligned", "missing", "empty_cells", "weak_cells",
+                "areas", "projected", "unknown", "absent_files", "cells")
+    if (any(type(summary.get(k)) is not int or summary[k] < 0 for k in counters)
+            or not isinstance(summary.get("warnings"), list)
+            or not all(isinstance(w, str) for w in summary["warnings"])
+            or not isinstance(summary.get("assessment"), str)
+            or any(spec.validate(record["options"].get(key)) != summary.get(key)
+                   for key, spec in field_tasks.TASKS["coverage"].options.items())):
+        raise InputError("검수 결과의 조건과 집계 항목을 확인하세요.")
     with rasterio.Env(GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR", GDAL_PAM_ENABLED="NO"), \
             rasterio.open(folder / "coverage.tif", driver="GTiff") as ds:
         transform = ds.transform
         if (ds.count != 4 or ds.width * ds.height > 1_000_000 or ds.nodata != EMPTY
                 or ds.width != summary["width"] or ds.height != summary["height"]
-                or not ds.crs or not np.isfinite(transform).all() or transform.b or transform.d or not transform.a > 0
+                or not ds.crs or ds.crs != rasterio.crs.CRS.from_user_input(summary["crs"])
+                or not np.isfinite(transform).all() or transform.b or transform.d or not transform.a > 0
                 or not np.isclose(transform.a, -transform.e) or not np.isclose(transform.a, summary["cell"])):
             raise InputError("검수 격자와 결과 기록의 크기, 방향 또는 저장 형식이 다릅니다.")
         grid = ds.read()
         if not np.isfinite(grid).all():
             raise InputError("검수 격자에 유효하지 않은 값이 있습니다.")
 
-    def rows(name):
+    def rows(name, fields):
         result = []
         with (folder / name).open(encoding="utf-8-sig", newline="") as stream:
-            for row in csv.DictReader(stream):
+            reader = csv.DictReader(stream)
+            if not set(fields).issubset(reader.fieldnames or ()):
+                raise InputError(f"필수 열이 없습니다. {name}")
+            for row in reader:
                 _check(cancel)
+                if None in row or None in row.values() or len(result) >= 1_000_000:
+                    raise InputError(f"검수 표의 열과 행 수를 확인하세요. {name}")
                 result.append(row)
         return result
 
-    photos, areas, messages = rows("photos.csv"), rows("areas.csv"), rows("evidence.csv")
+    photos, areas = rows("photos.csv", PHOTO_FIELDS), rows("areas.csv", AREA_FIELDS)
+    messages = rows("evidence.csv", ("source", "image", "message"))
+    if len(photos) != summary["photos"] or len(areas) != summary["areas"]:
+        raise InputError("사진 또는 취약 구역 수가 결과 기록과 다릅니다.")
+    for row in areas:
+        for key in ("area_m2", "easting_m", "northing_m", "min_density"):
+            _number(row, key)
     cameras = {}
     for i, photo in enumerate(photos):
+        for key in ("height_m", "tilt_deg"):
+            if photo[key]:
+                _number(photo, key)
         if photo["easting_m"] and photo["northing_m"]:
             pixel = _pixel(transform, photo)
             angle = _number(photo, "heading_deg") if photo["heading_deg"] else None
@@ -201,9 +227,6 @@ class SurveyMap(QWidget):
             self._drag = pos
             self.update()
         self.pointer.emit(self.report.sample(self.pixel(pos)))
-
-    def leaveEvent(self, event):
-        self.pointer.emit("")
 
     def mouseReleaseEvent(self, event):
         if self._drag is None:
@@ -646,6 +669,7 @@ class CoverageDialog(QDialog):
 
     def _display(self, report):
         self.report = self.view.report = report
+        self._readout("")
         stats, settings = report.summary, report.options
         self.location.setText(str(report.folder))
         self.location.setToolTip(str(report.folder))

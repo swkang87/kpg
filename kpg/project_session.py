@@ -206,11 +206,14 @@ class Session:
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes
 
-    def add(self, path, side=None):
+    def add(self, path, side=None, *, expected_digest=None):
         """일반 열기와 새 처리 결과를 같은 방식으로 등록한다."""
         def task(job):
             data = Workspace.open(path, side, cancel=job.cancel, log=job.line.emit)
-            return data, Entry.create(data, cancel=job.cancel)
+            entry = Entry.create(data, cancel=job.cancel)
+            if expected_digest is not None and entry.digest != expected_digest:
+                raise InputError("결과 창을 연 뒤 점군이 변경되었습니다. 원본 결과를 다시 확인하세요")
+            return data, entry
 
         def done(pair):
             data, entry = pair

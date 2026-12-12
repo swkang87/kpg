@@ -17,8 +17,11 @@ from .config import InputError
 # 폴더명이나 task.json의 자유 입력값에서 ZIP 안의 경로를 만들지 않는다.
 TITLES = {"cloud-edit": "점군 편집", "cloud-tiles": "점군 타일", "terrain": "지형 모델", "quality-report": "품질 검토",
           "earthwork": "토공량", "cad-sheets": "종횡단 도면", "ortho-edit": "정사사진 벡터",
-          "field-compare": "결과 비교", "coverage": "사진측량 정밀 검수", "cloud-classify": "자동 분류 후보"}
+          "field-compare": "결과 비교", "coverage": "사진측량 정밀 검수", "cloud-classify": "자동 분류 후보",
+          "surface-edit": "지형 편집과 단면"}
 LIGHT = {
+    "surface-edit": ("preview.png", "difference.png", "edits.csv", "edits.dxf",
+                     "section.csv", "section.dxf", "section.png"),
     "cloud-classify": ("candidates.png", "candidate_counts.csv"),
     "coverage": ("coverage.png", "density.png", "review.png", "areas.csv"),
     "cloud-tiles": ("tiles.png", "tiles.csv"),
@@ -35,6 +38,7 @@ LIGHT = {
     "field-compare": ("compare.csv", "compare_points.csv", "compare_conditions.csv", "compare.xlsx", "compare.png"),
 }
 DATA = {"cloud-classify": ("edited.laz",), "coverage": ("coverage.tif",),
+        "surface-edit": ("edited.tif", "difference.tif"),
         "cloud-edit": ("edited.las", "edited.laz"), "ortho-edit": ("edited.tif",),
         "terrain": ("dsm.tif", "dtm.tif", "slope.tif", "hillshade.tif"), "earthwork": ("difference.tif",)}
 MANIFEST = "manifest.json"
@@ -107,7 +111,7 @@ def _catalog(folder, *, verify, cancel):
     if marker.name == "task.json":
         task = record.get("command")
         _require(record.get("format") == "KPG-result-1" and isinstance(task, str)
-                 and task in TITLES and not task.endswith("-edit"), "지원하는 현장 작업 결과가 아닙니다")
+                 and task in TITLES and task not in ("cloud-edit", "ortho-edit"), "지원하는 현장 작업 결과가 아닙니다")
         version = record.get("version")
         hashed = record.get("artifacts")
         if version != "0.10.0" or "artifacts" in record:

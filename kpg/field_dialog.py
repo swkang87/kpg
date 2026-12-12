@@ -181,7 +181,7 @@ def summary_line(folder):
     if record.exists():
         data = json.loads(record.read_text(encoding="utf-8"))
         stats = data["summary"]
-        if data["command"] in ("field-compare", "cloud-tiles", "coverage", "cloud-classify"):
+        if data["command"] in ("field-compare", "cloud-tiles", "coverage", "cloud-classify", "surface-edit"):
             return stats["assessment"]
         if data["command"] == "cad-sheets":
             return (f"횡단 {stats['drawn']}/{stats['stations']}개   ·   실측 대조 {stats['compared']}/{stats['measured']}점"
@@ -232,6 +232,8 @@ class Results(QDialog):
         self.message = label("파일을 두 번 클릭하면 연결된 프로그램에서 엽니다.", "muted")
         row = QHBoxLayout()
         row.addWidget(self.message, 1)
+        if (folder / "dtm.tif").is_file() and not (folder / "dtm.tif").is_symlink():
+            row.addWidget(button("DTM 편집과 단면", "terrain", self._surface))
         row.addWidget(button("납품 ZIP", "archive-outline", self._delivery))
         row.addWidget(button("결과 폴더", "folder-open-outline", lambda: self._open(folder)))
         row.addWidget(button("닫기", "", self.accept, "primary"))
@@ -241,6 +243,7 @@ class Results(QDialog):
         self.files.itemDoubleClicked.connect(lambda item: self._open(folder / item.text()))
         record = json.loads((folder / "task.json").read_text(encoding="utf-8"))
         self.command = record["command"]
+        self.hashes = record.get("artifacts", {})
         if self.command in ("cloud-tiles", "cloud-classify"):
             self.message.setText("LAS·LAZ 파일을 두 번 클릭하면 선택한 점군을 KPG에서 엽니다.")
         files = [p.name for p in folder.iterdir() if p.is_file() and not p.is_symlink()
@@ -248,6 +251,12 @@ class Results(QDialog):
         first = record["summary"].get("preview")
         self.files.addItems(sorted(files, key=lambda s: (s != first, not s.endswith(".png"), s)))
         self.files.setCurrentRow(0)
+
+    def _surface(self):
+        from .surface_dialog import launch
+        folder = launch(self, self.folder / "dtm.tif")
+        if folder:
+            Results(self, TASKS["surface-edit"].title, folder).open()
 
     def _delivery(self):
         from .delivery_dialog import launch
@@ -261,7 +270,7 @@ class Results(QDialog):
                 window = window.parent()
             if window and not window.job:
                 self.accept()
-                window.open_path(path)
+                window.session.add(path, expected_digest=self.hashes.get(path.name))
             return
         allowed = (".png", ".csv", ".dxf", ".pdf", ".xlsx", ".json", ".tif", ".xml", ".txt", ".geojson")
         if (path != self.folder and (path.suffix.lower() not in allowed or path.is_symlink())

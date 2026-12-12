@@ -535,6 +535,9 @@ class Window(QMainWindow):
         self.a_edit_cloud = self.field_menu.addAction("점군 편집 및 분류...", self._edit_cloud)
         self.field_actions = {}
         for command, task in TASKS.items():
+            if command == "surface-edit":
+                self.field_actions[command] = self.field_menu.addAction(task.title + "...", self._surface)
+                continue
             if command == "coverage":
                 self.field_actions[command] = self.a_coverage
                 self.field_menu.addAction(self.a_coverage)
@@ -549,6 +552,16 @@ class Window(QMainWindow):
         self.a_delivery = self.field_menu.addAction("납품 ZIP 만들기 및 검증...", self._delivery)
         help_menu = self.menuBar().addMenu("도움말(&H)")
         help_menu.addAction("사용 방법", QKeySequence("F1"), self.help)
+
+    def _surface(self):
+        if self.job:
+            return
+        from .surface_dialog import launch
+        from .field_dialog import Results
+        folder = launch(self)
+        if folder:
+            self.status.setText(f"편집 지형과 단면 내보내기 완료   {folder}")
+            Results(self, TASKS["surface-edit"].title, folder).open()
 
     def _coverage(self):
         if self.job:
@@ -636,6 +649,8 @@ class Window(QMainWindow):
             "현장 작업에서 점군 편집, 지형 모델, 품질보고서, 지형 간 토공량, 종횡단 도면과 "
             "정사사진 벡터화를 선택하세요. 편집 사본은 프로젝트에 새 자료로 추가됩니다. "
             "계산 조건은 각 결과 폴더의 settings.json으로 다시 불러올 수 있습니다.\n\n"
+            "처리 메뉴의 사진측량 정밀 검수에서 중복도와 빈 곳을 확인하세요. 현장 작업에서 점군을 타일로 나누고 "
+            "자동 분류 후보를 검토하거나 3D 지형 편집과 단면에서 DTM을 열 수 있습니다.\n\n"
             "처리 메뉴에서 A/B 연속 처리 또는 작업 대기열을 엽니다. 현장 작업의 두 실행 결과 비교에서 "
             "같은 종류의 결과 폴더를 비교하고 저장한 결과 다시 보기에서 성과품을 확인하세요. "
             "납품 ZIP에서 검토한 결과를 선택해 묶거나 전달받은 ZIP을 검사할 수 있습니다.")

@@ -38,6 +38,9 @@ def _partition(reader, work, size, chunk, cancel):
     if shutil.disk_usage(work).free < required:
         raise InputError(f"임시 저장 공간이 부족합니다. 최소 {required:,}바이트가 필요합니다")
 
+    if sum(map(int, h.number_of_points_by_return)) > h.point_count:
+        raise InputError("머리글의 반사 차수별 점 수 합계가 전체 점 수보다 큽니다")
+    minimum, maximum = np.full(3, np.inf), np.full(3, -np.inf)
     total = 0
     counts = {}
     for points in reader.chunk_iterator(chunk):
@@ -45,8 +48,9 @@ def _partition(reader, work, size, chunk, cancel):
         if not len(points):
             continue
         xyz = np.array([points.x, points.y, points.z])
-        if (not np.isfinite(xyz).all() or (xyz.min(axis=1) < h.mins - tol).any()
-                or (xyz.max(axis=1) > h.maxs + tol).any()):
+        minimum = np.minimum(minimum, xyz.min(axis=1))
+        maximum = np.maximum(maximum, xyz.max(axis=1))
+        if (not np.isfinite(xyz).all() or (minimum < h.mins - tol).any() or (maximum > h.maxs + tol).any()):
             raise InputError("머리글을 벗어난 점군 좌표가 있습니다")
         x, y = np.floor((xyz[:2] + tol[:2, None]) / size).astype(np.int64) - low[:, None]
         if x.min() < 0 or y.min() < 0 or x.max() >= width or y.max() >= height:
@@ -68,6 +72,8 @@ def _partition(reader, work, size, chunk, cancel):
         total += len(points)
     if total != h.point_count:
         raise InputError(f"점군이 잘렸습니다. 머리글 {h.point_count:,}점, 실제 {total:,}점")
+    if (minimum > h.mins + tol).any() or (maximum < h.maxs - tol).any():
+        raise InputError("실제 점군의 최소·최대 좌표가 머리글과 다릅니다")
     return counts, width, height, int(low[0]), int(high[1])
 
 
