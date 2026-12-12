@@ -482,6 +482,8 @@ class Window(QMainWindow):
         layout.addWidget(self.edit_cloud)
         self.terrain_button = button("지형 모델과 등고선", "terrain", lambda: run_dialog(self, "terrain"))
         layout.addWidget(self.terrain_button)
+        self.edit_ortho = button("정사사진 편집과 벡터화", "vector-polyline", self._edit_ortho)
+        layout.addWidget(self.edit_ortho)
         self.export_cloud = button("점군 내보내기", "file-export-outline", lambda: self.choose_export(self.data.cloud_file))
         self.export_ortho = button("정사사진 내보내기", "file-image-outline", lambda: self.choose_export(self.data.ortho_file))
         self.show_folder = button("결과 폴더 열기", "folder-open-outline", self._folder, "tool")
@@ -531,6 +533,7 @@ class Window(QMainWindow):
         for command, task in TASKS.items():
             self.field_actions[command] = self.field_menu.addAction(
                 task.title + "...", lambda checked=False, key=command: run_dialog(self, key))
+        self.a_edit_ortho = self.field_menu.addAction("정사사진 편집과 벡터화...", self._edit_ortho)
         help_menu = self.menuBar().addMenu("도움말(&H)")
         help_menu.addAction("사용 방법", QKeySequence("F1"), self.help)
 
@@ -555,6 +558,25 @@ class Window(QMainWindow):
         except Exception as exc:
             self._error(str(exc))
 
+    def _edit_ortho(self):
+        if self.job:
+            return
+        source = self.data.ortho_file if self.data else None
+        if not source:
+            name, _ = QFileDialog.getOpenFileName(self, "편집할 정사사진", "", "RGB GeoTIFF (*.tif *.tiff)")
+            if not name:
+                return
+            source = Path(name)
+        try:
+            from .ortho_edit import launch
+
+            folder = launch(self, source)
+            if folder:
+                self.console.appendPlainText(f"정사사진 사본과 벡터 결과   {folder}")
+                self.open_path(folder / "edited.tif")
+        except Exception as exc:
+            self._error(str(exc))
+
     def help(self):
         QMessageBox.information(self, "KPG 사용 방법",
             "Ctrl+N으로 새 프로젝트를 만들면 사진과 처리 결과가 왼쪽에 쌓입니다. "
@@ -572,7 +594,9 @@ class Window(QMainWindow):
             "3D 점군에서 D 거리, A 면적, V 체적, P 종횡단을 선택하세요. 점을 차례로 찍습니다. "
             "다각형은 Enter로 완성합니다. Backspace로 마지막 점을 취소하고 Esc로 측량을 종료합니다. "
             "측정 기록은 프로젝트에 저장됩니다.\n\n"
-            "현장 작업에서 점군을 편집하세요. 내보낸 사본은 프로젝트에 새 자료로 추가됩니다.")
+            "현장 작업에서 점군 편집, 지형 모델, 품질보고서, 지형 간 토공량, 종횡단 도면과 "
+            "정사사진 벡터화를 선택하세요. 편집 사본은 프로젝트에 새 자료로 추가됩니다. "
+            "계산 조건은 각 결과 폴더의 settings.json으로 다시 불러올 수 있습니다.")
 
     def choose_photos(self):
         name = QFileDialog.getExistingDirectory(self, "원본 JPG 사진 폴더 선택")
@@ -795,6 +819,8 @@ class Window(QMainWindow):
         self.edit_cloud.setEnabled(idle)
         self.terrain_button.setVisible(bool(data and data.cloud))
         self.terrain_button.setEnabled(idle)
+        self.edit_ortho.setVisible(bool(data and data.ortho_file))
+        self.edit_ortho.setEnabled(idle)
         self.export_ortho.setVisible(bool(data and data.ortho))
         self.export_cloud.setEnabled(idle)
         self.export_ortho.setEnabled(idle)

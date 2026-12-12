@@ -99,3 +99,27 @@ def test_quality_report_from_gui_separates_controls(gui, tmp_path, monkeypatch):
     assert summary["alignment"]["missing"] == 1 and summary["exceeded"] == 1
     assert (result.folder / "quality.pdf").read_bytes().startswith(b"%PDF")
     result.accept()
+
+
+def test_ortho_output_opens_in_same_project(gui, tmp_path, monkeypatch):
+    from test_ortho_model import FEATURES, fixture_raster
+    from kpg import ortho_edit
+    from kpg.ortho_model import Source, State, export
+
+    src = fixture_raster(tmp_path / "시험 정사.tif", width=800, height=600)
+    gui.open_path(src)
+    wait_for(gui)
+    assert gui.edit_ortho.isVisible() and not gui.edit_cloud.isVisible()
+    before = src.read_bytes()
+
+    def launch(parent, path):
+        assert path == src
+        return export(Source.open(path), State(contrast=110, features=FEATURES), tmp_path)
+
+    monkeypatch.setattr(ortho_edit, "launch", launch)
+    gui.edit_ortho.click()
+    wait_for(gui)
+    assert not gui.errors
+    assert gui.data.ortho_file.name == "edited.tif"
+    assert (gui.data.ortho_file.parent / "vectors.dxf").exists()
+    assert gui.session.project.entries[0].path == src and src.read_bytes() == before
