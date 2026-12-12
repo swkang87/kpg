@@ -18,6 +18,8 @@ from .cloud_view import CloudView
 from .config import InputError
 from .desktop_style import ACCENT, apply_style
 from .desktop_widgets import button, icon, label, panel, rule
+from .field_dialog import run_dialog
+from .field_tasks import TASKS
 from .measure_panel import MeasurePanel
 from .imagery import ImageView, PhotoList, photo_preview
 from .prepare import prepare
@@ -69,6 +71,7 @@ class Window(QMainWindow):
         self.preparing = False
         self.reading = False
         self.measuring = False
+        self.field = False
         self.setAcceptDrops(True)
         self.setWindowTitle("KPG  |  관보 드론 사진측량")
         self.setWindowIcon(icon("layers-outline", ACCENT))
@@ -477,6 +480,8 @@ class Window(QMainWindow):
         layout.addStretch()
         self.edit_cloud = button("점군 편집 및 분류", "selection-drag", self._edit_cloud)
         layout.addWidget(self.edit_cloud)
+        self.terrain_button = button("지형 모델과 등고선", "terrain", lambda: run_dialog(self, "terrain"))
+        layout.addWidget(self.terrain_button)
         self.export_cloud = button("점군 내보내기", "file-export-outline", lambda: self.choose_export(self.data.cloud_file))
         self.export_ortho = button("정사사진 내보내기", "file-image-outline", lambda: self.choose_export(self.data.ortho_file))
         self.show_folder = button("결과 폴더 열기", "folder-open-outline", self._folder, "tool")
@@ -522,6 +527,10 @@ class Window(QMainWindow):
         self.measure.add_menu(self.menuBar().addMenu("측량(&M)"))
         self.field_menu = self.menuBar().addMenu("현장 작업(&T)")
         self.a_edit_cloud = self.field_menu.addAction("점군 편집 및 분류...", self._edit_cloud)
+        self.field_actions = {}
+        for command, task in TASKS.items():
+            self.field_actions[command] = self.field_menu.addAction(
+                task.title + "...", lambda checked=False, key=command: run_dialog(self, key))
         help_menu = self.menuBar().addMenu("도움말(&H)")
         help_menu.addAction("사용 방법", QKeySequence("F1"), self.help)
 
@@ -639,7 +648,7 @@ class Window(QMainWindow):
         self._run("사진을 복사하고 입력을 점검합니다", process, self.open_path, processing=True)
 
     def stop_job(self):
-        if self.job and (self.processing or self.preparing or self.reading or self.measuring):
+        if self.job and (self.processing or self.preparing or self.reading or self.measuring or self.field):
             self.job.cancel.set()
             self.stop.setEnabled(False)
             self.stop_prepare.setEnabled(False)
@@ -664,13 +673,14 @@ class Window(QMainWindow):
         if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path if path.is_dir() else path.parent))):
             self._error(f"폴더를 열 수 없습니다. {path}")
 
-    def _run(self, message, task, done, processing=False, reading=False, measuring=False):
+    def _run(self, message, task, done, processing=False, reading=False, measuring=False, field=False):
         if self.job:
             return
         self.status.setText(message)
         self.processing = processing
         self.reading = reading
         self.measuring = measuring
+        self.field = field
         self.job = Job(task, self)
         self.job.line.connect(self._log)
         self.job.finished.connect(self._finished)
@@ -684,14 +694,17 @@ class Window(QMainWindow):
         job.deleteLater()
         if self.processing:
             self._stage(None)
-        measuring = self.measuring
+        measuring, field = self.measuring, self.field
+        self.field = False
         aborted = (self.reading or measuring) and job.cancel.is_set()
         self.measuring = False
         self.reading = False
         self.processing = False
         self.preparing = False
         self._enable_controls()
-        if aborted or isinstance(job.error, CancelledError):
+        if field and isinstance(job.error, CancelledError):
+            self.status.setText("현장 작업을 중단했습니다")
+        elif aborted or isinstance(job.error, CancelledError):
             self.status.setText("측량을 중단했습니다" if measuring else "자료 읽기를 중단했습니다")
             if measuring:
                 self.measure.reset_history()
@@ -763,11 +776,13 @@ class Window(QMainWindow):
         self.start.setEnabled(can_start)
         self.a_start.setEnabled(can_start)
         self.stop.setVisible(self.processing)
-        self.stop_prepare.setText("측량 중단" if self.measuring else "읽기 중단" if self.reading else "입력 준비 중단")
-        self.stop_prepare.setVisible(self.preparing or self.reading or self.measuring)
-        self.stop_prepare.setEnabled(self.preparing or self.reading or self.measuring)
+        self.stop_prepare.setText("현장 작업 중단" if self.field else "측량 중단" if self.measuring
+                                  else "읽기 중단" if self.reading else "입력 준비 중단")
+        cancellable = self.preparing or self.reading or self.measuring or self.field
+        self.stop_prepare.setVisible(cancellable)
+        self.stop_prepare.setEnabled(cancellable)
         self.stop.setEnabled(self.processing)
-        self.a_stop.setEnabled(self.processing or self.preparing or self.reading or self.measuring)
+        self.a_stop.setEnabled(self.processing or cancellable)
         self.a_fit.setEnabled(bool(data))
         self._cloud_info()
         for i, (tab, action) in enumerate(zip(self.tabs, self.views)):
@@ -778,6 +793,8 @@ class Window(QMainWindow):
         self.field_menu.setEnabled(idle)
         self.edit_cloud.setVisible(bool(data and data.cloud))
         self.edit_cloud.setEnabled(idle)
+        self.terrain_button.setVisible(bool(data and data.cloud))
+        self.terrain_button.setEnabled(idle)
         self.export_ortho.setVisible(bool(data and data.ortho))
         self.export_cloud.setEnabled(idle)
         self.export_ortho.setEnabled(idle)
@@ -969,7 +986,7 @@ class Window(QMainWindow):
     def closeEvent(self, event):
         if self.job:
             event.ignore()
-            if self.reading or self.measuring:
+            if self.reading or self.measuring or self.field:
                 self.stop_job()
             elif self.processing or self.preparing:
                 result = QMessageBox.question(self, "처리 중", "진행 중인 사진측량을 중단할까요?")

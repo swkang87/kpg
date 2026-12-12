@@ -36,3 +36,36 @@ def test_cloud_copy_added_without_changing_original(gui, monkeypatch, tmp_path):
     assert [e.path for e in gui.session.project.entries] == [src, dest]
     assert gui.data.cloud_file == dest
     assert src.read_bytes() == before
+
+
+def test_terrain_dialog_integrated(gui, tmp_path, monkeypatch):
+    pytest.importorskip("contourpy")
+    from kpg.field_dialog import Settings, Results
+
+    src = tmp_path / "점군.las"
+    generate(src, 80)
+    out = tmp_path / "결과"
+    monkeypatch.setenv("KPG_CLOUD_CACHE", str(tmp_path / "캐시"))
+    gui.open_path(src)
+    wait_for(gui)
+
+    def accept(dialog):
+        assert dialog.paths["source"].text() == str(src)
+        dialog.paths["output"].setText(str(out))
+        dialog.values["resolution"].setText("nan")
+        dialog.accept()
+        assert not dialog.result()
+        dialog.values["resolution"].setText("0.5")
+        dialog.accept()
+        return dialog.result()
+
+    monkeypatch.setattr(Settings, "exec", accept)
+    gui.field_actions["terrain"].trigger()
+    assert gui.field and not gui.field_menu.isEnabled() and gui.stop_prepare.isVisible()
+    wait_for(gui)
+    assert not gui.errors and gui.field_menu.isEnabled()
+    result = gui.findChild(Results)
+    assert result and not result.pixmap.isNull()
+    assert (result.folder / "tin.dxf").exists()
+    assert (result.folder / "dtm.tif").exists()
+    result.accept()

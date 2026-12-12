@@ -11,6 +11,7 @@ from . import __version__
 from .compare import compare_sections, parse_runs
 from .config import Config, InputError, number, positive, safe_output
 from .dji_meta import FIELDS, inspect
+from .field_tasks import TASKS, add_commands, run_command
 from .gcp_writer import make_gcp
 from .geo_writer import DETAIL_FIELDS, make_geo
 from .odx_report import odx_report
@@ -66,6 +67,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m kpg", description="관보 드론 사진측량과 점군 비교시험")
     parser.add_argument("--version", action="version", version=__version__)
     commands = parser.add_subparsers(dest="command", required=True)
+    add_commands(commands)
     cloud_cmd = commands.add_parser(
         "cloud-index", help="LAS/LAZ 색인 생성과 원본 점 검색",
         description="LAS/LAZ의 색인을 만들거나 재사용합니다. 평면 검색 시 원본 점 번호는 1부터 셉니다.",
@@ -112,6 +114,19 @@ def main(argv=None):
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="backslashreplace")
+    if args.command in TASKS:
+        try:
+            print(f"완료: {run_command(args)}")
+            return 0
+        except ImportError as exc:
+            print(f"requirements-desktop.txt를 설치하세요. {exc}", file=sys.stderr)
+            return 1
+        except (OSError, ValueError, ProjError, csv.Error, yaml.YAMLError, RuntimeError) as exc:
+            print(f"오류: {exc}", file=sys.stderr)
+            return 1
+        except KeyboardInterrupt:
+            print("현장 작업을 중단했습니다", file=sys.stderr)
+            return 130
     if args.command == "cloud-index":
         return _cloud_index(args, cloud_cmd)
     if args.command == "process":

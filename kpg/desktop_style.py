@@ -51,11 +51,15 @@ QPushButton:disabled, QPushButton#primary:disabled, QComboBox:disabled {
 QPushButton#tool:disabled, QPushButton#tab:disabled { color: #76868f; background: transparent; }
 QMenu::item:disabled { color: #778894; }
 QComboBox QAbstractItemView { background: #283744; selection-background-color: #3d5565; }
-QSpinBox, QDoubleSpinBox {
+QLineEdit#fieldValue, QSpinBox, QDoubleSpinBox {
     padding: 6px 8px; min-height: 18px; background: #192229; border: 1px solid #42505a;
     border-radius: 4px; selection-background-color: #26665c;
 }
 QSpinBox:disabled, QDoubleSpinBox:disabled { color: #9daeb9; }
+QScrollArea > QWidget > QWidget#work { background: #202931; }
+QListWidget#results { background: #182129; border: 1px solid #37454e; }
+QListWidget#results::item { padding: 6px 4px; }
+QListWidget#results::item:selected { background: #20514f; }
 QListWidget#history, QListWidget#recent { border: none; background: transparent; outline: none; }
 QListWidget#history::item { height: 34px; padding: 1px 4px; border-radius: 4px; }
 QListWidget#recent::item { height: 42px; padding: 3px 14px; border-radius: 5px; background: #202d37; }

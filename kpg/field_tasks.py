@@ -1,0 +1,180 @@
+"""현장별 조건을 분리한 실행기. 설정 파일에서는 계산 조건만 다시 쓴다."""
+from concurrent.futures import CancelledError
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from importlib import import_module
+import json
+from math import isfinite
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from uuid import uuid4
+
+from . import __version__
+from .config import InputError
+
+
+@dataclass(frozen=True)
+class Source:
+    key: str
+    label: str
+    pattern: str = ""
+    optional: bool = False
+
+
+@dataclass(frozen=True)
+class Option:
+    label: str
+    default: float | str | int | None
+    minimum: float = 0
+    maximum: float = 0
+    choices: tuple = ()
+    integer: bool = False
+    local: bool = False
+
+    @property
+    def kind(self):
+        if isinstance(self.default, str):
+            return str
+        return int if self.integer or type(self.default) is int else float
+
+    def validate(self, value):
+        if self.default is None and value is None:
+            return None
+        if self.kind is str:
+            if (not isinstance(value, str) or not value.strip() or len(value) > 128
+                    or not value.isprintable() or (self.choices and value not in dict(self.choices))):
+                raise InputError(f"{self.label}을 확인하세요")
+            return value.strip()
+        if (type(value) not in (int, float) or self.kind is int and type(value) is not int
+                or not self.minimum <= value <= self.maximum or not isfinite(value)):
+            raise InputError(f"{self.label} 범위는 {self.minimum} ~ {self.maximum}입니다")
+        return self.kind(value)
+
+
+@dataclass(frozen=True)
+class Task:
+    title: str
+    note: str
+    module: str
+    sources: tuple
+    options: dict
+
+
+TASKS = {
+    "terrain": Task(
+        "지형 모델과 등고선", "지면 분류가 있는 점군으로 DSM, DTM, 경사, 음영, 등고선과 삼각망을 만듭니다. "
+        "보간 거리가 0이면 빈 곳을 채우지 않습니다.",
+        "terrain", (Source("source", "점군", "LAS · LAZ (*.las *.laz)"),),
+        {
+            "resolution": Option("격자 간격 (m)", 0.5, 0.01, 100),
+            "interval": Option("등고 간격 (m)", 1., 0.01, 100),
+            "gap": Option("최대 보간 거리 (m)", 0., 0., 100),
+            "ground_class": Option("지면 분류 번호", 2, 0, 255),
+        }),
+}
+
+
+def _unique(items):
+    result = {}
+    for key, value in items:
+        if key in result:
+            raise InputError(f"중복 설정 {key}")
+        result[key] = value
+    return result
+
+
+def read_preset(command, path):
+    if path.stat().st_size > 64 * 1024:
+        raise InputError("계산 설정 파일이 너무 큽니다")
+    raw = json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=_unique)
+    fields = TASKS[command].options
+    expected = {key for key in fields if not fields[key].local}
+    if (not isinstance(raw, dict) or set(raw) != {"format", "command", "options"}
+            or raw["format"] != "KPG-settings-1" or raw["command"] != command
+            or not isinstance(raw["options"], dict) or set(raw["options"]) != expected):
+        raise InputError("이 작업의 settings.json 형식과 맞지 않습니다")
+    return {key: fields[key].validate(v) for key, v in raw["options"].items()}
+
+
+def _save(path, data):
+    path.write_text(json.dumps(data, ensure_ascii=False, allow_nan=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _check(cancel):
+    if cancel is not None and cancel.is_set():
+        raise CancelledError
+
+
+def _stamp(path):
+    stat = path.stat()
+    return stat.st_size, stat.st_mtime_ns, stat.st_ino
+
+
+def execute(command, output, *, inputs, options, cancel=None):
+    """완료 후 새 폴더로 한 번에 공개한다. 이전 결과나 입력은 수정하지 않는다."""
+    from .cloud_index import hash_file
+
+    task = TASKS[command]
+    _check(cancel)
+    if set(options) - task.options.keys() or set(inputs) - {s.key for s in task.sources}:
+        raise InputError("작업에 없는 입력 또는 설정입니다")
+    params = {key: spec.validate(options.get(key, spec.default)) for key, spec in task.options.items()}
+    if not output:
+        raise InputError("결과 폴더를 지정하세요")
+    parent = Path(output).resolve()
+    sources = {}
+    for spec in task.sources:
+        value = inputs.get(spec.key)
+        if not value and spec.optional:
+            continue
+        if value and Path(value).is_symlink():
+            raise InputError(f"{spec.label} 원본을 선택하세요. 링크는 사용할 수 없습니다")
+        path = Path(value).resolve() if value else None
+        if not path or not (path.is_file() if spec.pattern else path.is_dir()):
+            raise InputError(f"{spec.label} 경로를 확인하세요")
+        if parent.is_relative_to(path):
+            raise InputError("입력 안에 작업 결과를 저장할 수 없습니다")
+        sources[spec.key] = path
+    files = {path for path in sources.values() if path.is_file()}
+    stamps = {path: _stamp(path) for path in files}
+    data = {key: {"path": str(p), "sha256": hash_file(p, cancel) if p in files else None}
+            for key, p in sources.items()}
+    module = import_module("." + task.module, __package__)
+    now = datetime.now(timezone.utc)
+    parent.mkdir(parents=True, exist_ok=True)
+    name = f"{command}-{now:%Y%m%d-%H%M%S}-{uuid4().hex[:10]}"
+    with TemporaryDirectory(dir=parent, prefix=".kpg-") as work:
+        folder = Path(work) / "result"
+        folder.mkdir()
+        _check(cancel)
+        stats = module.build(folder=folder, **sources, **params, cancel=cancel)
+        for path, stamp in stamps.items():
+            if _stamp(path) != stamp:
+                raise InputError(f"계산 중 원본이 변경됐습니다. {path}")
+        _save(folder / "settings.json", dict(format="KPG-settings-1", command=command,
+              options={k: v for k, v in params.items() if not task.options[k].local}))
+        _save(folder / "task.json", dict(format="KPG-result-1", command=command, version=__version__,
+              utc=now.isoformat(), inputs=data, options=params, summary=stats))
+        _check(cancel)
+        folder.rename(parent / name)
+    return parent / name
+
+
+def add_commands(commands):
+    for name, task in TASKS.items():
+        cmd = commands.add_parser(name, help=task.title, description=task.note)
+        for src in task.sources:
+            cmd.add_argument("--" + src.key, required=not src.optional, type=Path, help=src.label)
+        cmd.add_argument("--output", required=True, type=Path, help="새 결과를 둘 상위 폴더")
+        cmd.add_argument("--preset", type=Path, help="이 작업에서 저장한 settings.json")
+        for key, spec in task.options.items():
+            cmd.add_argument("--" + key.replace("_", "-"), type=spec.kind, default=None,
+                             choices=list(dict(spec.choices)) or None, required=spec.local, help=spec.label)
+
+
+def run_command(args):
+    task = TASKS[args.command]
+    settings = read_preset(args.command, args.preset) if args.preset else {}
+    settings.update({k: getattr(args, k) for k in task.options if getattr(args, k) is not None})
+    return execute(args.command, args.output, inputs={s.key: getattr(args, s.key) for s in task.sources},
+                   options=settings)
