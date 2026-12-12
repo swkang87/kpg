@@ -42,8 +42,8 @@ def _check_strings(value):
         raise ValueError("설계 JSON에서 정확히 표현할 수 없는 정수입니다")
 
 
-def parse_project(text: str) -> dict:
-    """원본을 손대지 않고 필요한 기본 설정을 채운다."""
+def parse_json(text: str):
+    """설계 원본과 저장한 결과를 같은 수치·중복 키 규칙으로 읽는다."""
     try:
         data = json.loads(text.removeprefix("\ufeff"), object_pairs_hook=_unique,
                           parse_float=_number, parse_constant=_number)
@@ -52,20 +52,36 @@ def parse_project(text: str) -> dict:
         raise ValueError(f"설계 JSON {error.lineno}행 {error.colno}열을 확인하세요") from error
     except RecursionError as error:
         raise ValueError("설계 JSON의 중첩이 너무 깊습니다") from error
-    validator = Draft202012Validator(resource("schema/design-v1.schema.json"))
+    return data
+
+
+def parse_project(text: str) -> dict:
+    """입력 판본의 규격으로 먼저 검증하고 메모리에서만 v2로 바꾼다."""
+    data = parse_json(text)
+    version = data.get("schema_version") if isinstance(data, dict) else None
+    if version not in ("designcore/1", "designcore/2"):
+        raise ValueError("설계 입력 schema_version은 designcore/1 또는 designcore/2여야 합니다")
+    schema = "design-v1" if version == "designcore/1" else "design-v2"
+    validator = Draft202012Validator(resource(f"schema/{schema}.schema.json"))
     error = next(validator.iter_errors(data), None)
     if error:
         reason = {
             "contains": "계산용 fieldbook 야장이 하나 필요합니다",
             "maxContains": "계산용 fieldbook 야장은 하나만 지정하세요",
+            "maxItems": "재현판 또는 existing_only에서는 전환점을 채택할 수 없습니다",
+            "uniqueItems": "중복된 항목이 있습니다",
             "required": f"필수 항목 {error.message.split()[0]} 누락",
             "additionalProperties": f"허용하지 않은 항목 {error.message}",
             "enum": f"허용값 {error.validator_value}",
             "const": f"필요한 값 {error.validator_value}",
         }.get(error.validator, f"형식 또는 범위 오류 ({error.validator})")
+        if tuple(error.path) in (("quantity_policy", "C"), ("quantity_policy", "L")):
+            reason = "토량 변화율에는 0보다 큰 유한한 숫자를 입력하세요"
         raise ValueError(f"설계 입력 {error.json_path} - {reason}")
+    data["schema_version"] = "designcore/2"
     policy = data.setdefault("quantity_policy", {})
-    policy.setdefault("transition_mode", "warn_and_suggest")
+    default_mode = "existing_only" if data.get("revision_kind") == "reproduction" else "warn_and_suggest"
+    policy.setdefault("transition_mode", default_mode)
     policy.setdefault("distance_basis", "station_m")
     policy.setdefault("area_basis", "earthwork")
     policy.setdefault("rounding", "none")

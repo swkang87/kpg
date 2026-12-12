@@ -11,6 +11,19 @@ def add_operations(commands):
     design.add_argument("--transition-mode", choices=["existing_only", "warn_and_suggest"],
                         help="이번 실행의 전환점 정책. 원본 측점을 변경하지 않습니다")
     design.set_defaults(operation=_design)
+    for name, help_text, action in (
+        ("design-pair", "같은 입력에서 재현판·개선판 생성 및 수량 비교", _design_comparison),
+        ("design-alignment", "도로 교점과 반경으로 평면선형과 측점 계산", _design_alignment),
+    ):
+        task = commands.add_parser(name, help=help_text)
+        task.add_argument("--project", type=Path, required=True, help="입력 JSON 파일")
+        task.add_argument("--output", type=Path, required=True, help="결과를 둘 상위 폴더")
+        task.set_defaults(operation=action)
+    compare = commands.add_parser("design-compare", help="동일 입력을 쓴 두 계산판의 변경 전후 비교")
+    compare.add_argument("--before", type=Path, required=True, help="변경 전 result.json")
+    compare.add_argument("--after", type=Path, required=True, help="변경 후 result.json")
+    compare.add_argument("--output", type=Path, required=True, help="결과를 둘 상위 폴더")
+    compare.set_defaults(operation=_design_comparison)
     hatch = commands.add_parser("design-hatch", help="ZWCAD 연관 해칭 시험용 합성 DXF와 PNG 생성")
     hatch.add_argument("--output", type=Path, required=True, help="실행별 새 폴더를 만들 상위 폴더")
     hatch.set_defaults(operation=_hatch)
@@ -41,6 +54,16 @@ def add_operations(commands):
 
 def _design(args):
     from .design_task import command
+    return command(args)
+
+
+def _design_comparison(args):
+    from .design_task import comparison_command
+    return comparison_command(args)
+
+
+def _design_alignment(args):
+    from .design_alignment import command
     return command(args)
 
 

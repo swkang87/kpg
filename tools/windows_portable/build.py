@@ -12,9 +12,10 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 REPO = Path(__file__).resolve().parents[2]
 TOOLS = Path(__file__).resolve().parent
-EXAMPLES = ("examples/design/design.json", "examples/design/fieldbook.csv")
-SCHEMA = "designcore/schema/design-v1.schema.json"
-REQUIRED = {*EXAMPLES, SCHEMA, "designcore/resources/rules.json", "designcore/resources/workbook.json",
+EXAMPLES = ("examples/design/design.json", "examples/design/fieldbook.csv",
+            "examples/design/design-v2.json", "examples/design/alignment.json")
+SCHEMAS = ("designcore/schema/design-v1.schema.json", "designcore/schema/design-v2.schema.json")
+REQUIRED = {*EXAMPLES, *SCHEMAS, "designcore/resources/rules.json", "designcore/resources/workbook.json",
             "designcore/__init__.py", "kpg/__init__.py", "kpg/__main__.py", "kpg/desktop.py"}
 
 
@@ -35,7 +36,7 @@ def sources():
     """중첩 모듈의 상대 경로를 보존한다. Git 링크, 경로 탈출, Windows 이름 충돌은 거부한다."""
     files = subprocess.check_output(
         ["git", "ls-files", "--stage", "-z", "--", "kpg/*.py", ":(glob)designcore/**/*.py",
-         ":(glob)designcore/resources/*.json", SCHEMA, *EXAMPLES], cwd=REPO)
+         ":(glob)designcore/resources/*.json", *SCHEMAS, *EXAMPLES], cwd=REPO)
     included, folded = set(), set()
     for entry in files.decode("utf-8").split("\0"):
         if not entry:
@@ -43,7 +44,7 @@ def sources():
         metadata, name = entry.split("\t", 1)
         mode, _, stage = metadata.split()
         path = REPO / name
-        allowed = (name in EXAMPLES or name == SCHEMA
+        allowed = (name in EXAMPLES or name in SCHEMAS
                    or re.fullmatch(r"kpg/[A-Za-z0-9_]+\.py", name)
                    or re.fullmatch(r"designcore/(?:[A-Za-z_]\w*/)*[A-Za-z_]\w*\.py", name, re.ASCII)
                    or re.fullmatch(r"designcore/resources/[A-Za-z0-9_][A-Za-z0-9_.-]*\.json", name))

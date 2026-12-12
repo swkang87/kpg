@@ -30,7 +30,11 @@ def repo(tmp_path, monkeypatch):
     def git(args, cwd):
         assert cwd == project and args[:4] == ["git", "ls-files", "--stage", "-z"]
         assert ":(glob)designcore/**/*.py" in args and ":(glob)designcore/resources/*.json" in args
-        assert {s for s in args if s.startswith("examples/")} == set(build.EXAMPLES)
+        assert {s for s in args if s.startswith("examples/")} == {
+            "examples/design/design.json", "examples/design/fieldbook.csv",
+            "examples/design/design-v2.json", "examples/design/alignment.json"}
+        assert {s for s in args if s.startswith("designcore/schema/")} == {
+            "designcore/schema/design-v1.schema.json", "designcore/schema/design-v2.schema.json"}
         return b"".join(items)
 
     monkeypatch.setattr(build, "REPO", project)
@@ -53,15 +57,19 @@ def test_portable_contents_and_resources(repo, tmp_path, monkeypatch):
     root = unpack / "KPG"
     monkeypatch.setattr(design_smoke, "files", lambda module: root / "runtime" / module)
     design_smoke.check_assets(project, root)
-    (root / "runtime/designcore/resources/rules.json").write_text("{}", encoding="utf-8")
-    with pytest.raises(RuntimeError, match="rules.json"):
-        design_smoke.check_assets(project, root)
+    for name in (*build.EXAMPLES, *build.SCHEMAS, "designcore/resources/rules.json"):
+        path = root / name if name.startswith("examples/") else root / "runtime" / name
+        original = path.read_bytes()
+        path.write_bytes(b"{}")
+        with pytest.raises(RuntimeError, match=path.name):
+            design_smoke.check_assets(project, root)
+        path.write_bytes(original)
     (root / "examples/design/private.csv").write_bytes(b"private")
     with pytest.raises(ValueError, match="private.csv"):
         build.write_archive(root, tmp_path / "rejected.zip")
 
 
-@pytest.mark.parametrize("name", [*build.EXAMPLES, build.SCHEMA,
+@pytest.mark.parametrize("name", [*build.EXAMPLES, *build.SCHEMAS,
                                   "designcore/resources/rules.json", "designcore/resources/workbook.json"])
 def test_missing_tracked_asset(repo, name):
     _, items, _ = repo
@@ -70,7 +78,9 @@ def test_missing_tracked_asset(repo, name):
         build.sources()
 
 
-@pytest.mark.parametrize("name", ["examples/other.py", "designcore/../kpg/desktop.py", "designcore/upper/data.json",
+@pytest.mark.parametrize("name", ["examples/other.py", "examples/design/private.json",
+                                  "designcore/schema/design-v3.schema.json", "designcore/../kpg/desktop.py",
+                                  "designcore/upper/data.json",
                                   "designcore/__pycache__/model.py", "C:/x.py", "designcore/MODEL.py"])
 def test_invalid_paths_and_case_collisions(repo, name):
     project, items, _ = repo
@@ -89,39 +99,69 @@ def test_git_link_rejected_even_if_checked_out_as_text(repo):
         build.sources()
 
 
-def test_compare_checks_full_result_and_formulas(tmp_path, monkeypatch):
+@pytest.mark.parametrize(("change", "error"), [
+    (None, None),
+    ("v1-warning", "design-run .*다릅니다"),
+    ("v1-formula", "design-run .*다릅니다"),
+    ("v1-static", "수식이 없습니다"),
+    ("reproduction-warning", "design-pair .*다릅니다"),
+    ("improvement-formula", "design-pair .*다릅니다"),
+    ("comparison", "design-pair .*다릅니다"),
+    ("hash", "입력 지문"),
+    ("missing-hash", "입력 지문"),
+    ("revision", "판번호"),
+    ("empty-comparison", "비었거나"),
+    ("wrong-before", "비교표의 입력 지문 또는 판번호"),
+])
+def test_compare_checks_full_result_and_formulas(tmp_path, monkeypatch, change, error):
     openpyxl = pytest.importorskip("openpyxl")
     repo, root = tmp_path / "repo", tmp_path / "압축 푼 곳" / "KPG"
     reference = {"rows": ["0", "10 직전", "10 직후"], "quantity_complete": True,
                  "cut_m3": 20, "fill_m3": 0, "warnings": ["확인"]}
-    actual = dict(reference)
-    formula = "=1+1"
+    projects = {"design-run": "examples/design/design.json", "design-pair": "examples/design/design-v2.json"}
+    calls = []
 
     def run(args, *, cwd, env, check):
-        assert check and args[-6:-1] == ["kpg", "design-run", "--project", "examples/design/design.json", "--output"]
+        command = args[-5]
+        calls.append((cwd, command))
+        assert check and args[-6:-1] == ["kpg", command, "--project", projects[command], "--output"]
         if cwd == repo:
             assert args[0] == "source" and "-s" in args
             assert list(map(Path, env["PYTHONPATH"].split(os.pathsep))) == [repo, root / "runtime/packages",
                                                                          root / "runtime"]
         else:
             assert cwd == root and args[0] == "portable" and "-I" in args and "PYTHONPATH" not in env
-        folder = args[-1] / "design-run-0001"
-        folder.mkdir(parents=True)
-        record = reference if cwd == repo else actual
-        (folder / "result.json").write_text(json.dumps(record), encoding="utf-8")
-        book = openpyxl.Workbook()
-        book.active["B2"] = "=1+1" if cwd == repo else formula
-        book.save(folder / "earthwork.xlsx")
+        fault = change if cwd == root else None
+        folder = args[-1] / f"{command}-0001"
+        versions = ["v1"] if command == "design-run" else ["reproduction", "improvement"]
+        for version in versions:
+            path = folder if version == "v1" else folder / version
+            path.mkdir(parents=True)
+            record = dict(reference)
+            if version != "v1":
+                record["project"] = {"revision": "same" if fault == "revision" else version}
+                if fault != "missing-hash":
+                    record["input_sha256"] = ("b" if fault == "hash" and version == "improvement" else "a") * 64
+            if fault == f"{version}-warning":
+                record["warnings"] = []
+            (path / "result.json").write_text(json.dumps(record), encoding="utf-8")
+            book = openpyxl.Workbook()
+            book.active["B2"] = "=1+2" if fault == f"{version}-formula" else "=1+1"
+            if fault == f"{version}-static":
+                book.active["B2"] = 2
+            book.save(path / "earthwork.xlsx")
+        if command == "design-pair":
+            data = {"quantity_complete": True, "input_sha256": "a" * 64,
+                    "before_revision": "wrong" if fault == "wrong-before" else "reproduction",
+                    "after_revision": "improvement", "rows": [{"difference": int(fault == "comparison")}]}
+            if fault == "empty-comparison":
+                data = {}
+            (folder / "comparison.json").write_text(json.dumps(data), encoding="utf-8")
 
     monkeypatch.setattr(design_smoke.subprocess, "run", run)
-    design_smoke.compare(repo, root, tmp_path / "일치", "source", "portable")
-    actual["warnings"] = []
-    with pytest.raises(RuntimeError, match="다릅니다"):
-        design_smoke.compare(repo, root, tmp_path / "경고 변경", "source", "portable")
-    actual.update(reference)
-    formula = "=1+2"
-    with pytest.raises(RuntimeError, match="다릅니다"):
-        design_smoke.compare(repo, root, tmp_path / "수식 변경", "source", "portable")
-    formula = 2
-    with pytest.raises(RuntimeError, match="수식이 없습니다"):
-        design_smoke.compare(repo, root, tmp_path / "정적 수치", "source", "portable")
+    if error:
+        with pytest.raises(RuntimeError, match=error):
+            design_smoke.compare(repo, root, tmp_path, "source", "portable")
+    else:
+        design_smoke.compare(repo, root, tmp_path, "source", "portable")
+        assert calls == [(cwd, command) for command in projects for cwd in (repo, root)]

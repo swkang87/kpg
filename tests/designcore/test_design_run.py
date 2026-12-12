@@ -79,7 +79,7 @@ def test_schema_and_reproducibility(job, tmp_path):
 
 
 @pytest.mark.parametrize("change", [
-    {"schema_version": "designcore/2"}, {"extra": 1}, {"revision": ""},
+    {"schema_version": "designcore/999"}, {"extra": 1}, {"revision": ""},
     {"sources": []}, {"standards": [None]}, {"quantity_policy": {"transition_mode": "automatic"}},
     {"quantity_policy": {"rounding": "truncate"}}, {"quantity_policy": {"area_basis": "finished"}},
     {"name": "\x00"}, {"name": "\ud800"}, {"name": " "},
@@ -132,7 +132,7 @@ def test_hash_before_and_after(job, tmp_path, monkeypatch):
 
     def change(*args):
         csv.write_bytes(csv.read_bytes() + b"\n")
-    monkeypatch.setattr(design_workbook, "write_workbook", change)
+    monkeypatch.setattr(design_workbook, "write_table", change)
     parent = tmp_path / "검사"
     with pytest.raises(ValueError, match="실행 중"):
         run(job, parent)

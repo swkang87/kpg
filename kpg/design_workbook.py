@@ -5,23 +5,13 @@ from pathlib import Path
 
 from xlsxwriter import Workbook
 
+from designcore.earthwork_table import EarthworkTable, build_table
 from designcore.model import Result
 
 
 _HEADER_ROWS = 3
 _MAX_ROWS = 1_048_576 - _HEADER_ROWS
 _FACE = {"single": "일반", "before": "직전", "after": "직후"}
-_STANDARD = {
-    "standard_id": "기준 ID", "title": "기준명", "edition": "판본", "clause": "조항",
-    "source": "출처", "scope": "적용 구간", "contract_notes": "과업 특기사항",
-    "exception_reason": "예외 사유", "reviewer": "검토자", "review_note": "검토 메모",
-    "applicability_confirmed": "적용 조건 확인",
-}
-_SOURCE = {
-    "source_id": "자료 ID", "role": "자료 용도", "path": "파일", "sha256": "SHA-256",
-    "vertical_datum": "표고 기준", "horizontal_crs": "수평 좌표계", "length_unit": "길이 단위",
-    "positive_offset": "횡거리 양의 방향", "encoding": "인코딩",
-}
 
 
 def _formats(book, theme):
@@ -60,7 +50,7 @@ def _sheet(book, theme, fmt, name, title, labels, widths, freeze):
     ws.set_row(1, 32)
     ws.set_row(2, 35)
     ws.set_tab_color(theme["teal"] if name == "본표" else theme["ink"])
-    ws.merge_range(0, 0, 0, len(labels) - 1, "KPG    /    " + title, fmt["title"])
+    ws.merge_range(0, 0, 0, len(labels) - 1, "KPG    /    임시 양식    /    " + title, fmt["title"])
     ws.merge_range(1, 0, 1, len(labels) - 1, theme["notes"][name], fmt["note"])
     for col, (label, width) in enumerate(zip(labels, widths, strict=True)):
         ws.set_column(col, col, width)
@@ -94,33 +84,28 @@ def _identity(ws, fmt, row, section):
     _number(ws, fmt, row, 4, section.station_m)
 
 
-def _main(book, theme, fmt, result, project):
-    title = f"토적표    ·    양단면평균법       {project['name']}    /    {project['revision']}"
+def _main(book, theme, fmt, table):
+    title = f"토적표    ·    양단면평균법       {table.name}    /    {table.revision}"
     ws = _sheet(book, theme, fmt, "본표", title,
                 ["노선 ID", "측점 ID", "측점명", "구분", "누가거리\n(m)", "절토 면적\n(㎡)", "성토 면적\n(㎡)",
                  "구간 거리\n(m)", "절토 평균\n(㎡)", "성토 평균\n(㎡)", "구간 절토\n(㎥)", "구간 성토\n(㎥)",
                  "누가 절토\n(㎥)", "누가 성토\n(㎥)", "비고"],
                 [14, 14, 21, 9, 15, 14, 14, 14, 14, 14, 15, 15, 16, 16, 34], 4)
-    intervals = {}
-    prev = None
-    for r, item in enumerate(result.rows, _HEADER_ROWS):
+    for r, item in enumerate(table.rows, _HEADER_ROWS):
         sec = item.section
         _identity(ws, fmt, r, sec)
         _number(ws, fmt, r, 5, item.cut_m2)
         _number(ws, fmt, r, 6, item.fill_m2)
-        first = prev is None or prev.section.alignment_id != sec.alignment_id
+        first = item.length_m is None
         n = r + 1  # 엑셀에서 현재 행은 n, 바로 위 행은 r이다.
         if not first:
             _number(ws, fmt, r, 7, item.length_m, f'=IF(COUNT(E{r}:E{n})=2,E{n}-E{r},"")')
-            if result.suggestions and item.length_m:
-                intervals[sec.alignment_id, prev.section.station_id, sec.station_id] = (n, item)
         for j, (area, avg, volume, cum, field) in enumerate((("F", "I", "K", "M", "cut"),
                                                             ("G", "J", "L", "N", "fill"))):
             if not first:
-                a, b = getattr(prev, field + "_m2"), getattr(item, field + "_m2")
-                if a is not None and b is not None:
-                    pair = f"{area}{r}:{area}{n}"
-                    _number(ws, fmt, r, 8+j, (a+b)/2, f'=IF(COUNT({pair})=2,AVERAGE({pair}),"")')
+                pair = f"{area}{r}:{area}{n}"
+                _number(ws, fmt, r, 8+j, getattr(item, f"average_{field}_m2"),
+                        f'=IF(COUNT({pair})=2,AVERAGE({pair}),"")')
                 _number(ws, fmt, r, 10+j, getattr(item, field + "_m3"),
                         f'=IF(COUNT(H{n},{avg}{n})=2,H{n}*{avg}{n},"")')
             formula = "=0" if first else f'=IF(COUNT({cum}{r},{volume}{n})=2,{cum}{r}+{volume}{n},"")'
@@ -129,63 +114,36 @@ def _main(book, theme, fmt, result, project):
             note = item.issue or ("구간 미산정" if item.cut_m3 is None else "이전 결측으로 누가 미산정")
             _text(ws, r, 14, note, fmt["alert"])
             ws.set_row(r, 42)
+        elif item.is_transition:
+            _text(ws, r, 14, "채택한 전환점 (보간)", fmt["note"])
         elif first or item.length_m == 0:
             _text(ws, r, 14, "노선 시작" if first else "전후 경계", fmt["note"])
-        prev = item
-    return intervals
 
 
-def _suggestions(book, theme, fmt, result, intervals, mode):
+def _suggestions(book, theme, fmt, table):
     ws = _sheet(book, theme, fmt, "전환점 검산", "전환점 검산    ·    본표 미반영",
                 ["노선 ID", "시점 ID", "종점 ID", "후보 거리\n(m)", "본표 절토\n(㎥)", "본표 성토\n(㎥)",
                  "가정 절토\n(㎥)", "가정 성토\n(㎥)", "절토 증감\n(㎥)", "성토 증감\n(㎥)", "검토 내용"],
                 [15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 54], 3)
-    if not result.suggestions:
-        note = "입력 측점만 사용해 후보를 찾지 않았습니다." if mode == "existing_only" else "제안된 구간이 없습니다."
+    if not table.suggestions:
+        note = "입력 측점만 사용해 후보를 찾지 않았습니다." if table.transition_mode == "existing_only" else "제안된 구간이 없습니다."
         ws.merge_range(3, 0, 3, 10, note, fmt["note"])
-    for r, s in enumerate(result.suggestions, _HEADER_ROWS):
+    for r, s in enumerate(table.suggestions, _HEADER_ROWS):
         key = s.alignment_id, s.start_id, s.end_id
-        if key not in intervals:
-            raise ValueError("전환점 검산 구간을 토적표에서 찾을 수 없습니다.")
-        main_row, item = intervals[key]
+        main_row = _HEADER_ROWS + 1 + s.row_index
         for col, text in enumerate(key):
             _text(ws, r, col, text, fmt["text"])
         _number(ws, fmt, r, 3, s.station_m)
-        for j, (ref, base, alt, original, alternative) in enumerate((
-                ("K", "E", "G", item.cut_m3, s.alternative_cut_m3),
-                ("L", "F", "H", item.fill_m3, s.alternative_fill_m3))):
+        for j, (ref, base, alt, original, alternative, delta) in enumerate((
+                ("K", "E", "G", s.cut_m3, s.alternative_cut_m3, s.delta_cut_m3),
+                ("L", "F", "H", s.fill_m3, s.alternative_fill_m3, s.delta_fill_m3))):
             cell = f"'본표'!{ref}{main_row}"
             _number(ws, fmt, r, 4+j, original, f'=IF(ISNUMBER({cell}),{cell},"")')
             _number(ws, fmt, r, 6+j, alternative)
-            if original is not None and alternative is not None:
-                a, b = f"{alt}{r+1}", f"{base}{r+1}"
-                _number(ws, fmt, r, 8+j, alternative-original, f'=IF(COUNT({a},{b})=2,{a}-{b},"")')
+            a, b = f"{alt}{r+1}", f"{base}{r+1}"
+            _number(ws, fmt, r, 8+j, delta, f'=IF(COUNT({a},{b})=2,{a}-{b},"")')
         _text(ws, r, 10, s.message, fmt["alert"] if s.station_m is None else fmt["text"])
         ws.set_row(r, 58)
-
-
-def _records(project, checks, mode):
-    yield "설계", "사업명", project["name"]
-    yield "설계", "판번호", project["revision"]
-    yield "설계", "입력 규격", project.get("schema_version", "미기록")
-    yield "설계", "대상", {"road": "도로", "site": "단지"}.get(project.get("mode"), "미기록")
-    yield "산출", "전환점 정책", mode
-    yield "산출", "면적과 거리", "지반고에서 토공고를 뺍니다. 양수는 절토, 음수는 성토로 나누고 각각 양의 면적을 씁니다. 거리는 누가거리의 차입니다."
-    yield "산출", "계산 순서", "두 단면적의 평균에 구간 거리를 곱합니다. 계산 중 절사와 반올림은 없으며 엑셀 표시 자릿수만 제한했습니다."
-    yield "산출", "재계산 범위", "본표 거리와 면적에서 구간량과 누가량이 계산됩니다. 정점 변경이나 후보 채택 시 설계 원본으로 다시 산출하세요."
-    for check in checks:
-        yield check["status"], check["item"], check["message"]
-    if not project.get("standards"):
-        yield "미검토", "적용 기준", "기준이 등록되지 않았습니다."
-    for group, entries, labels in (("기준", project.get("standards", []), _STANDARD),
-                                   ("자료", project.get("sources", []), _SOURCE)):
-        for i, entry in enumerate(entries, 1):
-            for key, label in labels.items():
-                value = entry.get(key)
-                if isinstance(value, bool):
-                    value = "확인" if value else "미확인"
-                missing = "미검토" if key in ("edition", "clause", "scope", "source", "applicability_confirmed") else "미기록"
-                yield f"{group} {i:02d}", label, value or missing
 
 
 def _metadata(book, theme, fmt, records):
@@ -198,7 +156,7 @@ def _metadata(book, theme, fmt, records):
         ws.set_row(r, min(405, 21 * max(1 + len(record[1])//16, 1 + len(record[2])//46)))
 
 
-def _points(book, theme, fmt, result, count):
+def _points(book, theme, fmt, table, count):
     ws = _sheet(book, theme, fmt, "원본 점", "원본 점    ·    단면 정점과 야장 행",
                 ["노선 ID", "측점 ID", "측점명", "구분", "누가거리 (m)", "선 구분", "점 순번",
                  "횡거리 (m)", "표고 (m)", "자료 ID", "원본 행"],
@@ -206,7 +164,7 @@ def _points(book, theme, fmt, result, count):
     if count:
         ws.autofilter(_HEADER_ROWS-1, 0, _HEADER_ROWS-1+count, 10)
     r = _HEADER_ROWS
-    for row in result.rows:
+    for row in table.rows:
         sec = row.section
         for label, points in (("지반선", sec.ground), ("토공선", sec.design)):
             for pt in points:
@@ -219,17 +177,46 @@ def _points(book, theme, fmt, result, count):
                 _number(ws, fmt, r, 7, pt.offset_m)
                 _number(ws, fmt, r, 8, pt.elevation_m)
                 _text(ws, r, 9, pt.source_id, fmt["text"])
-                ws.write_number(r, 10, pt.source_row, fmt["integer"])
+                if row.is_transition:
+                    _text(ws, r, 10, "보간", fmt["note"])
+                else:
+                    ws.write_number(r, 10, pt.source_row, fmt["integer"])
                 r += 1
 
 
-def write_workbook(path: Path, result: Result, project: dict, checks: list[dict]) -> None:
-    """새 파일에 계산식과 캐시를 함께 기록한다. 재계산이 없는 뷰어도 수량을 읽을 수 있다."""
+def _totals(book, theme, fmt, table):
+    ws = _sheet(book, theme, fmt, "토량 검토", "노선별 토량 검토    ·    참고 환산량",
+                ["노선 ID", "절토 합계\n(㎥)", "성토 합계\n(㎥)", "환산 전 단순 차이\n절토 - 성토 (㎥)",
+                 "C\n다짐 / 자연", "C 상태", "절토의 다짐량\n절토 × C (㎥)", "성토 필요 자연량\n성토 ÷ C (㎥)",
+                 "L\n느슨한 / 자연", "L 상태", "절토의 느슨한 양\n절토 × L (㎥)", "산출 상태"],
+                [18, 17, 17, 24, 16, 13, 22, 22, 17, 13, 22, 15], 1)
+    for r, entry in enumerate(table.totals, _HEADER_ROWS):
+        n = r + 1
+        _text(ws, r, 0, entry.alignment_id, fmt["text"])
+        for col, letter, value in ((1, "M", entry.cut_m3), (2, "N", entry.fill_m3)):
+            cell = f"'본표'!{letter}{_HEADER_ROWS + 1 + entry.last_row_index}"
+            _number(ws, fmt, r, col, value, f'=IF(ISNUMBER({cell}),{cell},"")')
+        _number(ws, fmt, r, 3, entry.simple_difference_m3, f'=IF(COUNT(B{n}:C{n})=2,B{n}-C{n},"")')
+        for col, factor, status in ((4, entry.C, entry.C_status), (8, entry.L, entry.L_status)):
+            _number(ws, fmt, r, col, factor)
+            _text(ws, r, col+1, status, fmt["alert" if factor is None else "note"])
+        for col, amount, op, factor, value in ((6, "B", "*", "E", entry.compact_cut_m3),
+                                               (7, "C", "/", "E", entry.bank_for_fill_m3),
+                                               (10, "B", "*", "I", entry.loose_cut_m3)):
+            a, f = f"{amount}{n}", f"{factor}{n}"
+            _number(ws, fmt, r, col, value, f'=IF(AND(COUNT({a},{f})=2,{f}>0),{a}{op}{f},"")', total=True)
+        if entry.cut_m3 is None:
+            _text(ws, r, 11, "미산정", fmt["alert"])
+        else:
+            _text(ws, r, 11, "검토용", fmt["note"])
+
+
+def write_table(path: Path, table: EarthworkTable) -> None:
+    """임시 양식에 표 데이터와 수식을 함께 기록한다. 재계산이 없는 뷰어도 수량을 읽을 수 있다."""
     theme = json.loads(files("designcore").joinpath("resources", "workbook.json").read_text(encoding="utf-8"))
-    mode = project.get("quantity_policy", {}).get("transition_mode", "warn_and_suggest")
-    count = sum(len(row.section.ground) + len(row.section.design) for row in result.rows)
-    for name, size in (("본표", len(result.rows)), ("전환점 검산", len(result.suggestions)),
-                       ("원본 점", count), ("기준과 입력", sum(1 for _ in _records(project, checks, mode)))):
+    count = sum(len(row.section.ground) + len(row.section.design) for row in table.rows)
+    for name, size in (("본표", len(table.rows)), ("전환점 검산", len(table.suggestions)),
+                       ("원본 점", count), ("기준과 입력", len(table.records)), ("토량 검토", len(table.totals))):
         if size > _MAX_ROWS:
             raise ValueError(f"엑셀 '{name}' 시트의 자료 {size:,}행이 한도 {_MAX_ROWS:,}행을 넘습니다.")
     options = {"constant_memory": True, "strings_to_formulas": False, "strings_to_urls": False}
@@ -237,10 +224,16 @@ def write_workbook(path: Path, result: Result, project: dict, checks: list[dict]
     try:
         with output, Workbook(output, options) as book:
             fmt = _formats(book, theme)
-            intervals = _main(book, theme, fmt, result, project)
-            _suggestions(book, theme, fmt, result, intervals, mode)
-            _metadata(book, theme, fmt, _records(project, checks, mode))
-            _points(book, theme, fmt, result, count)
+            _main(book, theme, fmt, table)
+            _suggestions(book, theme, fmt, table)
+            _metadata(book, theme, fmt, table.records)
+            _points(book, theme, fmt, table, count)
+            _totals(book, theme, fmt, table)
     except BaseException:
         path.unlink(missing_ok=True)
         raise
+
+
+def write_workbook(path: Path, result: Result, project: dict, checks: list[dict]) -> None:
+    """기존 호출부를 보존하고 출력 양식을 교체할 수 있도록 표 데이터를 먼저 만든다."""
+    write_table(path, build_table(result, project, checks))

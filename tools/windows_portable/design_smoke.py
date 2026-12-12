@@ -3,11 +3,13 @@ from importlib.resources import files
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 
 
 PROJECT = "examples/design/design.json"
+PAIR_PROJECT = "examples/design/design-v2.json"
 
 
 def check_assets(repo, root):
@@ -16,23 +18,20 @@ def check_assets(repo, root):
         if Path(files(name)).resolve() != root / "runtime" / name:
             raise RuntimeError(f"실행판 밖에서 모듈을 불러왔습니다. {name}")
     design = files("designcore")
-    for name in ("schema/design-v1.schema.json", "resources/rules.json", "resources/workbook.json"):
+    for name in ("schema/design-v1.schema.json", "schema/design-v2.schema.json",
+                 "resources/rules.json", "resources/workbook.json"):
         data = design.joinpath(name).read_bytes()
         if not json.loads(data) or data != (repo / "designcore" / name).read_bytes():
             raise RuntimeError(f"설계 자료가 비었거나 원본과 다릅니다. {name}")
-    for name in (PROJECT, "examples/design/fieldbook.csv"):
+    for name in (PROJECT, "examples/design/fieldbook.csv", PAIR_PROJECT, "examples/design/alignment.json"):
         if (root / name).read_bytes() != (repo / name).read_bytes():
             raise RuntimeError(f"합성 설계 입력이 원본과 다릅니다. {name}")
 
 
-def result(parent):
-    """작업 폴더 하나와 유효한 계산 결과, 수식이 포함된 통합 문서를 확인한다."""
+def calculation(folder):
+    """한 판의 계산 결과와 수식이 포함된 통합 문서를 확인한다."""
     from openpyxl import load_workbook
 
-    folders = list(parent.glob("design-run-*"))
-    if len(folders) != 1 or not folders[0].is_dir():
-        raise RuntimeError("설계 작업 결과 폴더 수가 다릅니다.")
-    folder = folders[0]
     record = json.loads((folder / "result.json").read_bytes())
     if not isinstance(record, dict) or not record.get("rows") or record.get("quantity_complete") is not True:
         raise RuntimeError("설계 계산 결과가 비었거나 수량이 미산정되었습니다.")
@@ -47,6 +46,33 @@ def result(parent):
     return record, formulas
 
 
+def result(parent, command):
+    folders = list(parent.glob(f"{command}-*"))
+    if len(folders) != 1 or not folders[0].is_dir():
+        raise RuntimeError(f"{command} 설계 작업 결과 폴더 수가 다릅니다.")
+    folder = folders[0]
+    if command == "design-run":
+        return calculation(folder)
+
+    reproduction = calculation(folder / "reproduction")
+    improvement = calculation(folder / "improvement")
+    before, after = reproduction[0], improvement[0]
+    digest = before.get("input_sha256")
+    if (not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)
+            or digest != after.get("input_sha256")):
+        raise RuntimeError("재현판과 개선판의 입력 지문이 없거나 다릅니다.")
+    revisions = [record.get("project", {}).get("revision") for record in (before, after)]
+    if not all(isinstance(value, str) and value.strip() for value in revisions) or revisions[0] == revisions[1]:
+        raise RuntimeError("재현판과 개선판의 판번호가 없거나 같습니다.")
+    comparison = json.loads((folder / "comparison.json").read_bytes())
+    if not isinstance(comparison, dict) or not comparison.get("rows") or comparison.get("quantity_complete") is not True:
+        raise RuntimeError("설계 비교 결과가 비었거나 수량이 미산정되었습니다.")
+    if (comparison.get("input_sha256") != digest or
+            [comparison.get("before_revision"), comparison.get("after_revision")] != revisions):
+        raise RuntimeError("설계 비교표의 입력 지문 또는 판번호가 각 판의 결과와 다릅니다.")
+    return reproduction, improvement, comparison
+
+
 def compare(repo, root, work, source_python, portable_python):
     # 저장소 모듈을 우선하고 같은 wheel과 sitecustomize의 Windows DLL 검색 설정을 쓴다.
     runtime = root / "runtime"
@@ -54,13 +80,14 @@ def compare(repo, root, work, source_python, portable_python):
     source_env = dict(os.environ, PYTHONPATH=paths)
     packaged_env = os.environ.copy()
     packaged_env.pop("PYTHONPATH", None)
-    args = ["-B", "-X", "utf8", "-m", "kpg", "design-run", "--project", PROJECT, "--output"]
-    reference, actual = work / "소스 설계 결과", work / "실행판 설계 결과"
-    subprocess.run([source_python, "-s", *args, reference], cwd=repo, env=source_env, check=True)
-    subprocess.run([portable_python, "-I", *args, actual], cwd=root, env=packaged_env, check=True)
-    if result(reference) != result(actual):
-        raise RuntimeError("소스와 실행판의 설계 결과 또는 토적표 수식이 다릅니다.")
-    print("소스와 실행판의 합성 설계 결과 전체 및 토적표 수식 일치")
+    for command, project in (("design-run", PROJECT), ("design-pair", PAIR_PROJECT)):
+        args = ["-B", "-X", "utf8", "-m", "kpg", command, "--project", project, "--output"]
+        reference, actual = work / f"소스 설계 결과 {command}", work / f"실행판 설계 결과 {command}"
+        subprocess.run([source_python, "-s", *args, reference], cwd=repo, env=source_env, check=True)
+        subprocess.run([portable_python, "-I", *args, actual], cwd=root, env=packaged_env, check=True)
+        if result(reference, command) != result(actual, command):
+            raise RuntimeError(f"{command} 소스와 실행판의 설계 결과 또는 토적표 수식이 다릅니다.")
+        print(f"{command} 소스와 실행판의 합성 설계 결과 전체 및 토적표 수식 일치")
 
 
 if __name__ == "__main__":

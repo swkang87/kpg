@@ -1,14 +1,16 @@
-# KPG 0.32.0 관보 드론 사진측량과 설계
+# KPG 0.33.0 관보 드론 사진측량과 설계
 
 KPG 데스크톱에서 드론 사진을 정렬하고 ODX로 밀집 점군(LAZ)과 정사사진(GeoTIFF)을 생성한다. 결과를 회전·확대해 확인하고 원래 해상도로 내보낼 수 있다. 한글·공백 경로를 고려해 만들었으며 Windows 실기 검증은 남아 있다.
 
-## 28~32차 설계 야장 실습
+## 28~33차 설계 야장 실습
 
 [설계 야장·토적표 사용법](docs/design.md)에서 입력 형식과 검산 방법을 확인하세요. 첫 설계 모듈은 **명령행**에서 실행합니다. 기존 데스크톱은 그대로 사용할 수 있습니다. 아래는 소스 폴더에서 실행하는 예입니다.
 
 ```powershell
 python -m pip install -r requirements-desktop.txt
 python -m kpg design-run --project examples/design/design.json --output "설계 결과"
+python -m kpg design-pair --project examples/design/design-v2.json --output "설계 결과"
+python -m kpg design-alignment --project examples/design/alignment.json --output "설계 결과"
 python -m kpg design-hatch --output "설계 결과"
 ```
 
@@ -17,6 +19,7 @@ python -m kpg design-hatch --output "설계 결과"
 - **28~30차** 원지반과 토공선을 읽고 교점에서 나눈 절토·성토 면적을 양단면평균법으로 계산합니다. 같은 위치의 직전·직후 단면을 별개로 유지합니다.
 - **31차** `design-run-…/earthwork.xlsx`를 엽니다. 예제의 전환 노선은 본표 절토·성토 각 100 ㎥, 10 m 전환점 검산 각 50 ㎥입니다. 단차 노선의 구간 절토는 20, 0, 60 ㎥입니다. `--transition-mode existing_only`로 실행하면 추가 측점 제안 없이 원본 수량을 재현합니다.
 - **32차** `design-hatch-…/hatch_sample.dxf`는 ZWCAD 편집 시험용 합성 도면입니다. 같은 폴더에 PNG 안내 그림을 만듭니다. Windows 빌드에서 압축 해제 후 소스와 토적표를 대조합니다.
+- **33차** [재현판과 개선판 비교](docs/design_revisions.md)를 실행한 뒤 `design-pair-…/comparison.xlsx`의 **노선 증감**을 확인합니다. 같은 전환 노선에서 절토·성토가 각각 100 → 50 ㎥로 변합니다. 기존 v1 원본을 그대로 지원합니다. v2에서는 C와 L을 선택 입력하며 빠진 항목은 미검토로 표시합니다. 절토에서 성토를 뺀 값은 환산 전 단순 차이입니다. 토적표·비교표는 모두 **임시 양식**입니다. 별도 `design-alignment`는 도로 교점과 반경으로 평면선형을 계산합니다.
 
 설계기준은 기록과 일부 기하 조건 대조까지 지원합니다. 실제 회사 야장·토적표, 계약상 계산면과 절사 규칙, 사내 ZWCAD 사용 결과는 현장 자료로 검증해야 합니다.
 

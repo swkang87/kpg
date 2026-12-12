@@ -10,8 +10,12 @@ from uuid import uuid4
 
 from designcore.checks import evaluate
 from designcore.fieldbook import parse_fieldbook
-from designcore.project import parse_project
+from designcore.project import parse_json, parse_project
 from designcore.quantity import calculate
+from designcore.comparison import compare
+from designcore.earthwork_table import build_table
+from designcore.revisions import fingerprint, input_fingerprint, resolve, split
+from designcore.transitions import TRANSITION_SOURCE, apply_transitions
 
 from . import __version__
 from .report import sha256
@@ -34,6 +38,8 @@ def _inputs(path):
     tracked = {path: _digest(raw)}
     roles = {}
     for source in project["sources"]:
+        if source["source_id"] == TRANSITION_SOURCE:
+            raise ValueError("전환점 전용 자료 ID는 원본에 사용할 수 없습니다")
         item = _file(path.parent / source["path"])
         role = source["role"]
         if role == "fieldbook":
@@ -67,60 +73,147 @@ def _publish(parent, command, build):
     with TemporaryDirectory(dir=parent, prefix=".kpg-") as temp:
         folder = Path(temp) / "result"
         folder.mkdir()
-        build(folder)
+        result = build(folder)
         folder.rename(target)
-    return target
+    return target, result
 
 
-def run(project_path, output, transition_mode=None):
-    from .design_workbook import write_workbook
+def _verify_inputs(inputs):
+    for source, digest in inputs.items():
+        if source.is_symlink() or sha256(source) != digest:
+            raise ValueError(f"실행 중 원본이 바뀌었습니다. {source.name}")
 
-    path = Path(project_path)
-    project, sections, inputs = _inputs(path)
+
+def _save(path, value):
+    path.write_text(json.dumps(value, ensure_ascii=False, allow_nan=False, indent=2) + "\n",
+                    encoding="utf-8", newline="\n")
+
+
+def _render(folder, project, sections, original, original_sha):
+    from .design_workbook import write_table
+
     policy = project["quantity_policy"]
-    original_mode = policy["transition_mode"]
-    if transition_mode is not None:
-        policy["transition_mode"] = transition_mode
-    result = calculate(sections, policy["transition_mode"])
+    selected = apply_transitions(sections, project.get("accepted_transitions", []))
+    result = calculate(selected, policy["transition_mode"])
+    # 도로 검토 대상은 사용자가 입력한 측점으로 한정한다.
     checks = evaluate(project, sections)
-    complete = not any(row.issue for row in result.rows)
+    positive_length = set()
     for row in result.rows:
+        if row.length_m:
+            positive_length.add(row.section.alignment_id)
         if row.issue:
             s = row.section
             checks.append({"item": f"{s.alignment_id} / {s.station_id} / {s.face}",
                            "status": "미산정", "message": row.issue})
-    for key in dict.fromkeys(s.alignment_id for s in sections):
-        if not any(row.section.alignment_id == key and row.length_m for row in result.rows):
-            complete = False
+    for key in dict.fromkeys(s.alignment_id for s in selected):
+        if key not in positive_length:
             checks.append({"item": key, "status": "미산정", "message": "양의 거리를 가진 구간이 없습니다"})
+    input_sha = input_fingerprint(project)
+    table = build_table(result, project | {"input_sha256": input_sha}, checks)
+    totals = [asdict(total) for total in table.totals]
     resources = files("designcore")
     record = {
-        "format": "KPG-design-result/1", "kpg_version": __version__,
-        "project_sha256": inputs[path.resolve()], "project": project,
-        "original_transition_mode": original_mode,
+        "format": "KPG-design-result/2", "kpg_version": __version__,
+        "project_sha256": original_sha, "project": project,
+        "input_sha256": input_sha, "base_revision": original["revision"],
+        "original_transition_mode": original["quantity_policy"]["transition_mode"],
         "resource_sha256": {name: _digest(resources.joinpath(name).read_bytes()) for name in
-                            ("schema/design-v1.schema.json", "resources/rules.json", "resources/workbook.json")},
-        "quantity_complete": complete, "checks": checks, **asdict(result),
+                            ("schema/design-v1.schema.json", "schema/design-v2.schema.json",
+                             "resources/rules.json", "resources/workbook.json")},
+        "quantity_complete": all(t["cut_m3"] is not None for t in totals),
+        "checks": checks, "summaries": totals,
+        "difference_basis": "환산 전 단순 차이(절토 - 성토). 확정 잔토량이 아닙니다.",
+        **asdict(result),
     }
+    record["revision_sha256"] = fingerprint(record)
+    _save(folder / "result.json", record)
+    _save(folder / "table.json", {"format": "KPG-earthwork-table/1", **asdict(table)})
+    write_table(folder / "earthwork.xlsx", table)
+    return record
+
+
+def run(project_path, output, transition_mode=None):
+    path = _file(Path(project_path))
+    original, sections, inputs = _inputs(path)
+    project = resolve(original, transition_mode)
 
     def build(folder):
-        (folder / "result.json").write_text(
-            json.dumps(record, ensure_ascii=False, allow_nan=False, indent=2) + "\n",
-            encoding="utf-8", newline="\n")
-        write_workbook(folder / "earthwork.xlsx", result, project, checks)
-        for source, digest in inputs.items():
-            if source.is_symlink() or sha256(source) != digest:
-                raise ValueError(f"실행 중 원본이 바뀌었습니다. {source.name}")
+        result = _render(folder, project, sections, original, inputs[path])
+        _verify_inputs(inputs)
+        return result
 
-    return _publish(output, "design-run", build), record
+    return _publish(output, "design-run", build)
+
+
+def _comparison(folder, before, after):
+    from .design_comparison import write_comparison
+
+    change = compare(before, after)
+    _save(folder / "comparison.json", change)
+    write_comparison(folder / "comparison.xlsx", change)
+    return change
+
+
+def pair(project_path, output):
+    path = _file(Path(project_path))
+    original, sections, inputs = _inputs(path)
+    before, after = split(original)
+
+    def build(folder):
+        records = []
+        for project in (before, after):
+            child = folder / project["revision_kind"]
+            child.mkdir()
+            records.append(_render(child, project, sections, original, inputs[path]))
+        change = _comparison(folder, *records)
+        _verify_inputs(inputs)
+        return change
+
+    return _publish(output, "design-pair", build)
+
+
+def _read_revision(path):
+    """저장한 결과만 대조한다. 기록에 든 원본 경로나 외부 링크는 열지 않는다."""
+    raw = path.read_bytes()
+    try:
+        record = parse_json(raw.decode("utf-8"))
+        if not isinstance(record, dict) or record.get("format") != "KPG-design-result/2":
+            raise ValueError("33차 이후 생성한 result.json이 필요합니다. 구판 설계 원본은 다시 실행하세요")
+        expected = record.pop("revision_sha256", None)
+        if expected != fingerprint(record):
+            raise ValueError(f"계산판 지문이 다릅니다. {path.name}")
+        record["revision_sha256"] = expected
+        project = parse_project(json.dumps(record["project"]))
+        if input_fingerprint(project) != record["input_sha256"]:
+            raise ValueError("야장 입력 지문과 기록된 지문이 다릅니다")
+        return record, _digest(raw)
+    except (KeyError, TypeError, RecursionError) as error:
+        raise ValueError(f"유효한 설계 결과가 아닙니다. {path.name}") from error
+
+
+def compare_files(before_path, after_path, output):
+    paths = [_file(Path(p)) for p in (before_path, after_path)]
+    before, first = _read_revision(paths[0])
+    after, last = _read_revision(paths[1])
+
+    def build(folder):
+        change = _comparison(folder, before, after)
+        _verify_inputs(dict(zip(paths, [first, last])))
+        return change
+
+    return _publish(output, "design-compare", build)
 
 
 def command(args):
     folder, record = run(args.project, args.output, args.transition_mode)
-    print(f"야장 단면 {len(record['rows'])}개, 전환 검토 {len(record['suggestions'])}건")
+    inserted = len(record["project"].get("accepted_transitions", []))
+    print(f"야장 단면 {len(record['rows'])-inserted}개, 보간 단면 {inserted}개, 전환 검토 {len(record['suggestions'])}건")
     for check in record["checks"]:
         print(f"{check['item']} [{check['status']}] {check['message']}")
-    print(f"토적표  {folder / 'earthwork.xlsx'}")
+    policy = record["project"]["quantity_policy"]
+    print(f"토량환산계수 C {policy.get('C', '미검토')} / L {policy.get('L', '미검토')}")
+    print(record["difference_basis"])
+    print(f"토적표(임시 양식)  {folder / 'earthwork.xlsx'}")
     if not record["quantity_complete"]:
         print("미산정 구간이 있습니다. 결과를 확인하고 입력을 보완하세요.")
         return 3
@@ -128,9 +221,23 @@ def command(args):
     return 0
 
 
+def comparison_command(args):
+    if args.command == "design-pair":
+        folder, change = pair(args.project, args.output)
+    else:
+        folder, change = compare_files(args.before, args.after, args.output)
+    print(f"판 비교 {change['before_revision']} -> {change['after_revision']}")
+    print(f"같은 입력 지문  {change['input_sha256']}")
+    print(f"증감표(임시 양식)  {folder / 'comparison.xlsx'}")
+    if not change["quantity_complete"]:
+        print("미산정 구간이 있습니다. 합계를 확정하지 마세요.")
+        return 3
+    return 0
+
+
 def hatch_command(args):
     from .design_hatch import build_sample
 
-    folder = _publish(args.output, "design-hatch", build_sample)
+    folder, _ = _publish(args.output, "design-hatch", build_sample)
     print(f"ZWCAD 연관 해칭 편집 시험용 합성 예제  {folder}")
     return 0
