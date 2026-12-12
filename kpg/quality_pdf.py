@@ -18,7 +18,7 @@ def _num(value, digits=4):
 
 
 def _limits(s):
-    return "   /   ".join(label + " " + (_num(s[key]) + " m" if s[key] else "미지정")
+    return "   /   ".join(label + " " + (f"{s[key]:.6g} m" if s[key] else "미지정")
                          for key, label in (("horizontal", "수평"), ("vertical", "높이 절댓값")))
 
 
@@ -172,7 +172,8 @@ class _Page:
                    [165, 232, 100, 100, 107], [
             [r["point"], r["image"], _num(r.get("residual_x_px"), 3), _num(r.get("residual_y_px"), 3),
              _num(r.get("residual_px"), 3)] for r in items], height=30)
-        self.text(45, 938, 704, "잔차는 재투영 좌표에서 마킹 좌표를 뺀 값입니다. 픽셀 단위이며 지상의 거리 오차와 구분합니다.", 13)
+        c = s["check"]
+        self.text(45, 938, 704, f"재투영 좌표에서 마킹 좌표를 뺀 검사점 잔차 평균    x {_num(c['mean_residual_x_px'], 3)} px    y {_num(c['mean_residual_y_px'], 3)} px", 13)
         self.text(45, 968, 704, "2 px 이상 또는 분포 대비 큰 관측, 중복 픽셀, 입력 대응 차이 등을 검토하세요.", 13, MUTED)
         self.text(45, 996, 704, "사진·관측 표는 일부만 표시합니다. 전체 대응은 quality_photos.csv와 quality_marks.csv를 확인하세요.", 13, MUTED)
 

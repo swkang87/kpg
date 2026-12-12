@@ -79,9 +79,12 @@ class Inputs:
             raise InputError(f"검수에 필요한 파일을 찾을 수 없거나 링크입니다. {path}")
         st = path.stat()
         raw = path.read_bytes()
-        self.stamps[path] = st
         key = "reference" if external else path.name
-        self.hashes[key] = sha256(raw).hexdigest()
+        digest = sha256(raw).hexdigest()
+        if path in self.stamps and digest != self.hashes[key]:
+            raise InputError(f"검수 중 입력이 바뀌었습니다. {path.name}")
+        self.stamps[path] = st
+        self.hashes[key] = digest
         try:
             return raw.decode("utf-8-sig")
         except UnicodeDecodeError:
@@ -123,17 +126,23 @@ def report(inputs, folder):
     if last != f"성공: ODX 시험 {test} 결과 요약 (경고 {len(diagnostics)}건)":
         raise InputError("odx-report 성공 기록과 진단 건수를 확인하세요")
     log, config = data["log"], data["opensfm_config"]
+    options = log["options"]
     pair = log.get("pair")
     b = test == "B"
     if (test not in ("A", "B") or test != log["test"] or log["success"] is not True
             or log["force_gps"] is not b or log["use_exif"] is not False
+            or bool(options.get("force_gps")) is not b or options.get("use_exif")
             or config["bundle_use_gcp"] is not True
             or (not b and config["bundle_use_gps"] is not False)
             or (b and (config["bundle_use_gps"] is False or config["bundle_compensate_gps_bias"] is not True))
             or (pair is not None and (pair["errors"] != [] or pair["options_differ"] != []))):
         raise InputError("A/B 시험 구분, GCP·GPS 설정 또는 짝 대조 결과가 올바르지 않습니다")
-    if log["pc_quality"] != "high" or log["feature_quality"] != "high" or log["pc_classify"] is not True:
+    if any(log[k] != expected or options[k] != expected
+           for k, expected in (("pc_quality", "high"), ("feature_quality", "high"), ("pc_classify", True))):
         raise InputError("비교시험에는 고품질 점군·특징점(high)과 지면 분류가 필요합니다")
+    biases = data["results"]["gps_bias"]
+    if b and (not biases or any(odx.unestimated(v) for v in biases.values())):
+        raise InputError("B 시험의 GPS 편향 추정 결과가 필요합니다")
     recon = data["results"]["reconstruction"]
     initial = _count(recon["initial_shots_count"])
     aligned = _count(recon["reconstructed_shots_count"])
@@ -171,6 +180,8 @@ def parse_rows(data, points, marks):
                     raise InputError(f"오차 성분과 길이가 다릅니다. {name}")
     if not seen or seen != set(known):
         raise InputError("원본 점 목록과 점 오차표의 점명이 다릅니다")
+    if not any(p["role"] == "gcp" for p in points):
+        raise InputError("기준점이 없는 결과는 A/B 시험에 사용할 수 없습니다")
     pairs = set()
     for m in marks:
         name, image = _id(m["point"]), _photo(m["image"])
@@ -195,7 +206,8 @@ class _Audit:
     def read(self, path):
         text = self.inputs.text(path)
         if path.name == "log.json":
-            self.messages = [m["message"] for stage in _json(text)["stages"] for m in stage.get("messages") or []]
+            self.messages = [str(m.get("message")) for stage in _json(text)["stages"]
+                             for m in stage.get("messages") or []]
         if path.name == "stats.json":
             # 기존 해석기가 사진 크기를 읽기 전에 프로젝트 밖을 가리키는 파일명을 차단한다.
             for p in (_json(text).get("gcp_errors") or {}).get("details") or []:
@@ -224,7 +236,7 @@ def project_evidence(inputs, root, data, points, marks):
     gcp = inputs.text(root / "gcp_list.txt")
     header, positions, imported = odx.read_gcp_list(gcp)
     names = {_photo(name) for name in geo_names(inputs.text(root / "geo.txt"), header)}
-    files = {p.name for p in (root / "images").iterdir() if p.suffix.lower() in (".jpg", ".jpeg")}
+    files = {p.name for p in (root / "images").iterdir() if p.is_file() and p.suffix.lower() in (".jpg", ".jpeg")}
     if (names != files or len(names) != data["log"]["usable_images"] or
             any((root / "images" / name).is_symlink() for name in names)):
         raise InputError("사진 목록, geo.txt와 odx-report의 사용 사진 수를 확인하세요")
@@ -234,6 +246,8 @@ def project_evidence(inputs, root, data, points, marks):
     for line in gcp.splitlines()[1:]:
         fields = line.split()
         xyz = tuple(float(number(v, "기준 좌표")) for v in fields[:3])
+        if not all(isfinite(float(v)) for v in fields[3:5]):
+            raise InputError("유한한 마킹 픽셀 좌표가 필요합니다")
         if xyz != positions[" ".join(fields[6:])]:
             raise InputError("한 점의 기준 좌표가 관측마다 다릅니다")
     if any(p.is_symlink() for p in (root / "opensfm/exif").glob("*.exif")):
@@ -246,7 +260,7 @@ def project_evidence(inputs, root, data, points, marks):
     observed = {name: dict(role=p["role"], marks=p["marks"]) for name, p in raw["points"].items()}
     if (raw["log"] != {k: v for k, v in data["log"].items() if k != "pair"}
             or raw["config"] != data["opensfm_config"] or observed != data["points"]
-            or raw["stats"]["reconstruction"] != data["results"]["reconstruction"]
+            or raw["stats"] != data["results"]
             or not _same_rows(points, raw["point_rows"], odx.POINT_FIELDS)
             or not _same_rows(marks, raw["mark_rows"], odx.MARK_FIELDS)):
         raise InputError("지정한 ODX 프로젝트와 odx-report의 처리 조건, 점 또는 관측 결과가 다릅니다")
@@ -283,7 +297,10 @@ def _transform(inputs, project, evidence):
     lat, lon = (radians(float(number(ref[k], k))) for k in ("latitude", "longitude"))
     if abs(lat) > radians(90) or abs(lon) > radians(180):
         raise InputError("OpenSfM 기준 위경도를 확인하세요")
-    geo = Transformer.from_crs(crs, 4326, always_xy=True)
+    try:
+        geo = Transformer.from_crs(crs, 4326, always_xy=True)
+    except ProjError as exc:
+        raise InputError("외부 검사점의 좌표계 변환을 준비할 수 없습니다") from exc
 
     def xyz(point):
         e, n, h = point

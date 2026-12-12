@@ -3,6 +3,7 @@ from collections import Counter, defaultdict
 import csv
 from math import fsum, hypot, isfinite, sqrt
 from pathlib import Path
+import re
 from statistics import median
 
 from .config import InputError, positive
@@ -22,6 +23,8 @@ def _statistics(rows):
     for key, field in zip(("e", "n", "h", "horizontal", "3d"), ERRORS):
         values = [r[field] for r in measured]
         value = hypot(*values) / sqrt(len(values)) if values else None
+        if value is not None and not isfinite(value):
+            raise InputError("오차 통계를 계산할 수 없습니다. 입력 단위와 범위를 확인하세요")
         result[f"rmse_{key}_m"] = value
         if field in AXES:
             result[f"mean_{key}_m"] = _mean(values) if values else None
@@ -40,11 +43,13 @@ def _audit_summary(source, recalculated, marks):
             raise InputError(f"점 오차표와 odx-report 집계가 다릅니다. {key}")
     if len(marks) != source.get("marks", 0):
         raise InputError("마킹 잔차표와 odx-report 관측 수가 다릅니다")
-    if marks:
-        for axis in "xy":
-            mean = _mean([m[f"residual_{axis}_px"] for m in marks])
-            if abs(mean - source[f"mean_residual_{axis}_px"]) > .00050001:
-                raise InputError("마킹 잔차표와 odx-report 평균이 다릅니다")
+    recalculated["marks"] = len(marks)
+    for axis in "xy":
+        key = f"mean_residual_{axis}_px"
+        mean = _mean([m[f"residual_{axis}_px"] for m in marks]) if marks else None
+        if marks and abs(mean - source[key]) > .00050001:
+            raise InputError("마킹 잔차표와 odx-report 평균이 다릅니다")
+        recalculated[key] = mean
 
 
 def _assessment(p, limits):
@@ -162,7 +167,8 @@ def _photo_review(per_photo, evidence, alignment):
             stage = "정렬" if image in aligned else "누락"
             if image not in aligned:
                 issues.append("재구성 목록에서 누락")
-                log = [m for m in evidence["messages"] if image in m]
+                pattern = re.compile(r"(?<![\w.-])" + re.escape(image) + r"(?![\w.-])")
+                log = [m for m in evidence["messages"] if pattern.search(m)]
                 detail = " / ".join(log[:3]) or "원인 미기록"
         if row["residuals"] >= 3 and hypot(row["mean_dx_px"], row["mean_dy_px"]) >= .5:
             issues.append("평균 잔차 벡터 0.5 px 이상")
@@ -173,7 +179,7 @@ def _photo_review(per_photo, evidence, alignment):
     return rows
 
 
-def _candidates(points, marks, photos, diagnostics):
+def _candidates(points, marks, photos, diagnostics, summary):
     rows = []
     for category, items in (("점", points), ("마킹", marks), ("사진", photos)):
         for item in items:
@@ -183,17 +189,26 @@ def _candidates(points, marks, photos, diagnostics):
     for warning in diagnostics:
         rows.append(dict(category="ODX 경고", point=warning["point"], image=warning["image"],
                          reason=warning["code"], evidence=warning["message"]))
+    for key, role in (("check", "검사점"), ("gcp", "기준점")):
+        group = summary[key]
+        x, y = group["mean_residual_x_px"], group["mean_residual_y_px"]
+        if group["marks"] >= 3 and hypot(x, y) >= .5:
+            rows.append(dict(category="잔차 방향", point="", image="",
+                             reason=f"{role} 평균 잔차 벡터 0.5 px 이상",
+                             evidence=f"x {x:.3f} px / y {y:.3f} px. 마킹 원점을 확인하세요"))
     return rows
 
 
-def _table(folder, name, rows, fields, cancel):
+def _table(folder, name, rows, fields, synthetic, cancel):
     def safe():
         for row in rows:
             check(cancel)
             # 파일명·점명·로그가 Excel에서 수식으로 해석되는 것을 막는다.
-            yield {k: "'" + v if isinstance(v, str) and v.lstrip().startswith(("=", "+", "-", "@")) else v
-                   for k, v in row.items()}
-    write_csv(folder / f"quality_{name}.csv", fields, safe())
+            result = {k: "'" + v if isinstance(v, str) and v.lstrip().startswith(("=", "+", "-", "@")) else v
+                      for k, v in row.items()}
+            result["sample"] = "합성 실습용" if synthetic else ""
+            yield result
+    write_csv(folder / f"quality_{name}.csv", (*fields, "sample"), safe())
 
 
 def build(source: Path, folder: Path, *, project: Path | None = None, reference: Path | None = None,
@@ -210,14 +225,15 @@ def build(source: Path, folder: Path, *, project: Path | None = None, reference:
         evidence = project_evidence(inputs, project, data, points, marks) if project else None
         parse_rows(data, points, marks)
         recon = data["results"]["reconstruction"]
-        alignment = dict(usable=data["log"]["usable_images"], initial=recon["initial_shots_count"],
-                         aligned=recon["reconstructed_shots_count"],
-                         missing=recon["initial_shots_count"] - recon["reconstructed_shots_count"])
+        usable = data["log"]["usable_images"]
+        initial, aligned = recon["initial_shots_count"], recon["reconstructed_shots_count"]
+        alignment = dict(usable=usable, initial=initial, aligned=aligned, missing=usable - aligned,
+                         before_reconstruction=usable - initial, lost_in_reconstruction=initial - aligned)
         options = data["log"]["options"]
-        summary = dict(test=data["test"], odx_version=data["log"]["version"], paired="pair" in data["log"],
+        summary = dict(test=data["test"], odx_version=data["log"]["version"], paired=bool(data["log"].get("pair")),
                        synthetic=str(options.get("name")).startswith("KPG_SYNTHETIC_DEMO_"),
                        alignment=alignment, horizontal=limits["수평"], vertical=limits["높이"],
-                       project_checked=bool(project), files=inputs.hashes, pdf="quality.pdf")
+                       project_checked=bool(project), files=inputs.hashes, pdf="quality.pdf", preview="quality.png")
         for role, key in (("gcp", "gcp"), ("checkpoint", "check")):
             stats = _statistics([p for p in points if p["role"] == role])
             _audit_summary(data["results"][key], stats, [m for m in marks if m["role"] == role])
@@ -225,7 +241,7 @@ def build(source: Path, folder: Path, *, project: Path | None = None, reference:
         marks, by_point, by_image, fence = _mark_review(points, marks, evidence, cancel)
         _point_review(points, by_point, limits)
         photos = _photo_review(by_image, evidence, alignment)
-        candidates = _candidates(points, marks, photos, warnings)
+        candidates = _candidates(points, marks, photos, warnings, summary)
         exceeded = sum(bool(p["exceeded"]) for p in points)
         status = ("검사점 없음" if not summary["check"]["points"] else
                   "허용 오차 미지정" if not any(limits.values()) else
@@ -254,9 +270,9 @@ def build(source: Path, folder: Path, *, project: Path | None = None, reference:
                             "mean_dx_px", "mean_dy_px", "flagged", "review", "evidence")),
         ("candidates", candidates, ("category", "point", "image", "reason", "evidence")),
     ):
-        _table(folder, name, rows, fields, cancel)
+        _table(folder, name, rows, fields, summary["synthetic"], cancel)
     if comparison:
-        _table(folder, "reference", comparison, tuple(comparison[0]), cancel)
+        _table(folder, "reference", comparison, tuple(comparison[0]), summary["synthetic"], cancel)
     from .quality_pdf import publish
     publish(folder / summary["pdf"], summary, points, marks, photos, candidates, comparison, cancel)
     inputs.verify()
