@@ -18,7 +18,7 @@ def repo(tmp_path, monkeypatch):
     # 실제 작업 트리의 인덱스를 건드리지 않고 Git이 추적한 파일 목록을 재현한다.
     project = tmp_path / "소스"
     items = []
-    names = sorted(build.REQUIRED | {"kpg/design_road.py", "designcore/road.py",
+    names = sorted(build.REQUIRED | {"kpg/design_road.py", "designcore/road.py", "kpg/design_site.py",
                                      "designcore/section/__init__.py", "designcore/section/model.py",
                                      "designcore/model.py", "designcore/resources/sample-v1.json"})
     for name in [*names, "examples/design/field.csv", "examples/private.py", "designcore/resources/untracked.json"]:
@@ -35,7 +35,9 @@ def repo(tmp_path, monkeypatch):
             "examples/design/design.json", "examples/design/fieldbook.csv",
             "examples/design/design-v2.json", "examples/design/alignment.json",
             "examples/design/road.json", "examples/design/road_alignment.json", "examples/design/road_points.csv",
-            "examples/design/road_detail.json"}
+            "examples/design/road_detail.json", "examples/design/road_edit.json",
+            "examples/design/road_edit_alignment.json", "examples/design/road_edit_points.csv",
+            "examples/design/site.json", "examples/design/site_points.csv"}
         assert {s for s in args if s.startswith("designcore/schema/")} == {
             "designcore/schema/design-v1.schema.json", "designcore/schema/design-v2.schema.json"}
         return b"".join(items)
@@ -158,6 +160,52 @@ def test_road_output_rejected(tmp_path, fault, error):
         design_smoke.road_result(folder)
 
 
+def write_site(folder, fault=None):
+    import ezdxf
+
+    folder.mkdir(parents=True)
+    site = dict(format="KPG-site-result/1", quantity_complete=fault != "site-incomplete",
+                summaries=[{"block_id": "B1", "area_m2": 100, "cut_m3": 25, "fill_m3": 0}],
+                rows=[{"block_id": "B1", "station_m": 10, "cut_m2": 2, "fill_m2": 0, "cut_m3": None, "fill_m3": None},
+                      {"block_id": "B1", "station_m": 20, "cut_m2": 3, "fill_m2": 0, "cut_m3": 25, "fill_m3": 0}],
+                cut_m3=0 if fault == "site-total" else 25, fill_m3=0)
+    if fault == "site-change":
+        site["revision"] = "변경"
+    (folder / "site.json").write_text(json.dumps(site), encoding="utf-8")
+    blocks = "block_id,area_m2,cut_m3,fill_m3\n"
+    if fault != "site-blocks":
+        blocks += "B1,100,25,0\n"
+    if fault == "site-column":
+        blocks = "block_id,area_m2\nB1,100\n"
+    sections = "block_id,station_m,cut_m2,fill_m2,cut_m3,fill_m3\nB1,10,2,0,,\nB1,20,3,0,25,0\n"
+    if fault == "site-sections":
+        sections = sections.replace("20,3", "20,4")
+    (folder / "site_blocks.csv").write_text(blocks, encoding="utf-8-sig")
+    (folder / "site_sections.csv").write_text(sections, encoding="utf-8-sig")
+    drawing = ezdxf.new()
+    for layer in ("SITE_AXIS", "SITE_BLOCK", "SITE_GROUND", "SITE_DESIGN"):
+        drawing.layers.add(layer)
+    model = drawing.modelspace()
+    model.add_line((0, 2), (20, 3), dxfattribs={"layer": "SITE_AXIS"})
+    model.add_lwpolyline([(0, 0), (0, 10), (10, 10), (10, 0)], close=True, dxfattribs={"layer": "SITE_BLOCK"})
+    for y in (10, 20):
+        model.add_lwpolyline([(0, y+1), (10, y+1)], dxfattribs={"layer": "SITE_GROUND"})
+        if fault != "site-dxf" or y == 10:
+            model.add_lwpolyline([(0, y), (10, y)], dxfattribs={"layer": "SITE_DESIGN"})
+    drawing.saveas(folder / "site.dxf")
+
+
+@pytest.mark.parametrize(("fault", "error"), [
+    ("site-incomplete", "미산정"), ("site-total", "합계"), ("site-blocks", "site_blocks.csv"),
+    ("site-column", "site_blocks.csv"), ("site-sections", "site_sections.csv"), ("site-dxf", "단지 DXF"),
+])
+def test_site_output_rejected(tmp_path, fault, error):
+    folder = tmp_path / "단지"
+    write_site(folder, fault)
+    with pytest.raises(RuntimeError, match=error):
+        design_smoke.site_result(folder)
+
+
 @pytest.mark.parametrize(("change", "error"), [
     (None, None),
     ("v1-warning", "design-run .*다릅니다"),
@@ -175,6 +223,8 @@ def test_road_output_rejected(tmp_path, fault, error):
     ("detail-incomplete", "상세 도로 예제에 미산정"),
     ("detail-empty", "공종별 수량표가 비었습니다"),
     ("detail-change", "공종별 수량표 .*다릅니다"),
+    ("edit-change", "편집용 도로 .*다릅니다"),
+    ("site-change", "design-site .*다릅니다"),
 ])
 def test_compare_checks_full_result_and_formulas(tmp_path, monkeypatch, change, error):
     openpyxl = pytest.importorskip("openpyxl")
@@ -182,7 +232,8 @@ def test_compare_checks_full_result_and_formulas(tmp_path, monkeypatch, change, 
     reference = {"rows": ["0", "10 직전", "10 직후"], "quantity_complete": True,
                  "cut_m3": 20, "fill_m3": 0, "warnings": ["확인"]}
     projects = [("design-run", "examples/design/design.json"), ("design-pair", "examples/design/design-v2.json"),
-                ("design-road", "examples/design/road.json"), ("design-road", "examples/design/road_detail.json")]
+                ("design-road", "examples/design/road.json"), ("design-road", "examples/design/road_detail.json"),
+                ("design-road", "examples/design/road_edit.json"), ("design-site", "examples/design/site.json")]
     calls = []
 
     def run(args, *, cwd, env, check):
@@ -207,7 +258,12 @@ def test_compare_checks_full_result_and_formulas(tmp_path, monkeypatch, change, 
             (folder / "work_items.csv").write_text(items, encoding="utf-8-sig")
             return
         if command == "design-road":
+            if project == "examples/design/road_edit.json" and fault == "edit-change":
+                fault = "road-change"
             write_road(folder, fault)
+            return
+        if command == "design-site":
+            write_site(folder, fault)
             return
         versions = ["v1"] if command == "design-run" else ["reproduction", "improvement"]
         for version in versions:

@@ -1,4 +1,4 @@
-"""한글 경로에 푼 실행판과 같은 커밋의 소스에서 합성 야장과 도로를 계산한다."""
+"""한글 경로에 푼 실행판과 같은 커밋의 소스에서 합성 야장, 도로와 단지를 계산한다."""
 from collections import Counter
 import csv
 from importlib.resources import files
@@ -15,6 +15,8 @@ PROJECT = "examples/design/design.json"
 PAIR_PROJECT = "examples/design/design-v2.json"
 ROAD_PROJECT = "examples/design/road.json"
 ROAD_DETAIL = "examples/design/road_detail.json"
+ROAD_EDIT = "examples/design/road_edit.json"
+SITE_PROJECT = "examples/design/site.json"
 
 
 def check_assets(repo, root):
@@ -29,7 +31,9 @@ def check_assets(repo, root):
         if not json.loads(data) or data != (repo / "designcore" / name).read_bytes():
             raise RuntimeError(f"설계 자료가 비었거나 원본과 다릅니다. {name}")
     for name in (PROJECT, "examples/design/fieldbook.csv", PAIR_PROJECT, "examples/design/alignment.json",
-                 ROAD_PROJECT, "examples/design/road_alignment.json", "examples/design/road_points.csv", ROAD_DETAIL):
+                 ROAD_PROJECT, "examples/design/road_alignment.json", "examples/design/road_points.csv", ROAD_DETAIL,
+                 ROAD_EDIT, "examples/design/road_edit_alignment.json", "examples/design/road_edit_points.csv",
+                 SITE_PROJECT, "examples/design/site_points.csv"):
         if (root / name).read_bytes() != (repo / name).read_bytes():
             raise RuntimeError(f"합성 설계 입력이 원본과 다릅니다. {name}")
 
@@ -110,6 +114,39 @@ def road_detail_result(folder):
     return rows
 
 
+def site_result(folder):
+    """단지 집계와 단면 수를 대조하고 평면·단면 레이어를 다시 읽는다."""
+    import ezdxf
+
+    site = json.loads((folder / "site.json").read_bytes())
+    if (site.get("format") != "KPG-site-result/1" or site.get("quantity_complete") is not True
+            or not site.get("summaries") or not site.get("rows") or any(r.get("issue") for r in site["rows"])):
+        raise RuntimeError("단지 결과가 비었거나 수량이 미산정되었습니다.")
+    for field in ("cut_m3", "fill_m3"):
+        total = math.fsum(block[field] for block in site["summaries"])
+        if not math.isclose(total, site[field], abs_tol=1e-8):
+            raise RuntimeError("단지 블록별 수량과 전체 합계가 다릅니다.")
+    tables = []
+    for filename, key, fields in (("site_blocks.csv", "summaries", {"area_m2"}),
+                                  ("site_sections.csv", "rows", {"station_m", "cut_m2", "fill_m2"})):
+        with (folder / filename).open(encoding="utf-8-sig", newline="") as stream:
+            rows = list(csv.reader(stream))
+        required = fields | {"block_id", "cut_m3", "fill_m3"}
+        if len(rows) != len(site[key]) + 1 or not required.issubset(rows[0]):
+            raise RuntimeError(f"단지 수량표의 행 수 또는 제목을 확인하세요. {filename}")
+        for row, entry in zip(rows[1:], site[key], strict=True):
+            if row != ["" if entry[k] is None else str(entry[k]) for k in rows[0]]:
+                raise RuntimeError(f"단지 결과와 수량표의 값이 다릅니다. {filename}")
+        tables.append(rows)
+    drawing = ezdxf.readfile(folder / "site.dxf")
+    entities = Counter((e.dxftype(), e.dxf.layer) for e in drawing.modelspace())
+    if (drawing.audit().has_errors or entities["LINE", "SITE_AXIS"] != 1
+            or entities["LWPOLYLINE", "SITE_BLOCK"] != len(site["summaries"])
+            or any(entities["LWPOLYLINE", layer] != len(site["rows"]) for layer in ("SITE_GROUND", "SITE_DESIGN"))):
+        raise RuntimeError("단지 DXF의 평면과 횡단 레이어를 확인하세요.")
+    return site, tables, entities
+
+
 def result(parent, command, *, detail=False):
     folders = list(parent.glob(f"{command}-*"))
     if len(folders) != 1 or not folders[0].is_dir():
@@ -119,6 +156,8 @@ def result(parent, command, *, detail=False):
         return calculation(folder)
     if command == "design-road":
         return road_detail_result(folder) if detail else road_result(folder)
+    if command == "design-site":
+        return site_result(folder)
 
     reproduction = calculation(folder / "reproduction")
     improvement = calculation(folder / "improvement")
@@ -147,14 +186,16 @@ def compare(repo, root, work, source_python, portable_python):
     packaged_env = os.environ.copy()
     packaged_env.pop("PYTHONPATH", None)
     for command, project in (("design-run", PROJECT), ("design-pair", PAIR_PROJECT),
-                             ("design-road", ROAD_PROJECT), ("design-road", ROAD_DETAIL)):
+                             ("design-road", ROAD_PROJECT), ("design-road", ROAD_DETAIL),
+                             ("design-road", ROAD_EDIT), ("design-site", SITE_PROJECT)):
         args = ["-B", "-X", "utf8", "-m", "kpg", command, "--project", project, "--output"]
         detail = project == ROAD_DETAIL
-        label = "design-road-detail" if detail else command
+        label = {ROAD_DETAIL: "design-road-detail", ROAD_EDIT: "design-road-edit"}.get(project, command)
         reference, actual = work / f"소스 설계 결과 {label}", work / f"실행판 설계 결과 {label}"
         subprocess.run([source_python, "-s", *args, reference], cwd=repo, env=source_env, check=True)
         subprocess.run([portable_python, "-I", *args, actual], cwd=root, env=packaged_env, check=True)
-        subject = "상세 도로 공종별 수량표" if detail else "합성 설계 결과 및 토적표 수식"
+        subject = {ROAD_DETAIL: "상세 도로 공종별 수량표", ROAD_EDIT: "편집용 도로 예제와 토적표 수식",
+                   SITE_PROJECT: "단지 수량표와 도면"}.get(project, "합성 설계 결과 및 토적표 수식")
         if result(reference, command, detail=detail) != result(actual, command, detail=detail):
             raise RuntimeError(f"{command} 소스와 실행판의 {subject} 대조 결과가 다릅니다.")
         print(f"{command} 소스와 실행판의 {subject} 일치")

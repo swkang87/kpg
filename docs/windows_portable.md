@@ -4,7 +4,7 @@
 
 ## 처음 실행
 
-1. GitHub Actions에서 원하는 커밋의 **Windows portable** 실행이 성공했는지 확인하고 **KPG-Windows-x64** 아티팩트를 받는다. GitHub가 한 번 더 압축하므로 안쪽의 `KPG-Windows-x64.zip`까지 풀어야 한다. Actions 마지막 검사 단계에서 표시한 SHA-256은 안쪽 ZIP 기준이다.
+1. KPG-0.45.0-Windows-x64.zip을 직접 받은 경우 2단계로 이동한다. GitHub Actions에서 원하는 커밋의 **Windows portable** 실행이 성공했는지 확인하고 **KPG-Windows-x64** 아티팩트를 받는다. GitHub가 한 번 더 압축하므로 안쪽의 `KPG-Windows-x64.zip`까지 풀어야 한다. Actions 마지막 검사 단계에서 표시한 SHA-256은 안쪽 ZIP 기준이다.
 2. 폴더 전체를 짧은 로컬 경로에 푼다. 예를 들어 `C:\KPG` 아래에 `KPG.cmd`, `KPG-CLI.cmd`, `runtime` 폴더가 나란히 있어야 한다. 압축 탐색기 안에서 바로 실행하거나 실행 파일만 꺼내면 시작할 수 없다.
 3. **KPG.cmd**를 두 번 클릭하면 주 화면이 열린다. 프로젝트 파일을 이 실행 파일로 끌어다 놓아도 된다. 오류가 나면 콘솔 창에 표시된 내용을 확인한다.
 4. 명령행에서는 기존 문서의 `python -m kpg` 부분을 `.\KPG-CLI.cmd`로 바꾼다. 상대 경로는 명령을 실행한 폴더 기준이다.
@@ -14,6 +14,8 @@
 .\KPG-CLI.cmd earthwork --help
 .\KPG-CLI.cmd design-road --project examples\design\road.json --output "..\도로 검산"
 .\KPG-CLI.cmd design-road --project examples\design\road_detail.json --output "..\상세 검산"
+.\KPG-CLI.cmd design-road --project examples\design\road_edit.json --output "..\도로 편집 검산"
+.\KPG-CLI.cmd design-site --project examples\design\site.json --output "..\단지 검산"
 .\KPG-CLI.cmd design-run --project examples\design\design.json --output "..\설계 결과"
 .\KPG-CLI.cmd design-pair --project examples\design\design-v2.json --output "..\설계 결과"
 .\KPG-CLI.cmd design-alignment --project examples\design\alignment.json --output "..\설계 결과"
@@ -33,6 +35,10 @@
 - 이 개발판은 KPG 자체의 Windows 코드 서명이 없다. 신뢰할 수 있는 저장소의 빌드와 해시를 확인한다. 사무실 PC의 보안 설정, 실제 그래픽 카드, Excel·ZWCAD 연동은 별도로 확인한다.
 
 ## 도로 설계 실습
+
+**현장 작업 → 도로·단지 설계 편집**을 열면 합성 도로 예제가 표시된다. 평면의 두 번째 교점 R을 160에서 180으로 바꾸면 절토 +5.50 ㎥, 성토 +2.53 ㎥다. 평면·종단의 교점, 횡단의 포장 끝, 단지의 경계 꼭짓점을 끌어 편집할 수 있다. 합성 단지 예제는 2블록 16단면, 절토 657.042 ㎥와 성토 836.302 ㎥다.
+
+**새 판 저장**으로 입력 사본, 계산 결과와 수량 차이를 새 폴더에 저장한다. 재편집은 **설계 열기**로 input 안의 road.json 또는 site.json을 선택한다. output 안의 동명 파일은 계산 기록이다. 블록 사면은 횡단 양끝에 적용되며 시종단과 모서리의 입체 사면은 별도 검토한다. Windows에서 실제 한글 경로, 확대 배율, 엑셀 재계산과 ZWCAD 편집까지 확인한다.
 
 **현장 작업 → 도로 종횡단 및 토공량**에서 **합성 예제 선택**을 누르고 결과 상위 폴더를 지정한 후 **계산**을 누른다. 예제는 단면 10개, 절토 169.422 ㎥와 성토 165.456 ㎥가 나온다. 결과 폴더에서 road.png로 종단과 대표 단면을 확인한다. road.dxf에는 모든 단면이 들어 있다. profile.csv는 측점별 표고와 수량, earthwork.xlsx는 임시 서식의 토적표다. 지형이 필요한 폭만큼 없으면 미산정 단면을 표시하고 전체 토적표를 내지 않는다.
 

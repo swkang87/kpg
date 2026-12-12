@@ -1,0 +1,511 @@
+"""도로의 평면, 종단과 횡단을 한 측점으로 묶어 표시한다. 편집은 손을 뗄 때 요청한다."""
+from dataclasses import dataclass
+from math import ceil, floor, hypot, isfinite, log10
+
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPolygonF
+from PySide6.QtWidgets import QWidget
+
+from designcore.road import build_profile
+
+
+_BG, _HEAD, _GRID = "#131d25", "#1c2933", "#273541"
+_INK, _FAINT, _GOLD = "#edf5fa", "#a4b8c7", "#ffc451"
+_PLAN, _GROUND, _PAVE, _BED = "#56dfcc", "#8fd89b", "#ff867b", "#68afff"
+_STRIP, _TANGENT = "#e7aa67", "#b3a4f5"
+_FACES = {"before": " 직전", "after": " 직후"}
+_NAMES = ("평면", "종단", "횡단")
+
+
+def _points(pairs):
+    return [(x, y) for x, y in pairs if x is not None and y is not None and isfinite(x) and isfinite(y)]
+
+
+def _path(points):
+    path = QPainterPath()
+    first = True
+    for x, y in points:
+        if x is None or y is None or not isfinite(x) or not isfinite(y):
+            first = True
+        elif first:
+            path.moveTo(x, y)
+            first = False
+        else:
+            path.lineTo(x, y)
+    return path
+
+
+def _bounds(points):
+    if not points:
+        return None
+    xs, ys = zip(*points)
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def _ticks(low, high, target):
+    if low >= high:
+        return
+    unit = 10. ** floor(log10((high-low)/target))
+    step = next(v*unit for v in (1, 2, 2.5, 5, 10, 20) if v*unit >= (high-low)/target)
+    decimals = max(0, 1-floor(log10(step))) if step < 10 else 0
+    for i in range(ceil(low/step), floor(high/step)+1):
+        text = f"{i*step:.{decimals}f}"
+        yield i*step, text.rstrip("0").rstrip(".") if decimals else text
+
+
+@dataclass
+class _Plot:
+    rect: QRectF
+    x: float
+    y: float
+    sx: float
+    sy: float
+
+    @classmethod
+    def fit(cls, rect, bounds, equal):
+        left, bottom, right, top = bounds
+        sx = (rect.width()-54)/max(right-left, 1.)
+        sy = (rect.height()-35)/max(top-bottom, 1. if equal else .15)
+        if equal:
+            sx = sy = min(sx, sy)
+        return cls(rect, (left+right)/2, (bottom+top)/2, sx, sy)
+
+    def point(self, x, y):
+        center = self.rect.center()
+        return QPointF(center.x()+(x-self.x)*self.sx, center.y()-(y-self.y)*self.sy)
+
+    def axes(self, p):
+        r = self.rect
+        span = r.width()/2/self.sx
+        for x, label in _ticks(self.x-span, self.x+span, r.width()/88):
+            u = self.point(x, self.y).x()
+            p.setPen(QColor(_GRID if x else "#435666"))
+            p.drawLine(QPointF(u, r.top()), QPointF(u, r.bottom()))
+            _text(p, u, r.bottom()+12, label, _FAINT, 11, center=True)
+        span = r.height()/2/self.sy
+        for y, label in _ticks(self.y-span, self.y+span, r.height()/30):
+            v = self.point(self.x, y).y()
+            p.setPen(QColor(_GRID))
+            p.drawLine(QPointF(r.left(), v), QPointF(r.right(), v))
+            _text(p, r.left()-9, v, label, _FAINT, 11, right=True)
+
+    def line(self, p, path, color, width=2, dashed=False):
+        p.save()
+        pen = QPen(QColor(color), width)
+        pen.setCosmetic(True)
+        pen.setJoinStyle(Qt.RoundJoin)
+        if dashed:
+            pen.setStyle(Qt.DashLine)
+        p.setPen(pen)
+        p.setBrush(Qt.NoBrush)
+        p.translate(self.rect.center())
+        p.scale(self.sx, -self.sy)
+        p.translate(-self.x, -self.y)
+        p.drawPath(path)
+        p.restore()
+
+
+def _text(p, x, y, text, color=_INK, size=12, *, right=False, center=False, bold=False):
+    font = p.font()
+    font.setPixelSize(size)
+    font.setBold(bold)
+    p.setFont(font)
+    p.setPen(QColor(color))
+    metrics = p.fontMetrics()
+    w = metrics.horizontalAdvance(text)
+    start = x-w if right else x-w/2 if center else x
+    p.drawText(QPointF(start, y+(metrics.ascent()-metrics.descent())/2), text)
+    return w
+
+
+def _level(value):
+    return "결측" if value is None else f"{value:.3f}"
+
+
+def _curve(profile, default):
+    """편집점은 접선 교점이다. 종곡선 위의 계획고는 엔진에서 별도로 구한다."""
+    if not profile or not default:
+        return default
+    try:
+        model = build_profile(profile)
+        # 여유 있게 입력한 종단 접선은 끝까지 편집하되 계획선은 생성 단면 범위에 맞춘다.
+        start, end = default[0][0], default[-1][0]
+        samples = {start, end}
+        for row in profile:
+            at = row["station_m"]
+            length = row.get("curve_length_m", 0)
+            samples.add(at)
+            if length:
+                samples.update(at+length*(j/64-.5) for j in range(65))
+        return [(x, model.at(x)) for x in sorted(samples) if start <= x <= end]
+    except (TypeError, ValueError, ArithmeticError):
+        return default
+
+
+class DesignViews(QWidget):
+    stationSelected = Signal(int)
+    ipMoved = Signal(int, float, float)
+    profileMoved = Signal(int, float)
+    widthMoved = Signal(str, float)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setMinimumSize(520, 480)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setMouseTracking(True)
+        self.setAccessibleName("평면·종단·횡단 연동 검토")
+        self._editable = True
+        self.clear()
+
+    def sizeHint(self):
+        return QSize(736, 680)
+
+    def clear(self):
+        self.set_data({}, None, {}, 0)
+
+    def set_editable(self, enabled):
+        self._editable = enabled
+        self._cancel()
+
+    def set_data(self, record: dict, alignment: dict | None, project: dict, index: int):
+        self._rows = record.get("sections") or []
+        self._widths = "pavement_boundary" not in project
+        ips = (alignment or {}).get("ips", ())
+        self._ips = [(d["e_m"], d["n_m"]) for d in ips]
+        profile = project.get("profile") or []
+        self._vpis = [(d["station_m"], d["elevation_m"]) for d in profile]
+        self._stations = [(s.get("e_m"), s.get("n_m")) for s in self._rows]
+        self._ground = [(s.get("station_m"), s.get("ground_z_m")) for s in self._rows]
+        self._levels = [(s.get("station_m"), s.get("design_z_m")) for s in self._rows]
+        plan = record.get("plan_xy") or self._stations
+        curve = _curve(profile, self._levels)
+        self._paths = (_path(plan), _path(self._ground), _path(curve))
+        self._tangents = (_path(self._ips), _path(self._vpis))
+        self._bounds = [_bounds(_points(plan)+_points(self._stations)+self._ips),
+                        _bounds(_points(self._ground)+_points(curve)+_points(self._levels)+self._vpis), None]
+        self.select(index)
+
+    def select(self, index: int):
+        self._index = min(max(index, 0), len(self._rows)-1)
+        self._row = self._rows[self._index] if self._rows else {}
+        self._surface = self._row.get("surface") or []
+        self._cross = []
+        for key, color, name in (("ground", _GROUND, "원지반"), ("stripped", _STRIP, "철거 후"),
+                                 ("surface", _PAVE, "포장"), ("design", _BED, "토공선")):
+            points = self._row.get(key)
+            if not points or key == "stripped" and points == self._row.get("ground"):
+                continue
+            dashed = key == "stripped" or (key == "design" and bool(self._row.get("issue")))
+            self._cross.append((color, name, _path(points), dashed))
+        self._bounds[2] = _bounds(_points(point for key in ("ground", "stripped", "surface", "design")
+                                          for point in self._row.get(key) or ()))
+        self._cancel()
+
+    def _cancel(self):
+        self._drag = self._press = self._hover = None
+        self.unsetCursor()
+        self.update()
+
+    def _panel(self, i):
+        h = (self.height()-12)/3
+        return QRectF(.5, .5+i*(h+6), self.width()-1, h-1)
+
+    def _plot(self, i):
+        if self._bounds[i] is None:
+            return None
+        return _Plot.fit(self._panel(i).adjusted(72, 38, -35, -26), self._bounds[i], i == 0)
+
+    def _anchors(self, i):
+        if not self._editable or not self.isEnabled():
+            return []
+        if i == 0:
+            return list(enumerate(self._ips))
+        if i == 1:
+            return list(enumerate(self._vpis))
+        if self._widths and len(self._surface) >= 2:
+            return [("left", self._surface[0]), ("right", self._surface[-1])]
+        return []
+
+    def _header(self, p, i, plot):
+        r = self._panel(i)
+        y = r.top()+15
+        p.fillRect(r, QColor(_BG))
+        p.fillRect(r.adjusted(0, 0, 0, 30-r.height()), QColor(_HEAD))
+        p.setPen(QColor("#324350"))
+        p.setBrush(Qt.NoBrush)
+        p.drawRect(r)
+        _text(p, 13, y, _NAMES[i], size=14, bold=True)
+        _text(p, 51, y, ("북거리 m", "표고 m", "표고 m")[i], _FAINT, 11)
+        if not plot:
+            _text(p, r.center().x(), r.center().y()+14, "표시할 자료가 없습니다", _FAINT, center=True)
+            return
+        if i == 0:
+            labels = [(_PLAN, "중심선"), (_GOLD, "선택 측점")]
+            s = self._row.get("station_m")
+            value = f"STA {s:.3f} m" + _FACES.get(self._row.get("face"), "") if s is not None else ""
+        elif i == 1:
+            gh, fh = self._row.get("ground_z_m"), self._row.get("design_z_m")
+            labels = [(_GROUND, "지반 "+_level(gh)), (_PAVE, "계획 "+_level(fh))]
+            value = f"높이 {plot.sy/plot.sx:.3g}배"
+        else:
+            labels = [(color, name) for color, name, _, _ in self._cross]
+            value = f"높이 {plot.sy/plot.sx:.3g}배"
+            if self._row.get("issue"):
+                value = "미산정    " + value
+        editable = bool(self._anchors(i))
+        if editable:
+            labels.append((_TANGENT, ("IP 이동", "접선 교점", "반폭")[i]))
+        elif i == 1 and self._vpis:
+            labels.append((_TANGENT, "접선"))
+        x = 118
+        for color, name in labels:
+            if color == _TANGENT and editable:
+                self._grip(p, QPointF(x+6, y))
+            else:
+                p.setPen(QPen(QColor(color), 2))
+                p.drawLine(QPointF(x, y), QPointF(x+12, y))
+            x += _text(p, x+18, y, name, _INK, 12 if r.width() > 600 else 11) + 31
+        _text(p, r.right()-13, y, value, _GOLD if i == 0 or self._row.get("issue") else _FAINT, 12, right=True)
+        _text(p, 12, r.bottom()-13, ("동거리 m", "누가 m", "횡거리 m")[i], _FAINT, 11)
+        plot.axes(p)
+        if i == 0:
+            x, y = r.right()-17, plot.rect.top()+7
+            _text(p, x, y, "N", _FAINT, 11, center=True, bold=True)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(_FAINT))
+            p.drawPolygon(QPolygonF([QPointF(x, y+10), QPointF(x-6, y+28),
+                                     QPointF(x, y+24), QPointF(x+6, y+28)]))
+
+    def _station_marks(self, p, i, plot):
+        points = self._stations if i == 0 else self._levels
+        # 밀집 구간에서도 모든 측점이 클릭 대상이며 기호만 화면 해상도에 맞춰 줄인다.
+        step = max(1, len(points)//max(1, self.width()//4))
+        for j in range(0, len(points), step):
+            x, y = points[j]
+            if x is None or y is None:
+                continue
+            center = plot.point(x, y)
+            if i == 0:
+                row = self._rows[j]
+                re, rn = row.get("right_e", 0), row.get("right_n", -1)
+                delta = QPointF(re, -rn)*6
+                p.setPen(QPen(QColor("#7ca69f"), 1))
+                p.drawLine(center-delta, center+delta)
+            p.setPen(QPen(QColor(_BG), 1))
+            p.setBrush(QColor(_INK))
+            p.drawEllipse(center, 2.6, 2.6)
+        if self._index < 0:
+            return
+        x, y = points[self._index]
+        if x is None or y is None:
+            return
+        center = plot.point(x, y)
+        p.setPen(QPen(QColor(_GOLD), 1.5, Qt.DashLine))
+        if i == 1:
+            p.drawLine(QPointF(center.x(), plot.rect.top()), QPointF(center.x(), plot.rect.bottom()))
+        else:
+            re, rn = self._row.get("right_e", 0), self._row.get("right_n", -1)
+            delta = QPointF(re, -rn)*21
+            p.drawLine(center-delta, center+delta)
+        p.setPen(QPen(QColor(_GOLD), 2))
+        p.setBrush(QColor("#cf533b"))
+        p.drawEllipse(center, 7., 7.)
+
+    def _draw_lines(self, p, i, plot):
+        if i == 0:
+            plot.line(p, self._tangents[i], _TANGENT, 1.5, True)
+            plot.line(p, self._paths[0], _PLAN, 2.5)
+            self._station_marks(p, i, plot)
+        elif i == 1:
+            plot.line(p, self._tangents[i], _TANGENT, 1.5, True)
+            plot.line(p, self._paths[1], _GROUND)
+            plot.line(p, self._paths[2], _PAVE, 2.5)
+            self._station_marks(p, i, plot)
+            for x, y in self._ground[::max(1, len(self._ground)//self.width())]:
+                if x is not None and y is not None:
+                    p.setPen(Qt.NoPen)
+                    p.setBrush(QColor(_GROUND))
+                    p.drawEllipse(plot.point(x, y), 2.6, 2.6)
+        else:
+            for color, _, path, dashed in self._cross:
+                plot.line(p, path, color, 2, dashed)
+
+    @staticmethod
+    def _grip(p, center):
+        p.setPen(QPen(QColor(_TANGENT), 2))
+        p.setBrush(QColor(_BG))
+        p.drawRect(QRectF(center.x()-4, center.y()-4, 8., 8.))
+
+    def paintEvent(self, event):
+        with QPainter(self) as p:
+            p.setRenderHint(QPainter.Antialiasing)
+            p.fillRect(self.rect(), QColor("#202931"))
+            for i in range(3):
+                plot = self._plot(i)
+                self._header(p, i, plot)
+                if plot is None:
+                    continue
+                p.save()
+                p.setClipRect(plot.rect)
+                self._draw_lines(p, i, plot)
+                for _, point in self._anchors(i):
+                    self._grip(p, plot.point(*point))
+                if self._drag and self._drag[0] == i:
+                    self._preview(p, plot)
+                elif self._hover and self._hover[0] == i:
+                    self._hint(p, plot, self._hover)
+                p.restore()
+
+    def _hit(self, position):
+        for i in range(3):
+            plot = self._plot(i)
+            if not plot or not plot.rect.contains(position):
+                continue
+            found, radius = None, 10.
+            for key, (x, y) in self._anchors(i):
+                delta = plot.point(x, y)-position
+                distance = hypot(delta.x(), delta.y())
+                if distance < radius:
+                    found, radius = (i, key, x, y), distance
+            return found
+        return None
+
+    def _choose(self, position):
+        for i, points in enumerate((self._stations, self._levels)):
+            plot = self._plot(i)
+            if not plot or not plot.rect.contains(position):
+                continue
+            candidates = []
+            closest = 12.
+            for index, (x, y) in enumerate(points):
+                if x is None or y is None:
+                    continue
+                delta = plot.point(x, y)-position
+                distance = hypot(delta.x(), delta.y()) if i == 0 else abs(delta.x())
+                if distance < closest:
+                    closest, candidates = distance, [index]
+                elif distance == closest:
+                    candidates.append(index)
+            if candidates:
+                # 직전과 직후가 같은 좌표일 때 반복 클릭으로 두 단면을 오간다.
+                n = candidates.index(self._index)+1 if self._index in candidates else 0
+                selected = candidates[n % len(candidates)]
+                self.select(selected)
+                self.stationSelected.emit(selected)
+            break
+
+    def _proposal(self, position):
+        origin, (i, key, x, y) = self._press
+        plot = self._plot(i)
+        delta = position-origin
+        if delta.manhattanLength() < 3 or not self._panel(i).contains(position):
+            return None
+        if i != 1:
+            x += delta.x()/plot.sx
+        if i != 2:
+            y -= delta.y()/plot.sy
+        if i == 2 and (x >= 0 if key == "left" else x <= 0):
+            return None
+        return i, key, x, y
+
+    def _preview(self, p, plot):
+        i, key, x, y = self._drag
+        if i == 2:
+            line = list(self._surface)
+            key = 0 if key == "left" else -1
+            # 포장 끝을 옮길 때 원래의 편경사를 유지한 예상 위치를 표시한다.
+            center_z = next((z for offset, z in line if offset == 0), None)
+            if center_z is not None and line[key][0]:
+                y = center_z+(y-center_z)*x/line[key][0]
+        else:
+            line = [point for _, point in self._anchors(i)]
+        line[key] = x, y
+        plot.line(p, _path(line), _GOLD, 2, True)
+        self._hint(p, plot, (i, self._drag[1], x, y))
+
+    def _hint(self, p, plot, handle):
+        i, key, x, y = handle
+        if i == 0:
+            label = f"IP {key+1}   동 {x:.3f}   북 {y:.3f} m"
+        elif i == 1:
+            label = f"접선 교점 {key+1}   표고 {y:.3f} m"
+        else:
+            label = ("좌측" if key == "left" else "우측")+f" 반폭 {abs(x):.3f} m"
+        if not self._drag:
+            label += ("    |    드래그", "    |    상하로 이동", "    |    좌우로 이동")[i]
+        center = plot.point(x, y)
+        p.setPen(QPen(QColor(_GOLD), 1.5))
+        p.setBrush(Qt.NoBrush)
+        p.drawEllipse(center, 8., 8.)
+        font = p.font()
+        font.setPixelSize(12)
+        font.setBold(False)
+        p.setFont(font)
+        width = p.fontMetrics().horizontalAdvance(label)+16
+        left = min(max(center.x()-width/2, plot.rect.left()+3), plot.rect.right()-width-3)
+        top = center.y()-40 if center.y() > plot.rect.center().y() else center.y()+16
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#253440"))
+        p.drawRoundedRect(QRectF(left, top, width, 24), 3, 3)
+        _text(p, left+8, top+12, label, _GOLD, 12)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            pos = event.position()
+            self._press = pos, self._hit(pos)
+        else:
+            super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self._press:
+            if self._press[1]:
+                self._drag = self._proposal(event.position())
+                self.update()
+            return
+        hit = self._hit(event.position())
+        if hit != self._hover:
+            self._hover = hit
+            self.update()
+        if hit:
+            self.setCursor((Qt.SizeAllCursor, Qt.SizeVerCursor, Qt.SizeHorCursor)[hit[0]])
+        else:
+            self.unsetCursor()
+
+    def leaveEvent(self, event):
+        self._hover = None
+        self.update()
+        super().leaveEvent(event)
+
+    def focusOutEvent(self, event):
+        self._cancel()
+        super().focusOutEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() != Qt.LeftButton or not self._press:
+            super().mouseReleaseEvent(event)
+            return
+        start, hit = self._press
+        position = event.position()
+        change = self._proposal(position) if hit else None
+        self._cancel()
+        if change is None:
+            if (position-start).manhattanLength() < 3:
+                self._choose(position)
+            return
+        i, key, x, y = change
+        if i == 0:
+            self.ipMoved.emit(key, x, y)
+        elif i == 1 and y != hit[3]:
+            self.profileMoved.emit(key, y)
+        elif i == 2 and x != hit[2]:
+            self.widthMoved.emit(key, abs(x))
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Escape and self._press:
+            self._cancel()
+        else:
+            super().keyPressEvent(event)
+
+    def resizeEvent(self, event):
+        self._cancel()
+        super().resizeEvent(event)

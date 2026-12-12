@@ -1,6 +1,21 @@
-# KPG 0.40.0 관보 드론 사진측량과 설계
+# KPG 0.45.0 관보 드론 사진측량과 설계
 
 KPG 데스크톱에서 드론 사진을 정렬하고 ODX로 밀집 점군(LAZ)과 정사사진(GeoTIFF)을 생성한다. 결과를 회전·확대해 확인하고 원래 해상도로 내보낼 수 있다. 한글·공백 경로를 고려해 만들었으며 Windows 실기 검증은 남아 있다.
+
+## 41~45차 도로·단지 설계 편집
+
+**현장 작업 → 도로·단지 설계 편집**을 여세요. 합성 도로의 평면·종단·횡단과 토적표가 함께 표시됩니다. 평면 탭에서 두 번째 교점의 반경 R을 160에서 180 m로 바꾸고 Enter를 누르면 절토가 5.50 ㎥, 성토가 2.53 ㎥ 늘어납니다. **단지 예제**에서 B1의 첫 꼭짓점 계획고를 49에서 49.2 m로 바꾸면 절토가 150.13 ㎥ 줄어듭니다.
+
+**새 판 저장**은 입력 사본을 다시 계산한 뒤 결과와 전후 비교표를 새 폴더에 저장합니다. **설계 열기**에서 저장한 폴더의 `input/road.json`이나 `input/site.json`을 선택하면 이어서 편집할 수 있습니다. [편집기 실습과 주의사항](docs/design_editor.md) · [도로 편집](docs/design_forms.md) · [단지 입력과 출력](docs/design_site.md) · [단지 계산식](docs/site_math.md)
+
+```powershell
+python -m pip install -r requirements-desktop.txt
+python -m kpg.desktop
+python -m kpg design-road --project examples/design/road_edit.json --output "도로 검산"
+python -m kpg design-site --project examples/design/site.json --output "단지 검산"
+```
+
+단지 예제는 직선 기선에서 두 볼록 블록을 가로지르는 16개 단면으로 절토 657.042 ㎥와 성토 836.302 ㎥를 계산합니다. 횡단 양쪽 사면을 포함하며 기선 방향 시종단과 모서리를 도는 입체 사면은 별도 검토가 필요합니다. 입력의 좌표계·표고 기준과 실제 과업 조건을 확인하세요.
 
 ## 35~40차 도로 단차·측구·사면과 공종별 검산
 

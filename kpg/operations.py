@@ -14,6 +14,7 @@ def add_operations(commands):
     for name, help_text, action in (
         ("design-pair", "같은 입력에서 재현판·개선판 생성 및 수량 비교", _design_comparison),
         ("design-road", "도로 평면과 지형에서 종횡단을 만들고 양단면 토공량 계산", _design_road),
+        ("design-site", "단지 블록 계획고와 지형으로 횡단과 절성토량 계산", _design_site),
         ("design-alignment", "도로 교점과 반경으로 평면선형과 측점 계산", _design_alignment),
     ):
         task = commands.add_parser(name, help=help_text)
@@ -61,6 +62,11 @@ def _design(args):
 def _design_comparison(args):
     from .design_task import comparison_command
     return comparison_command(args)
+
+
+def _design_site(args):
+    from .design_site import command
+    return command(args)
 
 
 def _design_road(args):

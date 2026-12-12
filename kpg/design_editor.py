@@ -1,0 +1,508 @@
+"""설계 입력, 그래프 선택과 토적표를 같은 계산판에 연결한다."""
+from copy import deepcopy
+from pathlib import Path
+from time import perf_counter
+
+from PySide6.QtCore import QAbstractTableModel, QModelIndex, QTimer, Qt, QUrl
+from PySide6.QtGui import QColor, QDesktopServices, QKeySequence, QShortcut
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QDialog, QFileDialog, QHeaderView, QHBoxLayout,
+                               QMessageBox, QPushButton, QSplitter, QTableView, QVBoxLayout, QWidget)
+
+from .design_document import Document, State, rows_of
+from .design_road_dialog import _example
+from .desktop_widgets import button, label, panel
+
+
+class Quantities(QAbstractTableModel):
+    """대량 측점에서도 보이는 행만 표시한다."""
+    columns = ("절토 ㎡", "성토 ㎡", "절토 ㎥", "성토 ㎥")
+    fields = ("cut_m2", "fill_m2", "cut_m3", "fill_m3")
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.rows = []
+
+    def update_rows(self, rows):
+        self.beginResetModel()
+        self.rows = rows
+        self.endResetModel()
+
+    def rowCount(self, parent=QModelIndex()):
+        return 0 if parent.isValid() else len(self.rows)
+
+    def columnCount(self, parent=QModelIndex()):
+        return 5
+
+    def headerData(self, section, orientation, role=Qt.DisplayRole):
+        if orientation == Qt.Horizontal and role == Qt.DisplayRole:
+            return ("측점 (m)", *self.columns)[section]
+
+    def data(self, index, role=Qt.DisplayRole):
+        if not index.isValid():
+            return None
+        row = self.rows[index.row()]
+        col = index.column()
+        if role == Qt.ToolTipRole:
+            return row["issue"] or f'{row.get("block_id", row.get("template", ""))}   {row["station_m"]} m'
+        if role == Qt.TextAlignmentRole:
+            return Qt.AlignVCenter | (Qt.AlignRight if col else Qt.AlignLeft)
+        if role == Qt.ForegroundRole and row["issue"]:
+            return QColor("#ffbf77")
+        if role == Qt.DisplayRole:
+            if not col:
+                face = {"before": " 전", "after": " 후", "single": ""}[row["face"]]
+                return (row.get("block_id", "") + f' {row["station_m"]:.3f}'.rstrip("0").rstrip(".")+face).strip()
+            value = row[self.fields[col-1]]
+            if value is None:
+                return "미산정" if row["issue"] else ""
+            return f"{value:,.2f}"
+
+
+def _amount(value):
+    return "미산정" if value is None else f"{value:,.2f} ㎥"
+
+
+class DesignEditor(QDialog):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("KPG   |   도로·단지 설계 편집")
+        self.setWindowFlags(self.windowFlags() | Qt.WindowMaximizeButtonHint)
+        size = self.screen().availableGeometry()
+        self.resize(min(size.width()-24, 1320), min(size.height()-64, 894))
+        self.doc = self.form = self.views = self.job = self.saved_folder = None
+        self.record = self.selected_key = None
+        self.version = self.cursor = self.index = 0
+        self.loading = self.invalid = self.pending = self.syncing = False
+        self.history = []
+        self.timer = QTimer(self, singleShot=True, interval=150)
+        self.timer.timeout.connect(self._calculate)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(15, 12, 15, 10)
+        layout.setSpacing(9)
+
+        bar = QHBoxLayout()
+        bar.addWidget(label("설계 편집", "hero"))
+        self.name = label("", "muted")
+        bar.addWidget(self.name, 1)
+        self.open = button("설계 열기", "folder-open-outline", self.choose)
+        self.demo = button("도로 예제", "", lambda: self.load(_example().with_name("road_edit.json")))
+        self.site_demo = button("단지 예제", "", lambda: self.load(_example().with_name("site.json")))
+        self.back = button("실행 취소", "undo", self.undo, tooltip="Ctrl+Z")
+        self.forward = button("다시 실행", "redo", self.redo, tooltip="Ctrl+Y")
+        self.explore = button("저장 폴더", "folder-outline", self.browse)
+        self.save = button("새 판 저장", "content-save-outline", self.save_as, "primary",
+                           "Ctrl+S   입력 사본과 계산 결과를 새 폴더에 저장")
+        self.switchers = (self.open, self.demo, self.site_demo)
+        for widget in (*self.switchers, self.back, self.forward, self.explore, self.save):
+            bar.addWidget(widget)
+        layout.addLayout(bar)
+
+        summary, top = panel("bottom", horizontal=True, margin=10, gap=13)
+        self.scope = label("설계를 여세요.", "value")
+        self.cut = label("", "reading")
+        self.fill = label("", "reading")
+        self.delta = label("", "muted")
+        self.timing = label("", "muted")
+        for w in (self.scope, self.cut, self.fill, self.delta):
+            top.addWidget(w)
+        top.addStretch()
+        top.addWidget(self.timing)
+        layout.addWidget(summary)
+
+        self.split = QSplitter(Qt.Horizontal)
+        self.left = QSplitter(Qt.Vertical)
+        self.left.addWidget(QWidget())
+        quantities, body = panel("left", margin=6, gap=5)
+        caption = QHBoxLayout()
+        caption.addWidget(label("토적표", "title"))
+        self.station = label("", "accent")
+        caption.addWidget(self.station, 1)
+        self.prev = button("", "chevron-left", lambda: self.select(self.index-1), "tool", "이전 횡단")
+        self.next = button("", "chevron-right", lambda: self.select(self.index+1), "tool", "다음 횡단")
+        caption.addWidget(self.prev)
+        caption.addWidget(self.next)
+        body.addLayout(caption)
+        self.table = QTableView()
+        self.model = Quantities(self.table)
+        self.table.setModel(self.model)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.setAlternatingRowColors(True)
+        self.table.verticalHeader().hide()
+        self.table.verticalHeader().setDefaultSectionSize(25)
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.table.setMinimumHeight(85)
+        self.table.selectionModel().currentRowChanged.connect(self._selected)
+        body.addWidget(self.table)
+        self.left.addWidget(quantities)
+        self.left.setSizes([430, 255])
+        self.split.addWidget(self.left)
+        self.split.addWidget(QWidget())
+        self.split.setSizes([465, 807])
+        self.split.setStretchFactor(1, 1)
+        for splitter in (self.split, self.left):
+            splitter.setChildrenCollapsible(False)
+            splitter.setHandleWidth(8)
+        layout.addWidget(self.split, 1)
+        self.notice = label("", "muted")
+        self.notice.setWordWrap(True)
+        self.notice.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        layout.addWidget(self.notice)
+        self.setStyleSheet("""
+            QTableView { background:#172128; alternate-background-color:#1d2932; gridline-color:#31424e;
+                selection-background-color:#17665f; selection-color:#ffffff; border:1px solid #374854; }
+            QHeaderView::section { background:#2a3944; color:#c3d3dd; padding:4px; border:none; }
+            QTabWidget::pane { border:1px solid #374854; }
+            QTabBar::tab { padding:7px 11px; background:#293640; color:#b6c8d4; }
+            QTabBar::tab:selected { color:#76edda; background:#214541; border-bottom:2px solid #56d9c4; }
+            QSplitter::handle:hover { background:#3d6470; }
+            QLineEdit { background:#18242e; color:#f4f8f9; selection-background-color:#237a80; }
+        """)
+        for item in self.findChildren(QPushButton):
+            item.setAutoDefault(False)
+        for key, action in (("Ctrl+Z", self.back), ("Ctrl+Y", self.forward),
+                            ("Ctrl+Shift+Z", self.forward), ("Ctrl+S", self.save), ("Ctrl+O", self.open)):
+            QShortcut(QKeySequence(key), self, activated=action.click)
+        self._actions()
+
+    def _message(self, text, alert=False):
+        self.notice.setText(text)
+        self.notice.setStyleSheet("color:#ffbf70;" if alert else "color:#b2c4cf;")
+
+    def _actions(self):
+        available = self.doc is not None and not self.loading
+        ready = available and self.record is not None
+        for button_ in self.switchers:
+            button_.setEnabled(not self.job and not self.timer.isActive())
+        self.back.setEnabled(available and (self.cursor > 0 or self.invalid))
+        self.forward.setEnabled(available and not self.invalid and self.cursor+1 < len(self.history))
+        self.save.setEnabled(ready and not self.job and not self.invalid)
+        self.explore.setEnabled(bool(self.saved_folder))
+        self.split.setEnabled(not self.loading)
+        self.table.setEnabled(ready)
+        self.prev.setEnabled(ready and self.index > 0)
+        self.next.setEnabled(ready and self.index+1 < len(self.model.rows))
+        if self.views:
+            self.views.setEnabled(ready)
+
+    @property
+    def state(self):
+        return self.history[self.cursor]
+
+    def _commit_focus(self):
+        field = QApplication.focusWidget()
+        if self.form and field and self.form.isAncestorOf(field):
+            field.clearFocus()
+
+    def _discard(self):
+        self._commit_focus()
+        if self.doc is None or not self.invalid and self.state == self.saved:
+            return True
+        return QMessageBox.question(self, "저장하지 않은 변경",
+                                    "저장하지 않은 변경을 버리시겠습니까?",
+                                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes
+
+    def choose(self):
+        path = QFileDialog.getOpenFileName(self, "도로 또는 단지 설계", "", "설계 입력 (*.json)")[0]
+        if path:
+            self.load(path)
+
+    def _start(self, kind, task):
+        from .desktop import Job
+        self.job = Job(task, self)
+        self.job_key = kind, self.version
+        self.job.finished.connect(self._finished)
+        self._actions()
+        self.job.start()
+
+    def load(self, path):
+        if self.job or not self._discard():
+            return
+        self.timer.stop()
+        self.loading = True
+        self._message("지형과 설계 조건을 확인하고 있습니다.")
+        self._start("open", lambda job: Document(path))
+
+    def _mount(self, document):
+        if document.site:
+            from .design_site_widgets import SiteForms, SiteViews
+
+            form, views = SiteForms(), SiteViews()
+            form.blockSelected.connect(self._block)
+            views.vertexMoved.connect(self._vertex)
+        else:
+            from .design_forms import RoadForms
+            from .design_views import DesignViews
+
+            form, views = RoadForms(), DesignViews()
+            views.ipMoved.connect(self._ip)
+            views.profileMoved.connect(self._vpi)
+            views.widthMoved.connect(self._width)
+        for item in form.findChildren(QPushButton):
+            item.setAutoDefault(False)
+        self.left.replaceWidget(0, form).deleteLater()
+        self.split.replaceWidget(1, views).deleteLater()
+        self.form, self.views, self.doc = form, views, document
+        self.left.setSizes([465, 238])
+        self.split.setSizes([467, 803])
+        self.history = [document.initial]
+        self.cursor, self.invalid = 0, False
+        self.saved = document.initial
+        self.name.setText(document.initial.project["name"][:24])
+        self.name.setToolTip(str(document.source))
+        self.name.setMinimumWidth(0)
+        self._set_form()
+        form.edited.connect(self._edited)
+        views.stationSelected.connect(self.select)
+        self.selected_key = None
+        self.saved_folder = None
+        self._display(document.baseline, follow=True)
+
+    def _set_form(self):
+        s = self.state
+        if self.doc.site:
+            self.form.set_data(s.project)
+        else:
+            self.form.set_data(s.project, s.alignment)
+
+    def _clear(self):
+        self.record = None
+        self.scope.setText("편집 중")
+        self.station.clear()
+        for item in (self.cut, self.fill, self.timing, self.delta):
+            item.clear()
+        self.model.update_rows([])
+        self.views.clear()
+        self._actions()
+
+    def _edited(self):
+        if self.loading:
+            return
+        try:
+            if self.doc.site:
+                new = State(self.form.values())
+            else:
+                new = State(*self.form.values())
+        except (ValueError, TypeError, OverflowError) as exc:
+            self.version += 1
+            self.timer.stop()
+            self.pending, self.invalid = False, True
+            self._clear()
+            self._message(str(exc), True)
+            return
+        self._change(new, from_form=True)
+
+    def _change(self, state, *, from_form=False):
+        if state != self.state:
+            self.history = self.history[:self.cursor+1] + [state]
+            self.history = self.history[-101:]
+            self.cursor = len(self.history)-1
+        elif not self.invalid:
+            return
+        self._queue(from_form)
+
+    def _queue(self, from_form=False):
+        self.follow = not from_form
+        self.version += 1
+        self.invalid = False
+        self.pending = False
+        self.timer.start()
+        self._clear()
+        if not from_form:
+            self._set_form()
+        self._message("변경한 설계로 다시 계산하고 있습니다.")
+
+    def undo(self):
+        if not self.invalid:
+            if self.cursor == 0:
+                return
+            self.cursor -= 1
+        self._queue()
+
+    def redo(self):
+        if self.cursor+1 < len(self.history):
+            self.cursor += 1
+            self._queue()
+
+    def _calculate(self):
+        if self.job:
+            self.pending = True
+            return
+        self.pending = False
+        state = self.state
+        self.started = perf_counter()
+        self._start("preview", lambda job: self.doc.preview(state))
+
+    def _finished(self):
+        kind, version = self.job_key
+        job, self.job = self.job, None
+        job.deleteLater()
+        self.loading = False
+        if version == self.version:
+            if job.error:
+                if kind == "preview":
+                    self.scope.setText("계산 보류")
+                self._message(str(job.error), True)
+            elif kind == "open":
+                self._mount(job.result)
+            elif kind == "preview":
+                self._display(job.result, follow=self.follow)
+                self.timing.setText(f"계산  {(perf_counter()-self.started)*1000:,.0f} ms")
+            else:
+                self.saved_folder, report = job.result
+                self.saved = self.state
+                note = "기존 수동 기하 검토값은 초기화했습니다. " if report["geometry_checks_reset"] else ""
+                self._message(f"{note}저장 완료  {self.saved_folder}")
+        if self.pending and not self.timer.isActive():
+            self._calculate()
+        self._actions()
+
+    def _display(self, record, *, follow):
+        rows = rows_of(record)
+        self.record = record
+        self.model.update_rows(rows)
+        name = f"단지  {len(record['summaries'])}블록" if self.doc.site else "도로"
+        self.scope.setText(f"{name}   ·   {len(rows):,}단면")
+        self.cut.setText("절토  "+_amount(record["cut_m3"]))
+        self.fill.setText("성토  "+_amount(record["fill_m3"]))
+        self.timing.clear()
+        base = self.doc.baseline
+        if record["quantity_complete"] and base["quantity_complete"]:
+            a = record["cut_m3"]-base["cut_m3"]
+            b = record["fill_m3"]-base["fill_m3"]
+            self.delta.setText(f"열었을 때보다   절토 {a:+,.2f}   성토 {b:+,.2f} ㎥")
+        else:
+            self.delta.setText("전체 수량 비교 보류")
+        if self.selected_key is None:
+            first = rows[0].get("block_id") if rows else None
+            related = [i for i, row in enumerate(rows) if row.get("block_id") == first]
+            index = related[len(related)//2] if related else -1
+        else:
+            block, station, face = self.selected_key
+            index = min(range(len(rows)), key=lambda i: (
+                rows[i].get("block_id") != block, abs(rows[i]["station_m"]-station),
+                rows[i]["face"] != face), default=-1)
+        if self.doc.site:
+            self.views.set_data(record, self.state.project, index)
+            note = "경계 꼭짓점을 끌어 블록을 조정하세요. 기선에 수직인 횡단에서 사면을 계산합니다."
+        else:
+            self.views.set_data(record, self.state.alignment, self.state.project, index)
+            note = "측점이나 표를 선택하세요. 포장 끝을 끌면 같은 표준횡단을 쓰는 모든 측점의 폭이 바뀝니다."
+            if "pavement_boundary" in self.state.project:
+                note = "포장 폭은 경계 DXF에서 읽습니다. 설계 폭을 바꾸려면 경계 파일을 수정하고 다시 여세요."
+            if self.state != self.doc.initial and "geometry_checks" in self.state.project:
+                note += " 새 판의 수동 기하 검토값은 초기화됩니다."
+            if any(f["role"] in ("drawing", "trial") for f in self.state.project.get("ground_features", [])):
+                note = "도면 또는 시험 표고가 포함된 조건부 수량입니다. 독립 검증에서 제외하세요. " + note
+        self.select(index, follow=follow)
+        QTimer.singleShot(0, self._reveal)
+        issues = [r for r in rows if r["issue"]]
+        if issues:
+            note = f'{len(issues)}개 단면 미산정   ·   {issues[0]["station_m"]:.3f} m   {issues[0]["issue"]}'
+        self._message(note, not record["quantity_complete"])
+
+    def _reveal(self):
+        if self.table.currentIndex().isValid():
+            self.table.scrollTo(self.table.currentIndex(), QAbstractItemView.PositionAtCenter)
+
+    def _selected(self, current, previous):
+        if current.isValid() and not self.syncing:
+            self.select(current.row())
+
+    def select(self, index, *, follow=True):
+        if not 0 <= index < len(self.model.rows):
+            return
+        row = self.model.rows[index]
+        self.index = index
+        self.selected_key = row.get("block_id"), row["station_m"], row["face"]
+        self.views.select(index)
+        if follow:
+            self.form.select(row)
+        if self.table.currentIndex().row() != index:
+            self.syncing = True
+            self.table.selectRow(index)
+            self.syncing = False
+            self.table.scrollTo(self.model.index(index, 0))
+        text = self.model.data(self.model.index(index, 0))
+        self.station.setText(f"{text} m   {row.get('template', '')}")
+        self.station.setToolTip(row["issue"] or self.station.text())
+        self._actions()
+
+    def _block(self, name):
+        station = self.selected_key[1] if self.selected_key else 0
+        self.selected_key = name, station, "single"
+        indices = [i for i, row in enumerate(self.model.rows) if row.get("block_id") == name]
+        if indices:
+            self.select(min(indices, key=lambda i: abs(self.model.rows[i]["station_m"]-station)))
+
+    def _ip(self, index, e, n):
+        if self.state.alignment is not None:
+            new = deepcopy(self.state)
+            new.alignment["ips"][index].update(e_m=e, n_m=n)
+            self._change(new)
+
+    def _vpi(self, index, z):
+        new = deepcopy(self.state)
+        new.project["profile"][index]["elevation_m"] = z
+        self._change(new)
+
+    def _width(self, side, width):
+        if self.record is not None and "pavement_boundary" not in self.state.project:
+            new = deepcopy(self.state)
+            template = self.model.rows[self.index]["template"]
+            new.project["templates"][template][side]["width_m"] = width
+            self._change(new)
+
+    def _vertex(self, name, index, e, n):
+        new = deepcopy(self.state)
+        block = next(b for b in new.project["blocks"] if b["id"] == name)
+        boundary = block["boundary"]
+        if boundary[0] == boundary[-1] and index in (0, len(boundary)-1):
+            boundary[0] = boundary[-1] = [e, n]
+        else:
+            boundary[index] = [e, n]
+        self._change(new)
+
+    def save_as(self):
+        self._commit_focus()
+        if not self.save.isEnabled():
+            self._message("입력값을 확인한 후 계산이 끝나면 다시 저장하세요.", True)
+            return
+        folder = QFileDialog.getExistingDirectory(self, "새 판을 저장할 상위 폴더")
+        if folder:
+            self.save_to(Path(folder))
+
+    def save_to(self, parent):
+        if not self.save.isEnabled():
+            return
+        self.loading = True
+        state = self.state
+        self._message("입력 사본을 다시 계산해 화면과 대조하고 있습니다.")
+        self._start("save", lambda job: self.doc.save(state, parent))
+
+    def browse(self):
+        if self.saved_folder and (not self.saved_folder.is_dir()
+                                  or not QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.saved_folder)))):
+            self._message("저장 폴더를 열 수 없습니다.", True)
+
+    def done(self, result):
+        if self.job:
+            self._message("계산을 마친 뒤 창을 닫을 수 있습니다.")
+        elif self._discard():
+            self.timer.stop()
+            super().done(result)
+
+
+def launch(window):
+    if getattr(window, "job", None):
+        return None
+    dialog = DesignEditor(window)
+    try:
+        dialog.load(_example().with_name("road_edit.json"))
+        dialog.exec()
+        return dialog.saved_folder
+    finally:
+        if dialog.job:
+            dialog.job.wait()
+        dialog.deleteLater()

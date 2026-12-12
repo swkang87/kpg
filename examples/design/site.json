@@ -1,0 +1,30 @@
+{
+  "schema_version": "KPG-site/1",
+  "name": "합성 단지 · 절토부와 성토부",
+  "revision": "S01",
+  "length_unit": "m",
+  "horizontal_crs": "합성 직교좌표 E N",
+  "vertical_datum": "합성 임의 표고",
+  "terrain": {
+    "kind": "tin", "path": "site_points.csv",
+    "max_edge_m": 15, "max_slope_deg": 70
+  },
+  "axis": {
+    "start": [0, 0], "end": [80, 0],
+    "interval_m": 10, "left_m": 28, "right_m": 28
+  },
+  "blocks": [
+    {
+      "id": "B1",
+      "boundary": [[10, 6], [65, 6], [65, 18], [10, 18]],
+      "elevation_m": 49, "grade_e_pct": 0.5, "grade_n_pct": 0,
+      "slope": {"cut_hv": 1, "fill_hv": 1.5, "max_width_m": 5}
+    },
+    {
+      "id": "B2",
+      "boundary": [[15, -18], [70, -18], [70, -5], [15, -5]],
+      "elevation_m": 51.2, "grade_e_pct": -0.5, "grade_n_pct": 0,
+      "slope": {"cut_hv": 1, "fill_hv": 1.5, "max_width_m": 5}
+    }
+  ]
+}

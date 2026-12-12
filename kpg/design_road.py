@@ -302,22 +302,20 @@ def _output(folder, sections, rows, project):
         # 빠진 측점을 생략하면 결측 양쪽이 한 구간으로 연결된다. 재계산용 야장도 발행하지 않는다.
         calculated = [asdict(row) for row in calculate(sections, "existing_only").rows]
         totals = []
+    _assign_quantities(rows, calculated)
+    return totals
+
+
+def _assign_quantities(rows, calculated):
     for row, item in zip(rows, calculated, strict=True):
         row.update({k: item[k] for k in ("length_m", "cut_m2", "fill_m2", "cut_m3", "fill_m3", "issue")})
         if not row["ground"]:
             row["issue"] = "지반 미산정 - 단면 폭, 지형 범위와 허용 간격을 확인하세요"
         elif not row["stripped"]:
             row["issue"] = "사면 미교차 - 지형 범위와 절성토 경사비, 탐색 폭을 확인하세요"
-    return totals
 
 
-def run(project_path, output):
-    from .design_road_drawing import draw
-
-    path = _file(Path(project_path))
-    raw = path.read_bytes()
-    inputs = {path: _digest(raw)}
-    data = parse_json(raw.decode("utf-8-sig"))
+def _validate(data):
     _fields(data, "schema_version name revision alignment_id length_unit horizontal_crs vertical_datum "
             "alignment terrain profile templates template",
             "stations axis_stations_m overrides changes standards quantity_policy geometry_checks "
@@ -325,7 +323,10 @@ def run(project_path, output):
     if data["schema_version"] != "KPG-road/1" or data["length_unit"] != "m":
         raise ValueError("도로 입력에는 KPG-road/1 규격과 길이 단위 m를 사용하세요")
     _label(data["alignment_id"], "노선명")
-    project = _design(data)
+    return _design(data)
+
+
+def _read_sources(path, data, inputs):
     alignment_path, ah = _source(path.parent, data["alignment"], inputs)
     terrain_path, th = _source(path.parent, data["terrain"], inputs)
     line, interval = _alignment(alignment_path, data["alignment"])
@@ -345,6 +346,18 @@ def run(project_path, output):
         reference, hashes["reference"] = _source(path.parent, data["reference"], inputs)
         if reference in (path, terrain_path, alignment_path):
             raise ValueError("대조 야장은 계산 자료와 별도 파일로 지정하세요")
+    return line, interval, terrain, boundary, reference, hashes
+
+
+def run(project_path, output):
+    from .design_road_drawing import draw
+
+    path = _file(Path(project_path))
+    raw = path.read_bytes()
+    inputs = {path: _digest(raw)}
+    data = parse_json(raw.decode("utf-8-sig"))
+    project = _validate(data)
+    line, interval, terrain, boundary, reference, hashes = _read_sources(path, data, inputs)
     items = build_items(data.get("work_items", {}))
 
     def build(folder):
