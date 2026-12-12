@@ -12,7 +12,7 @@ def _record(item, status, message):
     return {"item": item, "status": status, "message": message}
 
 
-def _curve(spec, standard, rules, mode):
+def _curve(spec, standard, rules, mode, *, grade_delta=None):
     kind = spec["kind"]
     table = rules[kind]
     item = f"{spec['alignment_id']} / {spec['station_id']}  {_LABEL[kind]}"
@@ -35,14 +35,17 @@ def _curve(spec, standard, rules, mode):
     else:
         if not all(key in spec for key in ("grade_in_pct", "grade_out_pct", "vcl_m")):
             return _record(item, "미검토", "두 종단경사(%)와 종단곡선장(m)을 입력하세요")
-        delta = Decimal(str(spec["grade_out_pct"])) - Decimal(str(spec["grade_in_pct"]))
+        # 실제 VPI의 경사 차는 분수로 대조한다. 출력용 두 실수의 차가 하한을 넘지 않게 한다.
+        delta = (grade_delta if grade_delta is not None else
+                 Decimal(str(spec["grade_out_pct"])) - Decimal(str(spec["grade_in_pct"])))
         if not delta:
             return _record(item, "미검토", "종단경사 변화가 없습니다")
         k = table["crest_k_m_per_pct" if delta < 0 else "sag_k_m_per_pct"]
         value = spec["vcl_m"]
         minimum = max(table["min_vcl_m"], k * abs(delta))
+    display = float(minimum) if grade_delta is not None else minimum
     return _record(item, "하한 미달" if Decimal(str(value)) < minimum else "하한 충족",
-                   f"{standard['standard_id']} {table['clause']} 입력 {value} m / 최소 {minimum} m")
+                   f"{standard['standard_id']} {table['clause']} 입력 {value} m / 최소 {display} m")
 
 
 def _end(section, side):

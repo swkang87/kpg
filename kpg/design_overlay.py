@@ -11,7 +11,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from designcore.fieldbook import parse_fieldbook
 from designcore.geometry import Span, _line, _split
-from designcore.model import Point
+from designcore.model import Point, Section
 
 from .cad_preview import _korean_font
 from .report import write_csv
@@ -33,7 +33,53 @@ _FIELDS = (
     "area_status", "area_left_m", "area_right_m", "area_width_m",
     "ref_cut_m2", "ref_fill_m2", "road_cut_m2", "road_fill_m2",
     "delta_cut_m2", "delta_fill_m2",
+    *(f"{role}_{field}" for role in _ROLES for field in (
+        "ref_left_m", "ref_right_m", "road_left_m", "road_right_m",
+        "peak_dz_m", "peak_ref_z_m", "peak_road_z_m", "step_count",
+        "step_offset_m", "ref_step_m", "road_step_m", "delta_step_m")),
 )
+
+
+def signed_value(value, decimals=4):
+    """표시 단위보다 작은 비영 값을 0이나 음의 0으로 확정하지 않는다."""
+    if value and abs(value) < .5 * 10**(-decimals):
+        return "약 0"
+    return f"{value:+.{decimals}f}"
+
+
+def load_reference(path: Path | None):
+    """야장이 없는 설계는 열 때의 단면만 대조할 수 있다."""
+    return parse_fieldbook(path.read_text(encoding="utf-8-sig"), "REFERENCE") if path else ()
+
+
+def _vertices(row, role):
+    # 사면이 원지반과 만나지 않으면 고정 폭의 토공선만 남아 있다.
+    if role == "design" and row.get("ground") and row.get("issue") and not row.get("stripped"):
+        return ()
+    return tuple(Point(x, z) for x, z in row.get(role) or ())
+
+
+class Comparison:
+    """파일을 다시 읽지 않고 현재 단면과 같은 위치·구분의 기준을 찾는다."""
+    def __init__(self, baseline, reference=()):
+        self.initial = {(row["station_m"], row["face"]): row for row in baseline["sections"]}
+        self.reference = {(s.alignment_id, s.station_m, s.face): s for s in reference}
+
+    def at(self, row, route, mode, *, with_paths=True):
+        key = row["station_m"], row["face"]
+        if mode == "reference":
+            ref = self.reference.get((route, *key))
+            if ref is None:
+                return {"status": "기준 야장에 같은 노선·측점·구분이 없습니다"}, {}
+        else:
+            old = self.initial.get(key)
+            if old is None:
+                return {"status": "편집 전 같은 측점·구분이 없습니다"}, {}
+            ref = Section(route, "", *key, "", _vertices(old, "ground"), _vertices(old, "design"))
+        item, lines = _compare(row, ref)
+        if mode == "before" and any(row.get(k) != old.get(k) for k in ("e_m", "n_m", "right_e", "right_n")):
+            item["axis_changed"] = True
+        return item, _paths(lines, row, ref) if with_paths else {}
 
 
 def _common(*lines):
@@ -47,10 +93,11 @@ def _clip(line, left, right):
 
 def _pair(road, ref):
     data = {}
-    if road:
-        data["road_width_m"] = float(road[-1].right - road[0].left)
-    if ref:
-        data["ref_width_m"] = float(ref[-1].right - ref[0].left)
+    for name, spans in (("road", road), ("ref", ref)):
+        if spans:
+            data[name+"_left_m"] = float(spans[0].left)
+            data[name+"_right_m"] = float(spans[-1].right)
+            data[name+"_width_m"] = float(spans[-1].right - spans[0].left)
     if not road or not ref:
         reason = "양쪽 선 결측" if not road and not ref else "생성선 결측" if not road else "기준선 결측"
         return dict(data, status=reason)
@@ -61,6 +108,28 @@ def _pair(road, ref):
     pieces = list(_split(road, ref))
     peak = max(((abs(z), x, side) for p in pieces for z, x, side in
                 ((p.start, p.left, "우측"), (p.end, p.right, "좌측"))), key=lambda item: item[0])
+    # 단차 위치에서 좌측 접근은 왼쪽 선분의 끝을, 우측 접근은 오른쪽 선분의 시작을 쓴다.
+    def height(spans):
+        _, x, side = peak
+        if side == "우측":
+            return next(p.height(x) for p in spans if p.left <= x < p.right)
+        return next(p.height(x) for p in spans if p.left < x <= p.right)
+
+    z, z0 = height(road), height(ref)
+    data.update(peak_dz_m=float(z-z0), peak_ref_z_m=float(z0), peak_road_z_m=float(z))
+
+    def steps(spans):
+        return {p.right: q.start-p.end for p, q in zip(spans, spans[1:])
+                if p.end != q.start and a < p.right < b}
+
+    jumps, previous = steps(road), steps(ref)
+    locations = jumps.keys() | previous.keys()
+    data["step_count"] = len(locations)
+    if locations:
+        x = max(locations, key=lambda k: (abs(jumps.get(k, 0)-previous.get(k, 0)), -k))
+        new, old = jumps.get(x, 0), previous.get(x, 0)
+        data.update(step_offset_m=float(x), ref_step_m=float(old), road_step_m=float(new),
+                    delta_step_m=float(new-old))
     areas = [p.signed_area() for p in pieces]
     status = "일치" if not peak[0] else "표고 차이"
     if road[0].left != ref[0].left or road[-1].right != ref[-1].right:
@@ -93,9 +162,7 @@ def _compare(row, ref):
     lines = {}
     data = {}
     for role in _ROLES:
-        incomplete = role == "design" and row["ground"] and row.get("issue") and not row.get("stripped")
-        vertices = () if incomplete else row[role]
-        lines[role], _ = _line([Point(x, z) for x, z in vertices], role)
+        lines[role], _ = _line(_vertices(row, role), role)
         lines["ref_"+role], _ = _line(getattr(ref, role), role)
         metrics = _pair(lines[role], lines["ref_"+role])
         data.update({f"{role}_{k}": v for k, v in metrics.items()})
@@ -167,11 +234,14 @@ def _compare_all(alignment_id, rows, reference, counts, best, drawing):
             counts["paired"] += 1
             if "delta_cut_m2" in item:
                 counts["area"] += 1
+                if item["area_status"] == "부분 폭":
+                    counts["partial"] += 1
             paths = _paths(lines, row, ref)
             if paths:
                 drawing.add(item, paths)
             # 그림은 각 항목의 최대 오차가 있는 단면만 기억한다.
-            for field in ("ground_max_abs_dz_m", "design_max_abs_dz_m", "delta_cut_m2", "delta_fill_m2"):
+            for field in ("ground_max_abs_dz_m", "design_max_abs_dz_m", "delta_cut_m2",
+                          "delta_fill_m2", "ground_delta_step_m", "design_delta_step_m"):
                 if field in item and (field not in best or abs(item[field]) > abs(best[field][0][field])):
                     best[field] = item, paths
         counts["total"] += 1
@@ -189,8 +259,8 @@ def _description(item):
         detail.append(name+"  "+note)
     area = "절·성토 면적 미산정    /    "+item["area_status"]
     if "delta_cut_m2" in item:
-        area = (f'공통폭 {item["area_width_m"]:.3f} m    /    절토 {item["delta_cut_m2"]:+.4f} ㎡'
-                f'    성토 {item["delta_fill_m2"]:+.4f} ㎡')
+        area = (f'공통폭 {item["area_width_m"]:.3f} m    /    절토 {signed_value(item["delta_cut_m2"])} ㎡'
+                f'    성토 {signed_value(item["delta_fill_m2"])} ㎡')
     return sta, "최대 표고차   "+"     ".join(detail), area
 
 
@@ -208,6 +278,7 @@ class _Drawing:
         self.doc = ezdxf.new("R2010", units=ezdxf.units.M)
         self.doc.styles.add("KPG_KR", font="malgun.ttf")
         self.doc.layers.add("검토주기", color=7)
+        self.doc.layers.add("최대표고차", color=1, lineweight=35)
         for key, (name, color, _) in _STYLE.items():
             self.doc.layers.add(name, color=color, lineweight=50 if key.startswith("ref") else 25)
         self.model = self.doc.modelspace()
@@ -230,8 +301,20 @@ class _Drawing:
             if key in paths:
                 self.model.add_lwpolyline([(x-left, z+shift) for x, z in paths[key]],
                                           dxfattribs={"layer": name})
+        for role in _ROLES:
+            if item.get(role+"_max_abs_dz_m", 0) >= .00005:
+                x = item[role+"_peak_offset_m"]-left
+                lo, hi = (item[role+"_peak_"+k+"_z_m"]+shift for k in ("ref", "road"))
+                self.model.add_line((x, lo), (x, hi), dxfattribs={"layer": "최대표고차"})
         self.cursor = low+shift-1.
         self.note(self.cursor, f"좌단 횡거리 {left} m   /   최저 표고 {low} m")
+        if "area_left_m" in item:
+            self.cursor -= .55
+            self.note(self.cursor, _area_range(item))
+        for role, name in zip(_ROLES, ("지반", "토공선")):
+            if item.get(role+"_step_count"):
+                self.cursor -= .55
+                self.note(self.cursor, name+"  "+_step(item, role))
         self.cursor -= 1.35
         self.width = max(self.width, right-left)
 
@@ -246,70 +329,123 @@ class _Drawing:
         self.doc.saveas(folder / "overlay.dxf")
 
 
-def _render(folder, counts, samples):
+def _area_range(item):
+    if "area_left_m" not in item:
+        return "면적 미산정   ·   "+item["area_status"]
+    return (f'면적 대조 범위  {item["area_left_m"]:+.3f} ~ {item["area_right_m"]:+.3f} m'
+            f'    /    공통폭 {item["area_width_m"]:.3f} m')
+
+
+def _step(item, role):
+    return (f'단차 {item[role+"_step_count"]}곳   최대 차이 위치 {item[role+"_step_offset_m"]:+.3f} m'
+            f'   기준 {item[role+"_ref_step_m"]:+.3f} m   생성 {item[role+"_road_step_m"]:+.3f} m')
+
+
+def _render(folder, counts, samples, *, example):
     face = _korean_font()
     if not face:
         raise ValueError("횡단 대조 그림에 맑은 고딕 또는 Noto Sans CJK KR이 필요합니다")
-    ink, muted = "#12334A", "#506B7B"
-    image = Image.new("RGB", (1200, 351+max(1, len(samples))*455), "#EDF3F6")
+    ink, muted, teal = "#122F46", "#496372", "#0B6D72"
+    stride = 673
+    image = Image.new("RGB", (1200, (505 if samples else 575)+len(samples)*stride), "#EDF3F6")
     d = ImageDraw.Draw(image)
 
-    @lru_cache(maxsize=16)
+    @lru_cache(maxsize=32)
     def font(size):
         return ImageFont.truetype(face[0], size, index=face[1])
 
-    def label(x, y, value, size=27, color=ink, anchor="lm", width=1080):
+    def label(x, y, value, size=27, color=ink, anchor="lm", width=1080, bold=False):
         f = font(size)
         if f.getlength(value) > width:
-            f = font(max(16, int(size*width/f.getlength(value))))
-        d.text((x, y), value, fill=color, font=f, anchor=anchor, stroke_width=int(size > 30))
+            f = font(max(10, int(size*width/f.getlength(value))))
+        d.text((x, y), value, fill=color, font=f, anchor=anchor, stroke_width=int(bold))
 
-    d.rectangle((0, 0, 1200, 157), ink)
-    label(52, 42, "KPG    /    원지반과 토공선    ·    대표 단면", 27, "#A3DFDB")
-    label(52, 106, "횡단 중첩 검토", 44, "white")
-    label(1144, 106, _summary(counts), 27, "white", "rm", 725)
+    d.rectangle((0, 0, 1200, 216), ink)
+    label(54, 42, "KPG    /    도로 횡단 검토     ·     기준 야장과 생성 단면", 26, "#A3DFDB")
+    if example:
+        label(1146, 42, "합성 예제", 27, "#FFE4A1", "rm")
+    label(54, 110, "횡단 차이 검토", 48, "white", bold=True)
+    label(1146, 110, _summary(counts), 28, "white", "rm", 705)
+    label(54, 178, "표고와 단면적의 차이 = 생성 - 기준     /     체적은 이 그림에서 계산하지 않습니다.", 26, "#C5DEEA")
     for j, (key, (name, _, rgb)) in enumerate(_STYLE.items()):
         x = 60 + j*285
-        d.line((x, 207, x+55, 207), rgb, 9 if key.startswith("ref") else 4)
-        label(x+68, 207, name)
-    label(58, 270, _CAPTION, 25, muted)
+        d.line((x, 263, x+55, 263), rgb, 10 if key.startswith("ref") else 5)
+        label(x+68, 263, name, 28)
+    missing = counts["paired"]-counts["area"]
+    label(55, 317, f'단면적    전체 폭 {counts["area"]-counts["partial"]:,}곳    부분 폭 {counts["partial"]:,}곳'
+          f'    미산정 {missing:,}곳', 26, muted)
+    label(1145, 317, f"대표 단면 {len(samples)}개", 26, teal, "rm")
     if not samples:
-        label(58, 453, _EMPTY, 30)
+        label(55, 391, _EMPTY, 28)
     for j, (item, paths) in enumerate(samples):
-        title, dz, area = _description(item)
+        title, _, _ = _description(item)
         xs, zs = zip(*(p for path in paths.values() for p in path))
         left, right, low, high = min(xs), max(xs), min(zs), max(zs)
-        pad = max(.1, .15*(high-low))
-        sx, sy = 954/(right-left), 189/(high-low+2*pad)
-        y = 315 + j*455
-        d.rounded_rectangle((32, y, 1168, y+437), 19, "white")
-        label(65, y+42, title, 32, width=790)
-        label(1135, y+42, f"높이 배율 {sy/sx:.3g}배", 25, muted, "rm", 262)
-        label(65, y+94, dz, 26, muted)
-        label(65, y+140, area, 27, "#88461C")
+        pad = max(.1, .13*(high-low))
+        sx, sy = 966/(right-left), 231/(high-low+2*pad)
+        y = 355 + j*stride
+        d.rounded_rectangle((32, y, 1168, y+653), 19, "white")
+        label(62, y+46, title, 34, width=785, bold=True)
+        label(1134, y+46, f"높이 배율 {sy/sx:.3g}배", 25, muted, "rm", 282)
+        label(62, y+98, _area_range(item), 26, teal, width=1060)
+        if "area_left_m" in item:
+            x1 = 154+(item["area_left_m"]-left)*sx
+            x2 = 154+(item["area_right_m"]-left)*sx
+            d.rectangle((x1, y+153, x2, y+384), "#E9F7F6")
+            d.line((x1, y+153, x2, y+153), "#63BFB3", 4)
         for k in range(3):
-            cy = y+193+189*k/2
-            d.line((160, cy, 1114, cy), "#D8E2E9", 2)
-            label(144, cy, f"{high+pad-189*k/2/sy:.2f}", 23, muted, "rm", 108)
+            cy = y+153+231*k/2
+            d.line((154, cy, 1120, cy), "#C7D7DF", 1)
+            label(138, cy, f"{high+pad-231*k/2/sy:.2f}", 24, muted, "rm", 100)
         for k in range(5):
-            cx = 160+954*k/4
-            d.line((cx, y+193, cx, y+382), "#D8E2E9", 1)
-            label(cx, y+411, f"{left+(right-left)*k/4:.2f}", 23, muted, "mm", 138)
+            cx = 154+966*k/4
+            d.line((cx, y+153, cx, y+384), "#C7D7DF", 1)
+            label(cx, y+415, f"{left+(right-left)*k/4:+.2f}", 24, muted, "mm", 135)
         if left < 0 < right:
-            cx = 160-left*sx
-            d.line((cx, y+193, cx, y+382), "#9BB1BC", 2)
+            cx = 154-left*sx
+            d.line((cx, y+153, cx, y+384), "#95ABB9", 3)
         for key, (_, _, rgb) in _STYLE.items():
-            if key not in paths:
+            if key in paths:
+                points = [(154+(x-left)*sx, y+153+(high+pad-z)*sy) for x, z in paths[key]]
+                d.line(points, rgb, 10 if key.startswith("ref") else 5, joint="curve")
+        for k, (role, name) in enumerate(zip(_ROLES, ("지반", "토공선"))):
+            color = _STYLE[role][2]
+            pos = y+466+44*k
+            label(62, pos, name, 26, color, bold=True)
+            if role+"_peak_dz_m" not in item:
+                label(165, pos, item[role+"_status"], 26, muted)
                 continue
-            points = [(160+(x-left)*sx, y+193+(high+pad-z)*sy) for x, z in paths[key]]
-            d.line(points, rgb, 10 if key.startswith("ref") else 4, joint="curve")
-    label(55, image.height-35, "가로는 횡거리 (m), 세로는 표고 (m)입니다. 전체 단면의 차이는 overlay.csv에서 확인하세요.", 24, muted)
+            dz = item[role+"_peak_dz_m"]
+            x = item[role+"_peak_offset_m"]
+            detail = (f'최대 차이 {signed_value(dz)} m   /   횡거리 {x:+.3f} m {item[role+"_peak_side"]} 접근'
+                      f'   /   폭 {item[role+"_width_m"]:.3f} m')
+            label(165, pos, detail, 26, width=969)
+            if abs(dz) >= .00005:
+                u = 154+(x-left)*sx
+                a, b = (y+153+(high+pad-item[role+"_peak_"+s+"_z_m"])*sy for s in ("ref", "road"))
+                d.line((u, a, u, b), "#AF3740", 4)
+                for v in (a, b):
+                    d.ellipse((u-6, v-6, u+6, v+6), "white", "#AF3740", 3)
+        jumps = [key for key in _ROLES if item.get(key+"_step_count")]
+        if jumps:
+            key = max(jumps, key=lambda r: abs(item[r+"_delta_step_m"]))
+            label(62, y+554, ("지반" if key == "ground" else "토공선")+"  "+_step(item, key), 24, muted)
+        d.line((62, y+582, 1134, y+582), "#D7E4E9", 2)
+        if "delta_cut_m2" in item:
+            area = f'절토  {signed_value(item["delta_cut_m2"])} ㎡        성토  {signed_value(item["delta_fill_m2"])} ㎡'
+        else:
+            area = "미산정"
+        label(62, y+616, "단면적 차이", 28, ink, bold=True)
+        label(1134, y+616, area, 29, "#914221", "rm", 851, bold=True)
+    label(55, image.height-104, "가로는 횡거리(우측 +), 세로는 표고입니다. 단위는 m입니다.", 26, muted)
+    label(55, image.height-62, "녹색 음영은 면적 대조 범위이고 붉은 표시는 최대 표고차 위치입니다.", 26, muted)
     image.save(folder / "overlay.png")
 
 
-def draw_comparison(folder: Path, reference_path: Path, alignment_id: str, rows: list[dict]) -> None:
+def draw_comparison(folder: Path, reference_path: Path, alignment_id: str, rows: list[dict], *,
+                    example: bool = False) -> None:
     """지반은 원지반으로 비교한다. 출력 파일은 기존 자료와 겹쳐 쓰지 않는다."""
-    reference = parse_fieldbook(reference_path.read_text(encoding="utf-8-sig"), "REFERENCE")
+    reference = load_reference(reference_path)
     counts, best = Counter(), {}
     folder.mkdir(exist_ok=True, parents=True)
     with TemporaryDirectory(dir=folder) as work:
@@ -318,8 +454,13 @@ def draw_comparison(folder: Path, reference_path: Path, alignment_id: str, rows:
         records = _compare_all(alignment_id, rows, reference, counts, best, drawing)
         write_csv(stage / "overlay.csv", _FIELDS, records)
         drawing.save(stage, counts)
-        samples = {(r["station_m"], r["face"]): (r, paths) for r, paths in best.values()}
-        _render(stage, counts, list(samples.values()))
+        samples = {}
+        for key in ("ground_max_abs_dz_m", "design_max_abs_dz_m", "delta_cut_m2", "delta_fill_m2",
+                    "ground_delta_step_m", "design_delta_step_m"):
+            if key in best and len(samples) < 4:
+                r, paths = best[key]
+                samples[(r["station_m"], r["face"])] = r, paths
+        _render(stage, counts, list(samples.values()), example=example)
         created = []
         try:
             for src in stage.iterdir():

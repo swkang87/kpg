@@ -551,6 +551,7 @@ class Window(QMainWindow):
             if command in ("photo-quality", "camera-audit"):
                 process.insertAction(self.a_pair if command == "photo-quality" else self.a_batch, self.field_actions[command])
         self.a_design = self.field_menu.addAction("도로·단지 설계 편집...", self._design_editor)
+        self.a_design_tools = self.field_menu.addAction("원표 비교 및 지형 검증...", self._design_tools)
         self.a_road = self.field_menu.addAction("도로 종횡단 및 토공량...", self._road)
         self.a_edit_ortho = self.field_menu.addAction("정사사진 편집과 벡터화...", self._edit_ortho)
         self.field_menu.addSeparator()
@@ -592,6 +593,17 @@ class Window(QMainWindow):
         folder = launch(self)
         if folder:
             self.status.setText(f"편집한 설계 및 계산 결과   {folder}")
+
+    def _design_tools(self):
+        if not self.job:
+            from .design_tools_dialog import DesignTools
+            dialog = DesignTools(self)
+            try:
+                dialog.exec()
+            finally:
+                if dialog.job:
+                    dialog.job.wait()
+                dialog.deleteLater()
 
     def _road(self):
         from .design_road_dialog import launch

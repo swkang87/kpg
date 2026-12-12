@@ -26,8 +26,9 @@ def wait(view):
 
 
 @pytest.fixture
-def editor(monkeypatch):
+def editor(monkeypatch, tmp_path):
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    monkeypatch.setattr("kpg.design_backup.location", lambda: tmp_path / "자동 사본")
     app = QApplication.instance() or QApplication([])
     apply_style(app)
     view = DesignEditor()

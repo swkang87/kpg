@@ -4,7 +4,7 @@
 
 ## 처음 실행
 
-1. KPG-0.45.0-Windows-x64.zip을 직접 받은 경우 2단계로 이동한다. GitHub Actions에서 원하는 커밋의 **Windows portable** 실행이 성공했는지 확인하고 **KPG-Windows-x64** 아티팩트를 받는다. GitHub가 한 번 더 압축하므로 안쪽의 `KPG-Windows-x64.zip`까지 풀어야 한다. Actions 마지막 검사 단계에서 표시한 SHA-256은 안쪽 ZIP 기준이다.
+1. KPG-0.46.0-Windows-x64.zip을 직접 받은 경우 2단계로 이동한다. GitHub Actions에서 원하는 커밋의 **Windows portable** 실행이 성공했는지 확인하고 **KPG-Windows-x64** 아티팩트를 받는다. GitHub가 한 번 더 압축하므로 안쪽의 `KPG-Windows-x64.zip`까지 풀어야 한다. Actions 마지막 검사 단계에서 표시한 SHA-256은 안쪽 ZIP 기준이다.
 2. 폴더 전체를 짧은 로컬 경로에 푼다. 예를 들어 `C:\KPG` 아래에 `KPG.cmd`, `KPG-CLI.cmd`, `runtime` 폴더가 나란히 있어야 한다. 압축 탐색기 안에서 바로 실행하거나 실행 파일만 꺼내면 시작할 수 없다.
 3. **KPG.cmd**를 두 번 클릭하면 주 화면이 열린다. 프로젝트 파일을 이 실행 파일로 끌어다 놓아도 된다. 오류가 나면 콘솔 창에 표시된 내용을 확인한다.
 4. 명령행에서는 기존 문서의 `python -m kpg` 부분을 `.\KPG-CLI.cmd`로 바꾼다. 상대 경로는 명령을 실행한 폴더 기준이다.
@@ -22,6 +22,16 @@
 .\KPG-CLI.cmd design-hatch --output "..\설계 결과"
 .\KPG.cmd "D:\실습 자료\점군과 정사사진.kpg"
 ```
+
+**46차 설계 검증**은 현장 작업 → 원표 비교 및 지형 검증에서 실행한다. 합성 도로 계산 및 원표 비교 실습을 선택하고 결과 상위 폴더를 지정한다. 지형 표고 검증 및 보완에서는 지형 예제를 선택해 같은 방식으로 실행한다. 명령행 실습은 다음과 같다.
+
+```powershell
+.\KPG-CLI.cmd design-ground --project examples/design/ground.json --output "..\지형 검토"
+$road = Get-ChildItem "..\도로 검산" -Directory -Filter "design-road-*" | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+.\KPG-CLI.cmd design-audit --source $road.FullName --reference examples/design/audit_road.csv --output "..\원표 비교"
+```
+
+위 원표 비교에는 앞에서 생성한 합성 road.json의 결과 폴더를 사용한다. 자료가 섞이지 않도록 빈 상위 폴더에서 실습한다. 검토 조건이 부족하면 결과 폴더에 사유가 남고 종료 코드 3을 반환한다. 설계 편집기의 자동 사본은 사용자 계정 아래에 최근 5개를 유지하므로 공동 PC에서 보관 위치와 접근 권한을 확인한다.
 
 설계 야장 실습은 명령행에서 진행한다. design-run 결과의 earthwork.xlsx 첫 시트에서 전환 노선의 절토·성토 각 100 ㎥와 단차 노선의 절토 80 ㎥를 확인한다. 전환점 검산 시트의 각 50 ㎥는 추가 단면을 가정한 값이다. design-pair에서는 [판 비교 안내](design_revisions.md)에 따라 전환점 채택 전후를 comparison.xlsx에서 확인한다. 토적표와 비교표는 임시 양식이다. design-hatch는 별도 시험용 도면이다. hatch_sample.png를 열고 ZWCAD에서 DXF 사본의 경계 꼭짓점을 옮겨 빗금이 따라오는지 확인한다. 이 예제는 실제 납품에 사용하지 않는다.
 

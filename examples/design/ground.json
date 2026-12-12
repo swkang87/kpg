@@ -1,0 +1,19 @@
+{
+  "schema_version": "KPG-ground/1",
+  "engine": "합성 단지 지형 · 현장 검증용 아님",
+  "design": {"path": "site.json"},
+  "survey": {
+    "path": "ground_survey.csv", "length_unit": "m",
+    "horizontal_crs": "합성 직교좌표 E N", "vertical_datum": "합성 임의 표고",
+    "position_verified": true, "checked_by": "합성 예제 검토자"
+  },
+  "terrain_height": {"original": "H", "conversions": 0},
+  "survey_height": {"original": "H", "conversions": 0},
+  "policy": {"block_m": 5, "review_m": 0.1, "zone_spread_m": 0.3, "min_samples": 3, "min_checks": 3},
+  "patches": [
+    {
+      "id": "초지1", "boundary": [[19,-1],[41,-1],[41,21],[19,21]],
+      "samples": ["S01"], "reviewer": "합성 예제 승인자"
+    }
+  ]
+}

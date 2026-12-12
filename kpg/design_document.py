@@ -12,7 +12,7 @@ from designcore.project import parse_json
 from designcore.quantity import calculate
 from designcore.road_items import build_items
 
-from . import design_alignment, design_road as road
+from . import design_alignment, design_checks, design_road as road
 from .design_task import _digest, _file, _publish, _save, _verify_inputs
 from .report import sha256, write_csv
 
@@ -33,7 +33,7 @@ def _plan(line):
     return [[p.e_m, p.n_m] for p in map(line.at, sorted(marks))]
 
 
-def _road_preview(data, line, interval, terrain, boundary):
+def _road_preview(data, line, interval, terrain, boundary, previous=None):
     road._validate(data)
     sections, rows = road._generate(data, line, interval, terrain, boundary,
                                     build_items(data.get("work_items", {})))
@@ -41,7 +41,8 @@ def _road_preview(data, line, interval, terrain, boundary):
     fields = ("length_m", "cut_m2", "fill_m2", "cut_m3", "fill_m3", "issue")
     road._assign_quantities(rows, ({k: getattr(r, k) for k in fields} for r in result.rows))
     last = result.rows[-1]
-    return dict(sections=rows, plan_xy=_plan(line), quantity_complete=last.cumulative_cut_m3 is not None,
+    return dict(sections=rows, plan_xy=_plan(line), reviews=design_checks.review_rows(data, line, rows, previous),
+                quantity_complete=last.cumulative_cut_m3 is not None,
                 cut_m3=last.cumulative_cut_m3, fill_m3=last.cumulative_fill_m3)
 
 
@@ -113,6 +114,9 @@ class Document:
                 alignment = design_alignment._project(path.read_bytes())
         self.files = {key: _file(self.source.parent / data[key]["path"])
                       for key in ("alignment", "terrain", "reference", "pavement_boundary") if key in data}
+        if not self.site:
+            from .design_overlay import load_reference
+            self.overlay_reference = load_reference(self.files.get("reference"))
         self.initial = State(data, alignment)
         self.baseline = self.preview(self.initial)
 
@@ -132,15 +136,29 @@ class Document:
             plan = design_alignment._project(json.dumps(state.alignment, allow_nan=False).encode())
             line = build_alignment(plan["ips"], plan["start_sta_m"])
             step = plan["station_interval_m"]
-        return _road_preview(data, line, step, self.terrain, self.boundary)
+        previous = None
+        if (hasattr(self, "baseline") and data.get("geometry_reviews") ==
+                self.initial.project.get("geometry_reviews")):
+            previous = self.baseline["reviews"]
+        return _road_preview(data, line, step, self.terrain, self.boundary, previous)
 
-    def _write_sources(self, folder, state):
+    def review(self, state, uid, **fields):
+        """한 항목을 확인한 새 상태. 호출 전 상태는 실행 취소용으로 그대로 둔다."""
+        if self.site:
+            raise ValueError("단지에는 도로 선형 검토를 적용할 수 없습니다")
+        records = self.preview(state)["reviews"]
+        updated = deepcopy(state)
+        design_checks.acknowledge(updated.project, records, uid, **fields)
+        road._validate(updated.project)
+        return updated
+
+    def _write_sources(self, folder, state, expected):
         folder.mkdir()
         data = deepcopy(state.project)
+        if not self.site:
+            design_checks.retain(data, expected["reviews"])
         if state != self.initial:
-            # 입력 당시 수동 지정한 반경·종단경사 검토값은 수정 설계에 승계하지 않는다.
             if not self.site:
-                data.pop("geometry_checks", None)
                 data.update(scenario_role="alternative", base_revision=self.initial.project["revision"],
                             change_note="설계 편집기에서 변경한 대안입니다. changes.csv를 확인하세요.")
             stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
@@ -168,13 +186,14 @@ class Document:
             run = road.run
 
         def build(folder):
-            path, data = self._write_sources(folder / "input", state)
+            path, data = self._write_sources(folder / "input", state, expected)
             output, result = run(path, folder)
             output.rename(folder / "output")
             # 파일 재계산과 화면 수량이 어긋나는 판을 남기지 않는다.
             keys = ("station_m", "face", "block_id", "length_m", "cut_m2", "fill_m2", "cut_m3", "fill_m3", "issue")
             totals = result if self.site else (result["summaries"] or [{}])[0]
-            if (result["quantity_complete"] != expected["quantity_complete"]
+            if (result.get("reviews") != expected.get("reviews")
+                    or result["quantity_complete"] != expected["quantity_complete"]
                     or any(totals.get(k) != expected[k] for k in ("cut_m3", "fill_m3"))
                     or len(rows_of(result)) != len(rows_of(expected))
                     or any(a.get(k) != b.get(k) for a, b in zip(rows_of(expected), rows_of(result))
@@ -185,6 +204,10 @@ class Document:
                           original_files={k: self.tracked[p] for k, p in self.files.items()},
                           geometry_checks_reset="geometry_checks" in self.initial.project
                                                 and "geometry_checks" not in data)
+            if not self.site:
+                review_changes = design_checks.changes(self.baseline["reviews"], expected["reviews"])
+                report["review_changes"] = review_changes
+                _save(folder / "output" / "review_changes.json", review_changes)
             for key in ("cut_m3", "fill_m3"):
                 x, y = self.baseline[key], expected[key]
                 report[key] = dict(before=x, after=y, delta=_delta(x, y))

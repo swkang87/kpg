@@ -4,7 +4,7 @@ from math import ceil, floor, hypot, isfinite, log10
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPolygonF
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QComboBox, QPushButton, QWidget
 
 from designcore.road import build_profile
 
@@ -155,6 +155,17 @@ class DesignViews(QWidget):
         self.setMouseTracking(True)
         self.setAccessibleName("평면·종단·횡단 연동 검토")
         self._editable = True
+        self._comparison = None
+        self.overlay_mode = QComboBox(self)
+        self.overlay_mode.setAccessibleName("횡단 중첩 기준")
+        self.overlay_mode.setStyleSheet("padding: 3px 5px; font-size: 12px;")
+        self.overlay_mode.hide()
+        self.ranking = QPushButton("차이 순위", self)
+        self.ranking.setStyleSheet("padding: 3px 5px; font-size: 12px;")
+        self.ranking.setAutoDefault(False)
+        self.ranking.hide()
+        self.ranking.clicked.connect(self._rank)
+        self.overlay_mode.currentIndexChanged.connect(self._mode_changed)
         self.clear()
 
     def sizeHint(self):
@@ -167,8 +178,42 @@ class DesignViews(QWidget):
         self._editable = enabled
         self._cancel()
 
+    def set_comparison(self, baseline: dict, reference=()):
+        from .design_overlay import Comparison
+
+        self._comparison = Comparison(baseline, reference or ())
+        self.overlay_mode.blockSignals(True)
+        self.overlay_mode.clear()
+        self.overlay_mode.addItem("중첩 끄기", "")
+        self.overlay_mode.addItem("편집 전 비교", "before")
+        if reference:
+            self.overlay_mode.addItem("기준 야장 비교", "reference")
+        self.overlay_mode.blockSignals(False)
+        self.overlay_mode.show()
+        self.ranking.show()
+        self._mode_changed()
+
+    def _mode_changed(self):
+        self.select(self._index)
+        self._place_buttons()
+
+    def _place_buttons(self):
+        y = self.height()-(46 if self._overlay else 33)
+        self.overlay_mode.setGeometry(2, y, 127, 29)
+        self.ranking.setGeometry(135, y, 79, 29)
+
+    def _rank(self):
+        from .design_overlay_dialog import DifferenceDialog
+
+        dialog = DifferenceDialog(self._comparison, self._rows, self._route, self.overlay_mode.currentData(), self)
+        if dialog.exec() and dialog.choice is not None:
+            self.select(dialog.choice)
+            self.stationSelected.emit(dialog.choice)
+        dialog.deleteLater()
+
     def set_data(self, record: dict, alignment: dict | None, project: dict, index: int):
         self._rows = record.get("sections") or []
+        self._route = project.get("alignment_id", "")
         self._widths = "pavement_boundary" not in project
         ips = (alignment or {}).get("ips", ())
         self._ips = [(d["e_m"], d["n_m"]) for d in ips]
@@ -190,6 +235,19 @@ class DesignViews(QWidget):
         self._row = self._rows[self._index] if self._rows else {}
         self._surface = self._row.get("surface") or []
         self._cross = []
+        self._overlay = {}
+        mode = self.overlay_mode.currentData()
+        self.ranking.setEnabled(bool(mode and self._rows))
+        if mode and self._rows:
+            self._overlay, paths = self._comparison.at(self._row, self._route, mode)
+            self._surface = []  # 대조 중에는 겹친 폭만 그리므로 포장 반폭을 편집하지 않는다.
+            for key, color, name in (("ref_ground", _STRIP, "기준 지반"), ("ground", _GROUND, "현재 지반"),
+                                     ("ref_design", "#e4a2ef", "기준 토공"), ("design", _BED, "현재 토공")):
+                if key in paths:
+                    self._cross.append((color, name, _path(paths[key]), key.startswith("ref")))
+            self._bounds[2] = _bounds([p for points in paths.values() for p in points])
+            self._cancel()
+            return
         for key, color, name in (("ground", _GROUND, "원지반"), ("stripped", _STRIP, "철거 후"),
                                  ("surface", _PAVE, "포장"), ("design", _BED, "토공선")):
             points = self._row.get(key)
@@ -207,7 +265,8 @@ class DesignViews(QWidget):
         self.update()
 
     def _panel(self, i):
-        h = (self.height()-12)/3
+        reserve = 0 if self._comparison is None else (62 if self._overlay else 37)
+        h = (self.height()-12-reserve)/3
         return QRectF(.5, .5+i*(h+6), self.width()-1, h-1)
 
     def _plot(self, i):
@@ -237,7 +296,12 @@ class DesignViews(QWidget):
         _text(p, 13, y, _NAMES[i], size=14, bold=True)
         _text(p, 51, y, ("북거리 m", "표고 m", "표고 m")[i], _FAINT, 11)
         if not plot:
-            _text(p, r.center().x(), r.center().y()+14, "표시할 자료가 없습니다", _FAINT, center=True)
+            message = "표시할 자료가 없습니다"
+            if i == 2 and self._overlay:
+                message = self._overlay.get("status")
+                if "area_status" in self._overlay:
+                    message = f'지반 {self._overlay["ground_status"]}    토공선 {self._overlay["design_status"]}'
+            _text(p, r.center().x(), r.center().y()+14, message, _FAINT, center=True)
             return
         if i == 0:
             labels = [(_PLAN, "중심선"), (_GOLD, "선택 측점")]
@@ -250,7 +314,7 @@ class DesignViews(QWidget):
         else:
             labels = [(color, name) for color, name, _, _ in self._cross]
             value = f"높이 {plot.sy/plot.sx:.3g}배"
-            if self._row.get("issue"):
+            if self._row.get("issue") and not self._overlay:
                 value = "미산정    " + value
         editable = bool(self._anchors(i))
         if editable:
@@ -327,8 +391,48 @@ class DesignViews(QWidget):
                     p.setBrush(QColor(_GROUND))
                     p.drawEllipse(plot.point(x, y), 2.6, 2.6)
         else:
+            info = self._overlay
+            if "area_left_m" in info:
+                x = plot.point(info["area_left_m"], plot.y).x()
+                x2 = plot.point(info["area_right_m"], plot.y).x()
+                p.fillRect(QRectF(x, plot.rect.top(), x2-x, plot.rect.height()), QColor(63, 200, 174, 28))
             for color, _, path, dashed in self._cross:
-                plot.line(p, path, color, 2, dashed)
+                plot.line(p, path, color, 4 if info and dashed else 2, dashed)
+            for role in ("ground", "design"):
+                if info.get(role+"_max_abs_dz_m", 0) >= .00005:
+                    x = info[role+"_peak_offset_m"]
+                    a, b = (plot.point(x, info[role+"_peak_"+k+"_z_m"]) for k in ("ref", "road"))
+                    p.setPen(QPen(QColor(_GOLD), 2))
+                    p.setBrush(QColor(_BG))
+                    p.drawLine(a, b)
+                    for point in (a, b):
+                        p.drawEllipse(point, 3., 3.)
+
+    def _comparison_note(self, p):
+        info = self._overlay
+        if not info:
+            _text(p, 226, self.height()-19, "편집 전 또는 기준 야장과 횡단을 대조합니다." if
+                  self._comparison.reference else "열 때의 횡단과 편집한 횡단을 대조합니다.", _FAINT, 12)
+            return
+        from .design_overlay import signed_value
+
+        def level(role, name):
+            value = info.get(role+"_peak_dz_m")
+            return name + (" 미산정" if value is None else f" {signed_value(value, 3)} m")
+        line = "최대차 (현재 - 기준)    "+level("ground", "지반")+"    "+level("design", "토공")
+        if info.get("axis_changed"):
+            line += "    측선 변경"
+        if "delta_cut_m2" in info:
+            second = (f'공통폭 {info["area_left_m"]:+.2f} ~ {info["area_right_m"]:+.2f} m'
+                      f'   절토 {signed_value(info["delta_cut_m2"], 3)} ㎡   성토 {signed_value(info["delta_fill_m2"], 3)} ㎡')
+        else:
+            second = "단면적 미산정    "+info.get("area_status", info["status"])
+        for y, value, color in ((42, line, _GOLD), (19, second, _INK)):
+            font = p.font()
+            font.setPixelSize(12)
+            p.setFont(font)
+            text = p.fontMetrics().elidedText(value, Qt.ElideRight, self.width()-230)
+            _text(p, 226, self.height()-y, text, color, 12)
 
     @staticmethod
     def _grip(p, center):
@@ -355,6 +459,8 @@ class DesignViews(QWidget):
                 elif self._hover and self._hover[0] == i:
                     self._hint(p, plot, self._hover)
                 p.restore()
+            if self._comparison:
+                self._comparison_note(p)
 
     def _hit(self, position):
         for i in range(3):
@@ -508,4 +614,5 @@ class DesignViews(QWidget):
 
     def resizeEvent(self, event):
         self._cancel()
+        self._place_buttons()
         super().resizeEvent(event)

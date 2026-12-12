@@ -1,4 +1,6 @@
 """유효한 TIN 면과 측점의 횡단선이 만나는 구간을 지반선으로 변환한다."""
+from collections import OrderedDict
+from threading import Lock
 from math import hypot, isclose, isfinite, ulp
 from numbers import Real
 
@@ -74,11 +76,22 @@ def _profile(chords, left, right, tol):
 class Terrain:
     """생성 시점의 유효면만 색인한다. 제외된 면이나 외곽을 가로질러 보간하지 않는다."""
 
+    _max_points = 150_000
+    _max_sections = 8_192
+
     def __init__(self, mesh: Mesh):
         self._xyz = np.array(mesh.xyz, dtype=float, copy=True)
         self._triangles = mesh.triangles[mesh.accepted]
-        xy = self._xyz[self._triangles, :2]
-        self._tree = shapely.STRtree(shapely.box(*xy.min(axis=1).T, *xy.max(axis=1).T))
+        # STRtree.query는 외접 사각형만 본다. 세 꼭짓점을 연결한 선의
+        # 외접 범위는 삼각형과 같다. 전 면의 XY 복제본은 한꺼번에 만들지 않는다.
+        shapes = np.empty(len(self._triangles), dtype=object)
+        for i in range(0, len(shapes), 65536):
+            batch = slice(i, i+65536)
+            shapes[batch] = shapely.linestrings(self._xyz[self._triangles[batch], :2])
+        self._tree = shapely.STRtree(shapes)
+        self._profiles = OrderedDict()
+        self._point_count = 0
+        self._lock = Lock()
 
     def section(self, position: Position, left_m: float, right_m: float) -> tuple[Point, ...]:
         """좌우 폭은 양수다. 요청한 폭을 유효면이 모두 덮지 않으면 빈 튜플을 돌려준다."""
@@ -91,6 +104,24 @@ class Terrain:
         if not isfinite(e) or not isfinite(n) or not isclose(hypot(u, v), 1., rel_tol=1e-12):
             raise ValueError("측점의 평면 좌표와 우측 단위벡터를 확인하세요")
 
+        # 같은 지형에서 계획고만 바꿀 때 원지반 절단을 반복하지 않는다.
+        # 표기 측점이나 근삿값을 키로 쓰면 인접 단차·측선이 섞일 수 있다.
+        key = (e, n, u, v, left, right)
+        with self._lock:
+            if key in self._profiles:
+                self._profiles.move_to_end(key)
+                return self._profiles[key]
+        points = self._cut(*key)
+        if len(points) <= self._max_points:
+            with self._lock:
+                if key not in self._profiles:
+                    self._profiles[key] = points
+                    self._point_count += len(points)
+                    while len(self._profiles) > self._max_sections or self._point_count > self._max_points:
+                        self._point_count -= len(self._profiles.popitem(last=False)[1])
+        return points
+
+    def _cut(self, e, n, u, v, left, right):
         # 세계 좌표에서 측점 원점으로 평행이동한 후 회전한다. 좌표와 폭의
         # 표현 정밀도를 기준으로 계산 오차만 허용하고 지형 허용오차는 쓰지 않는다.
         tol = 4 * max(map(ulp, (e, n, left, right)))

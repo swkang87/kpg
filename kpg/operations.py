@@ -14,6 +14,7 @@ def add_operations(commands):
     for name, help_text, action in (
         ("design-pair", "같은 입력에서 재현판·개선판 생성 및 수량 비교", _design_comparison),
         ("design-road", "도로 평면과 지형에서 종횡단을 만들고 양단면 토공량 계산", _design_road),
+        ("design-ground", "설계 지형 표고와 독립 실측 점검, 보완 사본 생성", _design_ground),
         ("design-site", "단지 블록 계획고와 지형으로 횡단과 절성토량 계산", _design_site),
         ("design-alignment", "도로 교점과 반경으로 평면선형과 측점 계산", _design_alignment),
     ):
@@ -21,6 +22,11 @@ def add_operations(commands):
         task.add_argument("--project", type=Path, required=True, help="입력 JSON 파일")
         task.add_argument("--output", type=Path, required=True, help="결과를 둘 상위 폴더")
         task.set_defaults(operation=action)
+    audit = commands.add_parser("design-audit", help="정리한 원표와 KPG 단면적 및 구간량 대조")
+    audit.add_argument("--source", type=Path, required=True, help="KPG 계산 결과 JSON 또는 폴더")
+    audit.add_argument("--reference", type=Path, required=True, help="원표를 공종별로 정리한 CSV 또는 XLSX")
+    audit.add_argument("--output", type=Path, required=True, help="결과를 둘 상위 폴더")
+    audit.set_defaults(operation=_design_audit)
     compare = commands.add_parser("design-compare", help="동일 입력을 쓴 두 계산판의 변경 전후 비교")
     compare.add_argument("--before", type=Path, required=True, help="변경 전 result.json")
     compare.add_argument("--after", type=Path, required=True, help="변경 후 result.json")
@@ -62,6 +68,16 @@ def _design(args):
 def _design_comparison(args):
     from .design_task import comparison_command
     return comparison_command(args)
+
+
+def _design_ground(args):
+    from .design_ground import command
+    return command(args)
+
+
+def _design_audit(args):
+    from .design_audit import command
+    return command(args)
 
 
 def _design_site(args):

@@ -139,3 +139,49 @@ def test_diagonal_on_irregular_terrain_against_independent_interpolation():
         samples = np.concatenate([d, (d[:-1]+d[1:])/2, np.linspace(-2.4, 3.75, 217)])
         expected = independent(q.e_m + q.right_e*samples, q.n_m + q.right_n*samples)
         assert np.interp(samples, d, h) == pytest.approx(expected, abs=1e-10)
+
+
+def test_repeat_uses_only_same_mesh_coordinates_width_and_direction(monkeypatch):
+    xyz = [(-4, -4, 1), (4, -4, 2), (4, 4, 5), (-4, 4, 3)]
+    t = Terrain(mesh(xyz))
+    original = t._cut
+    calls = []
+
+    def count(*args):
+        calls.append(args)
+        return original(*args)
+
+    monkeypatch.setattr(t, "_cut", count)
+    first = t.section(NORTH, 1, 2)
+    assert t.section(replace(NORTH, station_m=90), 1, 2) is first
+    assert len(calls) == 1
+    for p in (replace(NORTH, n_m=1e-8), replace(NORTH, e_m=.0001),
+              replace(NORTH, right_e=-1)):
+        assert t.section(p, 1, 2) != first
+    assert t.section(NORTH, 1, 2.01) != first
+    assert t.section(NORTH, .99, 2) != first
+    assert len(calls) == 6
+    assert Terrain(mesh([(x, y, z+1) for x, y, z in xyz])).section(NORTH, 1, 2) != first
+    with pytest.raises(ValueError, match="폭"):
+        t.section(NORTH, True, 2)
+
+
+def test_cache_limits_count_points_and_missing_profiles():
+    t = Terrain(mesh([(-5, -3, -5), (5, -3, 15), (0, 7, 15)]))
+    t._max_sections, t._max_points = 2, 3
+    first = t.section(NORTH, 1, 2)
+    assert len(first) == 3
+    assert t.section(NORTH, 1, 2.1)
+    assert t._point_count == 3 and len(t._profiles) == 1
+    for i in range(3):
+        assert not t.section(NORTH, 1, 50+i)
+    assert t._point_count == 0 and len(t._profiles) == 2
+    t._max_points = 2
+    assert t.section(NORTH, 1, 2) == first and t._point_count == 0
+
+
+def test_empty_accepted_mesh_has_no_cached_fake_heights():
+    m = mesh([(0, 0, 0), (1, 0, 1), (0, 1, 1)])
+    m.accepted[:] = False
+    t = Terrain(m)
+    assert t.section(NORTH, 1, 1) == t.section(NORTH, 1, 1) == ()

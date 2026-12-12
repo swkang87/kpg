@@ -319,7 +319,8 @@ def _validate(data):
     _fields(data, "schema_version name revision alignment_id length_unit horizontal_crs vertical_datum "
             "alignment terrain profile templates template",
             "stations axis_stations_m overrides changes standards quantity_policy geometry_checks "
-            "change_note scenario_role base_revision ground_features pavement_boundary work_items reference")
+            "change_note scenario_role base_revision ground_features pavement_boundary work_items reference "
+            "geometry_reviews")
     if data["schema_version"] != "KPG-road/1" or data["length_unit"] != "m":
         raise ValueError("도로 입력에는 KPG-road/1 규격과 길이 단위 m를 사용하세요")
     _label(data["alignment_id"], "노선명")
@@ -350,6 +351,7 @@ def _read_sources(path, data, inputs):
 
 
 def run(project_path, output):
+    from . import design_checks
     from .design_road_drawing import draw
 
     path = _file(Path(project_path))
@@ -362,11 +364,18 @@ def run(project_path, output):
 
     def build(folder):
         sections, rows = _generate(data, line, interval, terrain, boundary, items)
+        reviews = design_checks.review_rows(data, line, rows)
+        # 야장만으로 검산할 때도 보류된 과거 수치가 유효 판정으로 재등장하지 않게 한다.
+        if "geometry_checks" in project:
+            project["geometry_checks"] = [r["manual"] for r in reviews
+                                          if r["manual"] and not r["stale"] and not r["problem"]]
+        if reviews or data.get("geometry_reviews"):
+            design_checks.report(folder, reviews, data.get("geometry_reviews", []))
         totals = _output(folder, sections, rows, project)
         record = {
             "format": "KPG-road-result/1", "kpg_version": __version__,
             "input": data, "source_sha256": hashes,
-            "sections": rows, "summaries": totals, "quantity_complete": bool(totals),
+            "sections": rows, "reviews": reviews, "summaries": totals, "quantity_complete": bool(totals),
         }
         if any(r["feature_ids"] for r in rows):
             write_csv(folder / "ground_changes.csv",

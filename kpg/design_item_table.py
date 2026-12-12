@@ -17,7 +17,7 @@ _ITEMS = {
 _FACES = {"single": "일반", "before": "직전", "after": "직후"}
 _FIELDS = ["측점명", "구분", "누가거리(m)", "구간 거리(m)"]
 _FIELDS += [f"{item} {measure}" for item in _ITEMS.values() for measure in ("면적(㎡)", "구간량(㎥)")]
-_CAUTION = "노상과 노체는 성토의 내역입니다. 철거·포장·표토는 설계 참조 물량입니다. 절토·성토 합계에 더하지 마세요."
+_CAUTION = "면적은 횡단면적(㎡)입니다. 노상과 노체는 성토의 내역입니다. 철거·포장·표토는 설계 참조 물량입니다. 절토·성토 합계에 더하지 마세요."
 
 
 def _check(value, expected, label):

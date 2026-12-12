@@ -6,8 +6,9 @@ from time import perf_counter
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QTimer, Qt, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QDialog, QFileDialog, QHeaderView, QHBoxLayout,
-                               QMessageBox, QPushButton, QSplitter, QTableView, QVBoxLayout, QWidget)
+                               QInputDialog, QMessageBox, QPushButton, QSplitter, QTableView, QVBoxLayout, QWidget)
 
+from .design_backup import Backups
 from .design_document import Document, State, rows_of
 from .design_road_dialog import _example
 from .desktop_widgets import button, label, panel
@@ -15,7 +16,7 @@ from .desktop_widgets import button, label, panel
 
 class Quantities(QAbstractTableModel):
     """대량 측점에서도 보이는 행만 표시한다."""
-    columns = ("절토 ㎡", "성토 ㎡", "절토 ㎥", "성토 ㎥")
+    columns = ("절토 단면적\n(㎡)", "성토 단면적\n(㎡)", "구간 절토량\n(㎥)", "구간 성토량\n(㎥)")
     fields = ("cut_m2", "fill_m2", "cut_m3", "fill_m3")
 
     def __init__(self, parent):
@@ -107,6 +108,8 @@ class DesignEditor(QDialog):
             top.addWidget(w)
         top.addStretch()
         top.addWidget(self.timing)
+        self.review_button = button("기준 검토", "clipboard-check-outline", self.review_geometry)
+        top.addWidget(self.review_button)
         layout.addWidget(summary)
 
         self.split = QSplitter(Qt.Horizontal)
@@ -148,7 +151,11 @@ class DesignEditor(QDialog):
         self.notice = label("", "muted")
         self.notice.setWordWrap(True)
         self.notice.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        layout.addWidget(self.notice)
+        footer = QHBoxLayout()
+        footer.addWidget(self.notice, 1)
+        self.recover = button("자동 사본", "history", self._restore_copy)
+        footer.addWidget(self.recover)
+        layout.addLayout(footer)
         self.setStyleSheet("""
             QTableView { background:#172128; alternate-background-color:#1d2932; gridline-color:#31424e;
                 selection-background-color:#17665f; selection-color:#ffffff; border:1px solid #374854; }
@@ -178,9 +185,12 @@ class DesignEditor(QDialog):
         self.back.setEnabled(available and (self.cursor > 0 or self.invalid))
         self.forward.setEnabled(available and not self.invalid and self.cursor+1 < len(self.history))
         self.save.setEnabled(ready and not self.job and not self.invalid)
+        self.recover.setEnabled(available and not self.job and not self.timer.isActive() and not self.invalid)
         self.explore.setEnabled(bool(self.saved_folder))
         self.split.setEnabled(not self.loading)
         self.table.setEnabled(ready)
+        self.review_button.setVisible(self.doc is not None and not self.doc.site)
+        self.review_button.setEnabled(bool(ready and not self.job and self.record.get("reviews")))
         self.prev.setEnabled(ready and self.index > 0)
         self.next.setEnabled(ready and self.index+1 < len(self.model.rows))
         if self.views:
@@ -189,6 +199,18 @@ class DesignEditor(QDialog):
     @property
     def state(self):
         return self.history[self.cursor]
+
+    def review_geometry(self):
+        from .design_review_dialog import ReviewDialog
+        self._commit_focus()
+        if not self.review_button.isEnabled():
+            return
+        dialog = ReviewDialog(self)
+        try:
+            if dialog.exec() == QDialog.Accepted:
+                self._change(dialog.updated)
+        finally:
+            dialog.deleteLater()
 
     def _commit_focus(self):
         field = QApplication.focusWidget()
@@ -200,7 +222,7 @@ class DesignEditor(QDialog):
         if self.doc is None or not self.invalid and self.state == self.saved:
             return True
         return QMessageBox.question(self, "저장하지 않은 변경",
-                                    "저장하지 않은 변경을 버리시겠습니까?",
+                                    "현재 창에서 저장하지 않은 변경을 버리시겠습니까? 이미 만든 자동 사본은 유지됩니다.",
                                     QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes
 
     def choose(self):
@@ -236,6 +258,7 @@ class DesignEditor(QDialog):
             from .design_views import DesignViews
 
             form, views = RoadForms(), DesignViews()
+            views.set_comparison(document.baseline, getattr(document, "overlay_reference", ()))
             views.ipMoved.connect(self._ip)
             views.profileMoved.connect(self._vpi)
             views.widthMoved.connect(self._width)
@@ -258,6 +281,8 @@ class DesignEditor(QDialog):
         self.selected_key = None
         self.saved_folder = None
         self._display(document.baseline, follow=True)
+        self.copies = Backups(document)
+        self._copy_status()
 
     def _set_form(self):
         s = self.state
@@ -294,13 +319,15 @@ class DesignEditor(QDialog):
         self._change(new, from_form=True)
 
     def _change(self, state, *, from_form=False):
-        if state != self.state:
-            self.history = self.history[:self.cursor+1] + [state]
-            self.history = self.history[-101:]
-            self.cursor = len(self.history)-1
-        elif not self.invalid:
+        if state == self.state and not self.invalid:
             return
+        self._remember(state)
         self._queue(from_form)
+
+    def _remember(self, state):
+        if state != self.state:
+            self.history = (self.history[:self.cursor+1] + [state])[-101:]
+            self.cursor = len(self.history)-1
 
     def _queue(self, from_form=False):
         self.follow = not from_form
@@ -332,7 +359,67 @@ class DesignEditor(QDialog):
         self.pending = False
         state = self.state
         self.started = perf_counter()
-        self._start("preview", lambda job: self.doc.preview(state))
+        self._start("preview", lambda job: self._with_copy(job, state))
+
+    def _with_copy(self, job, state, parent=None):
+        """작업 스레드에서 계산 성공 직후와 새 판 저장 직전에 사본을 확보한다."""
+        record = self.doc.preview(state) if parent is None else None
+        if state != self.saved:
+            try:
+                self.copies.store(state)
+                job.copy_error = ""
+            except (OSError, ValueError, TypeError, RuntimeError, OverflowError) as exc:
+                job.copy_error = str(exc) or "사본을 기록하지 못했습니다."
+        return record if parent is None else self.doc.save(state, parent)
+
+    def _copy_status(self, error=""):
+        try:
+            count = len(self.copies.entries())
+            tip = f"최근 설계 사본을 선택해 복원합니다.\n{self.copies.folder}"
+        except (OSError, ValueError, RuntimeError) as exc:
+            error = str(exc) or "보관 폴더를 확인하지 못했습니다."
+        self.copy_error = error
+        self.recover.setText("자동 사본 오류" if error else f"자동 사본  {count}")
+        self.recover.setToolTip(error or tip)
+        self.recover.setStyleSheet("color:#ffbf70;" if error else "")
+
+    def _pick_copy(self):
+        entries = self.copies.entries()
+        if not entries:
+            if self.copy_error:
+                self._message(self.copy_error, True)
+            else:
+                self._copy_status()
+                self._message("이 원본의 자동 사본이 없습니다. 편집 후 계산이 끝나면 사본을 만듭니다.")
+            return None
+        dialog = QInputDialog(self)
+        dialog.setWindowTitle("자동 사본 복원")
+        dialog.setLabelText("현재 원본과 참조 파일을 검증한 뒤 편집기에 불러옵니다.\n"
+                            "실행 취소로 돌아갈 수 있습니다. 원본은 바뀌지 않습니다.")
+        options = [f"{i}.  {Backups.label(p)}" for i, p in enumerate(entries, 1)]
+        dialog.setComboBoxItems(options)
+        dialog.setComboBoxEditable(False)
+        dialog.setOkButtonText("선택한 사본 복원")
+        dialog.setCancelButtonText("취소")
+        try:
+            if dialog.exec():
+                return entries[options.index(dialog.textValue())]
+        finally:
+            dialog.deleteLater()
+
+    def _restore_copy(self):
+        self._commit_focus()
+        if not self.recover.isEnabled():
+            return
+        try:
+            path = self._pick_copy()
+        except (OSError, ValueError, RuntimeError) as exc:
+            self._message(f"자동 사본 목록을 확인하지 못했습니다. {exc}", True)
+            return
+        if path:
+            self.loading = True
+            self._message("자동 사본과 원본을 확인하고 다시 계산하고 있습니다.")
+            self._start("restore", lambda job: self.copies.restore(path))
 
     def _finished(self):
         kind, version = self.job_key
@@ -340,20 +427,27 @@ class DesignEditor(QDialog):
         job.deleteLater()
         self.loading = False
         if version == self.version:
+            if hasattr(job, "copy_error"):
+                self._copy_status(job.copy_error)
             if job.error:
                 if kind == "preview":
                     self.scope.setText("계산 보류")
                 self._message(str(job.error), True)
             elif kind == "open":
                 self._mount(job.result)
+            elif kind == "restore":
+                state, record = job.result
+                self._remember(state)
+                self._set_form()
+                self._display(record, follow=True)
+                self._message("자동 사본 복원 완료. " + self.notice.text(), not record["quantity_complete"])
             elif kind == "preview":
                 self._display(job.result, follow=self.follow)
                 self.timing.setText(f"계산  {(perf_counter()-self.started)*1000:,.0f} ms")
             else:
                 self.saved_folder, report = job.result
                 self.saved = self.state
-                note = "기존 수동 기하 검토값은 초기화했습니다. " if report["geometry_checks_reset"] else ""
-                self._message(f"{note}저장 완료  {self.saved_folder}")
+                self._message(f"저장 완료  {self.saved_folder}")
         if self.pending and not self.timer.isActive():
             self._calculate()
         self._actions()
@@ -371,7 +465,7 @@ class DesignEditor(QDialog):
         if record["quantity_complete"] and base["quantity_complete"]:
             a = record["cut_m3"]-base["cut_m3"]
             b = record["fill_m3"]-base["fill_m3"]
-            self.delta.setText(f"열었을 때보다   절토 {a:+,.2f}   성토 {b:+,.2f} ㎥")
+            self.delta.setText(f"열었을 때보다   절토 {a:+,.2f} ㎥   성토 {b:+,.2f} ㎥")
         else:
             self.delta.setText("전체 수량 비교 보류")
         if self.selected_key is None:
@@ -388,11 +482,17 @@ class DesignEditor(QDialog):
             note = "경계 꼭짓점을 끌어 블록을 조정하세요. 기선에 수직인 횡단에서 사면을 계산합니다."
         else:
             self.views.set_data(record, self.state.alignment, self.state.project, index)
-            note = "측점이나 표를 선택하세요. 포장 끝을 끌면 같은 표준횡단을 쓰는 모든 측점의 폭이 바뀝니다."
+            note = "측점이나 표를 선택하세요. 중첩을 끄고 포장 끝을 끌면 같은 표준횡단을 쓰는 모든 측점의 폭이 바뀝니다."
             if "pavement_boundary" in self.state.project:
                 note = "포장 폭은 경계 DXF에서 읽습니다. 설계 폭을 바꾸려면 경계 파일을 수정하고 다시 여세요."
-            if self.state != self.doc.initial and "geometry_checks" in self.state.project:
-                note += " 새 판의 수동 기하 검토값은 초기화됩니다."
+            checks = record.get("reviews", [])
+            stale = sum(bool(r.get("stale")) for r in checks)
+            unreviewed = sum(r["status"] == "미검토" for r in checks)
+            self.review_button.setText(f"기준 검토 · 재검토 필요 {stale}" if stale else
+                                       f"기준 검토 · 미검토 {unreviewed}" if unreviewed else "기준 검토")
+            self.review_button.setToolTip(f"설계기준 검토 {len(checks)}건   ·   항목별 조건과 예외 이력 열기"
+                                          if checks else "검토할 평면·종단 곡선이 없습니다.")
+            self.review_button.setStyleSheet("color: #ffc58a;" if stale else "")
             if any(f["role"] in ("drawing", "trial") for f in self.state.project.get("ground_features", [])):
                 note = "도면 또는 시험 표고가 포함된 조건부 수량입니다. 독립 검증에서 제외하세요. " + note
         self.select(index, follow=follow)
@@ -479,7 +579,7 @@ class DesignEditor(QDialog):
         self.loading = True
         state = self.state
         self._message("입력 사본을 다시 계산해 화면과 대조하고 있습니다.")
-        self._start("save", lambda job: self.doc.save(state, parent))
+        self._start("save", lambda job: self._with_copy(job, state, parent))
 
     def browse(self):
         if self.saved_folder and (not self.saved_folder.is_dir()

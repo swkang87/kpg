@@ -37,7 +37,8 @@ def repo(tmp_path, monkeypatch):
             "examples/design/road.json", "examples/design/road_alignment.json", "examples/design/road_points.csv",
             "examples/design/road_detail.json", "examples/design/road_edit.json",
             "examples/design/road_edit_alignment.json", "examples/design/road_edit_points.csv",
-            "examples/design/site.json", "examples/design/site_points.csv"}
+            "examples/design/site.json", "examples/design/site_points.csv",
+            "examples/design/audit_road.csv", "examples/design/ground.json", "examples/design/ground_survey.csv"}
         assert {s for s in args if s.startswith("designcore/schema/")} == {
             "designcore/schema/design-v1.schema.json", "designcore/schema/design-v2.schema.json"}
         return b"".join(items)
