@@ -65,6 +65,10 @@ _SOURCE = {
 def _records(project, checks, mode):
     yield "설계", "사업명", project["name"]
     yield "설계", "판번호", project["revision"]
+    for key, title in (("base_revision", "기준 판번호"), ("scenario_role", "시나리오 구분"),
+                       ("change_note", "변경 메모")):
+        if project.get(key) is not None:
+            yield "설계", title, project[key]
     yield "설계", "입력 규격", project.get("schema_version", "미기록")
     yield "설계", "대상", {"road": "도로", "site": "단지"}.get(project.get("mode"), "미기록")
     yield "산출", "전환점 정책", mode

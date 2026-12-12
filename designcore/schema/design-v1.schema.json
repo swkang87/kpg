@@ -8,6 +8,9 @@
     "schema_version": {"const": "designcore/1"},
     "name": {"$ref": "#/$defs/text"},
     "revision": {"$ref": "#/$defs/id"},
+    "base_revision": {"anyOf": [{"$ref": "#/$defs/id"}, {"type": "null"}]},
+    "scenario_role": {"enum": ["reproduction", "alternative", null]},
+    "change_note": {"anyOf": [{"$ref": "#/$defs/text"}, {"type": "null"}]},
     "mode": {"enum": ["road", "site"]},
     "sources": {
       "type": "array", "minItems": 1, "items": {"$ref": "#/$defs/source"},
@@ -19,6 +22,8 @@
       "type": "object", "additionalProperties": false,
       "properties": {
         "transition_mode": {"enum": ["warn_and_suggest", "existing_only"], "default": "warn_and_suggest"},
+        "C": {"type": ["number", "null"], "exclusiveMinimum": 0, "description": "다짐 상태 체적 / 자연 상태 체적"},
+        "L": {"type": ["number", "null"], "exclusiveMinimum": 0, "description": "느슨한 상태 체적 / 자연 상태 체적"},
         "distance_basis": {"const": "station_m"},
         "area_basis": {"const": "earthwork"},
         "rounding": {"const": "none"}
@@ -26,6 +31,13 @@
     },
     "geometry_checks": {"type": "array", "items": {"$ref": "#/$defs/geometry"}},
     "slope_ends": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/end"}}
+  },
+  "if": {
+    "required": ["scenario_role"],
+    "properties": {"scenario_role": {"const": "reproduction"}}
+  },
+  "then": {
+    "properties": {"quantity_policy": {"properties": {"transition_mode": {"const": "existing_only"}}}}
   },
   "$defs": {
     "id": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^\\S(?:.*\\S)?$"},

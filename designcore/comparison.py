@@ -26,6 +26,9 @@ def _metadata(result, prefix):
     if mode == "existing_only" and project.get("accepted_transitions"):
         raise ValueError("existing_only 판에는 채택한 전환점이 없어야 합니다")
     return {prefix + "revision": revision, prefix + "revision_sha256": digest,
+            prefix + "base_revision": project.get("base_revision") or result.get("base_revision"),
+            prefix + "scenario_role": project.get("scenario_role"),
+            prefix + "change_note": project.get("change_note"),
             prefix + "revision_kind": kind, prefix + "transition_mode": mode,
             prefix + "quantity_complete": result["quantity_complete"]}
 

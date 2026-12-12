@@ -34,7 +34,7 @@
 
 ## 4. 현재 상태
 
-- **33차 개발판 0.33.0 (2026-12-12)**. [설계판 비교와 평면선형](docs/design_revisions.md). 구형 designcore/1 원본은 읽을 때만 v2로 변환한다. 세부 계산은 designcore, 파일·엑셀은 kpg가 맡는다. `design-pair`로 동일 입력 지문에서 재현판(-R, existing_only)과 개선판(-I, 명시한 전환만 채택)을 만들고, `design-compare`도 같은 비교 함수를 쓴다. C와 L은 과업별 선택값이며 확정 잔토량은 산출하지 않는다. `table.json`과 임시 Excel 토적표·증감표를 분리했다. `design-alignment`는 교점과 반경을 받아 직선·원곡선의 측점과 방향을 계산한다. 평면선형과 야장 연결, 종단·횡단 생성, 회사 양식, 화면 통합은 후속이다. 새 설계 기능은 명령행에서 검증하며 실측 원본은 저장소 밖에 둔다.
+- **33차 개발판 0.33.1 (2026-12-12)**. [설계판 비교와 평면선형](docs/design_revisions.md). 구형 designcore/1 원본은 읽을 때만 v2로 변환한다. 세부 계산은 designcore, 파일·엑셀은 kpg가 맡는다. `design-pair`로 동일 입력 지문에서 재현판(-R, existing_only)과 개선판(-I, 명시한 전환만 채택)을 만들고, `design-compare`도 같은 비교 함수를 쓴다. v1·v2 모두 base_revision, scenario_role(reproduction/alternative), change_note, quantity_policy의 C·L은 생략하거나 null로 둘 수 있다. 절토량에서 성토량을 뺀 값은 순토량(환산계수 미적용)으로 표시한다. `table.json`과 임시 Excel 토적표·증감표를 분리했다. `design-alignment`는 교점과 반경을 받아 직선·원곡선의 측점과 방향을 계산한다. 평면선형과 야장 연결, 종단·횡단 생성, 회사 양식, 화면 통합은 후속이다. 새 설계 기능은 명령행에서 검증하며 실측 원본은 저장소 밖에 둔다.
 - **28~32차 개발판 0.32.0 (2026-12-12)**. [설계 야장 안내](docs/design.md)와 `examples/design/`을 먼저 확인한다. `design-run`은 KPG에서 독립 계산 패키지 designcore를 호출해 CSV 야장의 단면과 기입된 토공선을 적분하고 수식 토적표와 result.json을 만든다. 입력 규격·계산·출력을 분리한다. desktop 요구 패키지에 스키마 검증과 수식 초기값 저장을 위해 jsonschema와 XlsxWriter를 추가했다.
 - 28차 역할과 자료 지문, 29차 교점 적분, 30차 0 m 전후 단면·양단면·전환 후보, 31차 엑셀, 32차 배포 검사와 `design-hatch` 합성 도면까지 명령행으로 실행한다. `existing_only`는 입력 측점 재현, 기본 `warn_and_suggest`는 제안만 한다. 실제 선형·사면 생성, 회사 서식과 3뷰 통합은 후속이다. 사용자가 제출한 설계 자료는 공개 저장소에 넣지 않는다.
 - 기준은 원문을 확인한 판본과 조건만 수치 대조하고 미검토 상태를 유지한다. 실제 측량 야장과 계획선, 수식 토적표 1건부터 행별 비교하고 도로·단지 각각 2건으로 확장한다. 계약상 표토·포장·곡선부 거리·절사 규칙과 ZWCAD 경계 편집 연동, 한글 Windows Excel은 별도 확인한다. 사진측량과 마킹 보류는 그대로 유지한다.

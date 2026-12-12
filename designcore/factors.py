@@ -13,9 +13,9 @@ def _finite(value):
 
 
 def _factor(policy, key):
-    if key not in policy:
+    value = policy.get(key)
+    if value is None:
         return None
-    value = policy[key]
     if not _finite(value) or value <= 0:
         raise ValueError(f"토량 변화율 {key}에는 0보다 큰 유한한 숫자를 입력하세요")
     return value

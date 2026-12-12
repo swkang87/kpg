@@ -21,6 +21,9 @@ from . import __version__
 from .report import sha256
 
 
+_DIFFERENCE_BASIS = "순토량(환산계수 미적용) = 절토량 - 성토량"
+
+
 def _digest(data):
     return hashlib.sha256(data).hexdigest()
 
@@ -115,14 +118,14 @@ def _render(folder, project, sections, original, original_sha):
     record = {
         "format": "KPG-design-result/2", "kpg_version": __version__,
         "project_sha256": original_sha, "project": project,
-        "input_sha256": input_sha, "base_revision": original["revision"],
+        "input_sha256": input_sha, "base_revision": original.get("base_revision") or original["revision"],
         "original_transition_mode": original["quantity_policy"]["transition_mode"],
         "resource_sha256": {name: _digest(resources.joinpath(name).read_bytes()) for name in
                             ("schema/design-v1.schema.json", "schema/design-v2.schema.json",
                              "resources/rules.json", "resources/workbook.json")},
         "quantity_complete": all(t["cut_m3"] is not None for t in totals),
         "checks": checks, "summaries": totals,
-        "difference_basis": "환산 전 단순 차이(절토 - 성토). 확정 잔토량이 아닙니다.",
+        "difference_basis": _DIFFERENCE_BASIS,
         **asdict(result),
     }
     record["revision_sha256"] = fingerprint(record)
@@ -149,6 +152,7 @@ def _comparison(folder, before, after):
     from .design_comparison import write_comparison
 
     change = compare(before, after)
+    change["difference_basis"] = _DIFFERENCE_BASIS
     _save(folder / "comparison.json", change)
     write_comparison(folder / "comparison.xlsx", change)
     return change
@@ -211,7 +215,7 @@ def command(args):
     for check in record["checks"]:
         print(f"{check['item']} [{check['status']}] {check['message']}")
     policy = record["project"]["quantity_policy"]
-    print(f"토량환산계수 C {policy.get('C', '미검토')} / L {policy.get('L', '미검토')}")
+    print(f"토량환산계수 C {policy.get('C') or '미검토'} / L {policy.get('L') or '미검토'}")
     print(record["difference_basis"])
     print(f"토적표(임시 양식)  {folder / 'earthwork.xlsx'}")
     if not record["quantity_complete"]:
@@ -228,6 +232,7 @@ def comparison_command(args):
         folder, change = compare_files(args.before, args.after, args.output)
     print(f"판 비교 {change['before_revision']} -> {change['after_revision']}")
     print(f"같은 입력 지문  {change['input_sha256']}")
+    print(change["difference_basis"])
     print(f"증감표(임시 양식)  {folder / 'comparison.xlsx'}")
     if not change["quantity_complete"]:
         print("미산정 구간이 있습니다. 합계를 확정하지 마세요.")

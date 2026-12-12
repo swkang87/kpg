@@ -171,7 +171,9 @@ def test_independent_factor_inputs_and_cached_formulas(tmp_path, policy, quantit
                         [section(0, 1), section(10, -2), section(0, 1, route="B"), section(4, 1, route="B")],
                         quantity_policy=policy)
     values = list(data["토량 검토"].values)
-    assert "환산 전 단순 차이" in values[2][3] and "확정 잔토량" in values[1][0]
+    assert values[2][3] == "순토량(환산계수 미적용)\n절토 - 성토 (㎥)"
+    assert "순토량(환산계수 미적용) = 절토 - 성토" in values[1][0]
+    assert data["토량 검토"].column_dimensions["D"].width >= 30
     assert values[3] == ("CL1", 10, 20, -10, *quantities, "검토용")
     assert values[4][:4] == ("B", 8, 0, 8)
     live_sheet = live["토량 검토"]

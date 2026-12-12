@@ -7,7 +7,9 @@ import sys
 import pytest
 
 from designcore.fieldbook import COLUMNS, parse_fieldbook
+from designcore.geometry import profile
 from designcore.model import Point, Section
+from designcore.quantity import calculate
 
 
 HEADER = "alignment_id,station_id,station_m,face,station_label,line_role,point_seq,offset_m,elevation_m"
@@ -44,6 +46,37 @@ def test_original_rows_interleaved_lines_and_vertical_edge():
     assert sections == (Section("본선", "S0", 0., "single", '시점, "가"', ground, design),)
     with pytest.raises(FrozenInstanceError):
         sections[0].ground[1].offset_m = 1.5
+
+
+@pytest.mark.parametrize(("wall", "flat", "cut", "fill"), [
+    ("ground", "design", 1, 6.5),
+    ("design", "ground", 6.5, 1),
+])
+def test_csv_vertical_wall_keeps_both_heights_and_splits_crossings_on_each_side(wall, flat, cut, fill):
+    # x=0에서 101 m에서 97 m로 내려가는 벽이 수평선 100 m를 통과한다.
+    # 벽 자체의 폭은 0이다. 양옆 경사선의 교점은 각각 -1 m와 3 m다.
+    rows = [f"본선,S{m},{m},single,측점{m},{point}" for m in (0, 8) for point in (
+        f"{wall},1,-3,98", f"{wall},2,0,101", f"{wall},3,0,97", f"{wall},4,4,101",
+        f"{flat},1,-3,100", f"{flat},2,4,100")]
+    sections = _parse(*rows)
+    points = getattr(sections[0], wall)
+    assert points[1:3] == (Point(0, 101, SOURCE, 3, 2), Point(0, 97, SOURCE, 4, 3))
+    shape, issue = profile(sections[0])
+    assert not issue and shape.has_step
+    assert [(s.left, s.right) for s in shape.pieces] == [(-3, -1), (-1, 0), (0, 3), (3, 4)]
+    # 네 삼각형에서 높은 쪽은 (1+1)/2, 낮은 쪽은 (2*2+3*3)/2 ㎡다.
+    first, last = calculate(sections).rows
+    assert (first.cut_m2, first.fill_m2) == (last.cut_m2, last.fill_m2) == (cut, fill)
+    assert (last.cut_m3, last.fill_m3) == (8*cut, 8*fill)
+
+
+@pytest.mark.parametrize("role", ["ground", "design"])
+@pytest.mark.parametrize(("bad", "field"), [("-0.1,97", "offset_m"), ("0.0,101.0", "elevation_m")])
+def test_csv_wall_rejects_reversed_offset_or_identical_vertex(role, bad, field):
+    rows = [f"본선,S0,0,single,시점,{role},{p}" for p in ("1,-3,98", "2,0,101", f"3,{bad}", "4,4,101")]
+    flat = "ground" if role == "design" else "design"
+    rows += [f"본선,S0,0,single,시점,{flat},{p}" for p in ("1,-3,100", "2,4,100")]
+    _error("\n".join([HEADER, *rows]), 4, field)
 
 
 def test_boundaries_preserve_ids_order_labels_and_small_intervals():

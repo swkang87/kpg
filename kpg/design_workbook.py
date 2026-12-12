@@ -186,10 +186,10 @@ def _points(book, theme, fmt, table, count):
 
 def _totals(book, theme, fmt, table):
     ws = _sheet(book, theme, fmt, "토량 검토", "노선별 토량 검토    ·    참고 환산량",
-                ["노선 ID", "절토 합계\n(㎥)", "성토 합계\n(㎥)", "환산 전 단순 차이\n절토 - 성토 (㎥)",
+                ["노선 ID", "절토 합계\n(㎥)", "성토 합계\n(㎥)", "순토량(환산계수 미적용)\n절토 - 성토 (㎥)",
                  "C\n다짐 / 자연", "C 상태", "절토의 다짐량\n절토 × C (㎥)", "성토 필요 자연량\n성토 ÷ C (㎥)",
                  "L\n느슨한 / 자연", "L 상태", "절토의 느슨한 양\n절토 × L (㎥)", "산출 상태"],
-                [18, 17, 17, 24, 16, 13, 22, 22, 17, 13, 22, 15], 1)
+                [18, 17, 17, 30, 16, 13, 22, 22, 17, 13, 22, 15], 1)
     for r, entry in enumerate(table.totals, _HEADER_ROWS):
         n = r + 1
         _text(ws, r, 0, entry.alignment_id, fmt["text"])

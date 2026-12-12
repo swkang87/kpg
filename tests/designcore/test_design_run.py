@@ -183,7 +183,8 @@ def test_scope_and_thresholds(job):
 
 
 def test_no_desktop_or_app_imported():
-    code = ("from designcore import checks, fieldbook, project, quantity; import sys; "
+    code = ("import designcore, importlib, pkgutil, sys; "
+            "[importlib.import_module(m.name) for m in pkgutil.walk_packages(designcore.__path__, 'designcore.')]; "
             "assert not {'PySide6','kpg','openpyxl','xlsxwriter'}.intersection(sys.modules)")
     subprocess.run([sys.executable, "-c", code], check=True)
 

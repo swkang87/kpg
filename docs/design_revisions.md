@@ -12,7 +12,7 @@ python -m kpg design-pair --project examples/design/design-v2.json --output "설
 
 새 `design-pair-…` 폴더의 **comparison.xlsx → 노선 증감**에서 다음 값을 확인합니다. 단위는 ㎥입니다. 노선은 서로 독립된 예제입니다.
 
-| 노선 | 재현판 절토 / 성토 | 개선판 절토 / 성토 | 절토 증감 | 성토 증감 | 환산 전 단순 차이의 증감 |
+| 노선 | 재현판 절토 / 성토 | 개선판 절토 / 성토 | 절토 증감 | 성토 증감 | 순토량(환산계수 미적용)의 증감 |
 |---|---:|---:|---:|---:|---:|
 | 전환 | 100 / 100 | 50 / 50 | −50 | −50 | 0 |
 | 단차 | 80 / 0 | 80 / 0 | 0 | 0 | 0 |
@@ -22,9 +22,18 @@ python -m kpg design-pair --project examples/design/design-v2.json --output "설
 
 ## 2. 재현·개선판과 변경 전후 비교
 
-[기존 v1 원본](../examples/design/design.json)은 수정할 필요가 없습니다. 해당 버전으로 검증하고 메모리에서만 v2로 바꿉니다. 새 항목을 쓰려면 별도 사본의 `schema_version`을 `designcore/2`로 올리세요. [v2 예제](../examples/design/design-v2.json)와 [v2 스키마](../designcore/schema/design-v2.schema.json)를 참고하세요.
+[기존 v1 원본](../examples/design/design.json)은 수정할 필요가 없습니다. 해당 버전으로 검증하고 메모리에서만 v2로 바꿉니다. 전환점을 채택하려면 별도 사본의 `schema_version`을 `designcore/2`로 올리세요. [v2 예제](../examples/design/design-v2.json)와 [v2 스키마](../designcore/schema/design-v2.schema.json)를 참고하세요.
 
-- `design-run`은 한 판만 생성합니다. `revision_kind`를 생략하면 적용된 정책에 따라 판 종류를 기록합니다. `reproduction`을 명시하면 정책은 `existing_only`로 고정되며 전환점을 추가하거나 명령행으로 정책을 바꿀 수 없습니다.
+v1·v2에서 아래 다섯 항목은 모두 생략하거나 `null`로 둘 수 있습니다. 이 항목을 바꿔도 같은 야장과 입력 조건의 지문은 유지됩니다.
+
+| 항목 | 사용법 |
+|---|---|
+| `base_revision` | 비교 기준이 된 판번호입니다. 생략하면 결과에는 원래 입력 판번호를 기록합니다. |
+| `scenario_role` | `reproduction`은 재현판, `alternative`는 개선판입니다. v2의 `revision_kind`로는 각각 `reproduction`, `improvement`에 대응합니다. 두 항목이 모순되면 중단합니다. |
+| `change_note` | 변경 사유를 토적표와 비교표에 남깁니다. 판을 나눌 때 시나리오를 지정한 메모는 해당 판에만 남습니다. |
+| `quantity_policy.C`, `quantity_policy.L` | 각 계수를 독립적으로 지정합니다. 미입력은 미검토로 기록합니다. |
+
+- `design-run`은 한 판만 생성합니다. `revision_kind`와 `scenario_role`을 모두 생략하면 적용된 정책에 따라 판 종류를 기록합니다. `reproduction`을 명시하면 정책은 `existing_only`로 고정되며 전환점을 추가하거나 명령행으로 정책을 바꿀 수 없습니다.
 - `design-pair`는 원본 한 건을 읽어 **재현판**(`reproduction/`, R02-R)과 **개선판**(`improvement/`, R02-I)을 새로 만듭니다. 각 폴더에 `result.json`, `table.json`, `earthwork.xlsx`가 있습니다. 개선판은 `warn_and_suggest`를 쓰며 `accepted_transitions`로 명시한 후보만 채택합니다. 목록을 생략하거나 비우면 제안만 남아 두 판의 수량이 같습니다.
 - `design-compare`는 이미 저장한 두 판을 같은 비교 함수로 대조합니다. 두 개선판의 계수만 바꿔 비교할 수도 있습니다. 새 계산 설정에는 고유한 `revision`을 지정하세요. 판번호 충돌, 결과 지문 불일치, 서로 다른 입력 지문은 거부합니다. 32차 이하의 결과는 기존 원본으로 다시 실행하세요.
 
@@ -59,7 +68,7 @@ python -m kpg design-compare --before "$($pair.FullName)/reproduction/result.jso
 
 ## 3. 환산계수와 임시 양식
 
-`quantity_policy` 안에 `"C": 0.9`, `"L": 1.2`처럼 0보다 큰 유한한 수를 각각 선택 입력합니다. 근거가 없는 키는 생략합니다. 0, null, 문자열은 거부합니다. **토량 검토** 시트에서 빠진 계수는 ‘미검토’, 입력한 계수는 ‘입력됨’으로 표시합니다. 계수가 없는 참고량은 비워 둡니다.
+`quantity_policy` 안에 `"C": 0.9`, `"L": 1.2`처럼 0보다 큰 유한한 수를 각각 선택 입력합니다. 근거가 없는 키는 생략하거나 `null`을 입력합니다. 0과 음수, 문자열은 거부합니다. **토량 검토** 시트에서 빠진 계수는 ‘미검토’, 입력한 계수는 ‘입력됨’으로 표시합니다. 계수가 없는 참고량은 비워 둡니다.
 
 | 항목 | 계산 기준 | 개선판 전환 노선 예 |
 |---|---|---:|
@@ -68,9 +77,9 @@ python -m kpg design-compare --before "$($pair.FullName)/reproduction/result.jso
 | 절토의 다짐량 | 절토 × C | 45 ㎥ |
 | 성토에 필요한 자연량 | 성토 ÷ C | 약 55.556 ㎥ |
 | 절토의 느슨한 양 | 절토 × L | 60 ㎥ |
-| 환산 전 단순 차이 | 원래 절토 − 원래 성토 | 0 ㎥ |
+| 순토량(환산계수 미적용) | 원래 절토 − 원래 성토 | 0 ㎥ |
 
-절토는 자연 상태, 성토는 다짐 상태로 가정합니다. 두 원수량의 **환산 전 단순 차이**로 잔토·부족토를 확정할 수 없습니다. 토질별 계수, 유용 가능량, 손실 및 계약상 기준을 별도 확인하세요. 입력한 계수는 해당 판 전체에 적용됩니다.
+절토는 자연 상태, 성토는 다짐 상태로 가정합니다. **순토량(환산계수 미적용)**은 절토량에서 성토량을 뺀 값이며 부호가 양수이면 절토량이 더 큽니다. C와 L을 입력해도 이 값에는 영향을 주지 않습니다. 이 수치만으로 반출·반입량을 확정할 수 없습니다. 토질별 계수, 유용 가능량, 손실 및 계약상 기준을 별도 확인하세요. 입력한 계수는 해당 판 전체에 적용됩니다.
 
 토적표와 판 비교표는 모든 시트에 **임시 양식**으로 표시합니다. `designcore.earthwork_table.build_table`의 표 데이터는 `table.json`에 보관합니다. 회사 양식은 `kpg.design_workbook.write_table`에서 서식과 수식 배치를 바꿔 적용할 수 있습니다. 비교표도 `designcore.comparison.compare`의 결과와 `kpg.design_comparison.write_comparison` 출력을 분리했습니다.
 

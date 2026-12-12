@@ -58,7 +58,6 @@ def test_v1_demo_is_read_only_and_upgraded_in_memory():
 
 
 @pytest.mark.parametrize("changes", [
-    {"quantity_policy": {"C": .9}}, {"quantity_policy": {"L": 1.2}},
     {"revision_kind": "improvement"}, {"accepted_transitions": [KEY]},
 ])
 def test_v1_cannot_smuggle_v2_properties(changes):
@@ -132,10 +131,11 @@ def test_missing_and_zero_counts_stay_separate_by_alignment():
 
 
 @pytest.mark.parametrize("key", ["C", "L"])
-@pytest.mark.parametrize("invalid", [True, False, None, "1.1", -1., 0., float("nan"), float("inf")])
-def test_reject_bad_coefficient_in_schema_and_direct_calls(key, invalid):
+@pytest.mark.parametrize("invalid", [True, False, "1.1", -1., 0., float("nan"), float("inf")])
+@pytest.mark.parametrize("version", ["designcore/1", "designcore/2"])
+def test_reject_bad_coefficient_in_schema_and_direct_calls(key, invalid, version):
     with pytest.raises(ValueError):
-        parse_project(_project(quantity_policy={key: invalid}))
+        parse_project(_project(schema_version=version, quantity_policy={key: invalid}))
     with pytest.raises(ValueError, match=key):
         summarize(_example(), {key: invalid})
 
@@ -159,3 +159,29 @@ def test_reject_invalid_result_and_underflow():
     tiny = calculate([_section("작은 값", 0, .001), _section("작은 값", 1, .001)])
     with pytest.raises(ValueError):
         summarize(tiny, {"L": 5e-324})
+
+
+@pytest.mark.parametrize("version", ["designcore/1", "designcore/2"])
+@pytest.mark.parametrize("policy", [{"C": None, "L": None}, {"C": .8, "L": None}, {"C": None, "L": 1.25}])
+def test_null_slots_match_omitted_values(version, policy):
+    project = parse_project(_project(schema_version=version, base_revision=None, scenario_role=None,
+                                     change_note=None, quantity_policy=policy))
+    assert "revision_kind" not in project
+    assert parse_project(json.dumps(project)) == project
+    expected = {k: v for k, v in policy.items() if v is not None}
+    assert summarize(_example(), project["quantity_policy"]) == summarize(_example(), expected)
+
+
+@pytest.mark.parametrize("version", ["designcore/1", "designcore/2"])
+@pytest.mark.parametrize("bad", [{"scenario_role": "improvement"}, {"base_revision": 42},
+                                 {"change_note": False}, {"scenario_role": "reproduction",
+                                 "quantity_policy": {"transition_mode": "warn_and_suggest"}}])
+def test_reject_inconsistent_scenario_fields(version, bad):
+    with pytest.raises(ValueError):
+        parse_project(_project(schema_version=version, **bad))
+
+
+@pytest.mark.parametrize(("role", "kind"), [("alternative", "reproduction"), ("reproduction", "improvement")])
+def test_scenario_and_revision_kind_must_agree(role, kind):
+    with pytest.raises(ValueError):
+        parse_project(_project(scenario_role=role, revision_kind=kind))

@@ -79,6 +79,9 @@ def parse_project(text: str) -> dict:
             reason = "토량 변화율에는 0보다 큰 유한한 숫자를 입력하세요"
         raise ValueError(f"설계 입력 {error.json_path} - {reason}")
     data["schema_version"] = "designcore/2"
+    # 두 표기가 모두 있으면 스키마에서 일치 여부를 먼저 검사한다.
+    if data.get("scenario_role") is not None:
+        data["revision_kind"] = {"reproduction": "reproduction", "alternative": "improvement"}[data["scenario_role"]]
     policy = data.setdefault("quantity_policy", {})
     default_mode = "existing_only" if data.get("revision_kind") == "reproduction" else "warn_and_suggest"
     policy.setdefault("transition_mode", default_mode)

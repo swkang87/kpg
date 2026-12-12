@@ -49,7 +49,12 @@ def test_change_after_adding_a_transition(tmp_path):
     assert all("임시 양식" in ws["A1"].value for ws in book)
     assert book["판 정보"]["C4"].value == record["input_sha256"]
     assert book["판 정보"]["C6"].value == "R" and book["판 정보"]["C11"].value == "I"
-    assert "환산 전 단순 차이" in book["노선 증감"]["I3"].value
+    sheet = book["노선 증감"]
+    assert "순토량(환산계수 미적용) = 절토 - 성토" in sheet["A2"].value
+    assert "증감 = 변경 후 - 변경 전" in sheet["A2"].value
+    assert [cell.value for cell in sheet[3][8:]] == [
+        f"순토량(환산계수 미적용) (㎥)\n{side}" for side in ("변경 전", "변경 후", "증감")]
+    assert sheet.column_dimensions["I"].width >= 35
     assert list(book["노선 증감"].values)[3] == ("A", "공통", 100, 50, -50, 100, 50, -50, 0, 0, 0)
     assert list(book["공통 구간"].values)[3] == (
         "A", "S0", "일반", "S20", "일반", 0, 20, 20, 1, 2, "구간 합산", 100, 50, -50, 100, 50, -50)
@@ -62,6 +67,27 @@ def test_change_after_adding_a_transition(tmp_path):
     assert original[2:] == ("변경 전", .8, "입력됨", None, "미검토", 80, None, 125)
     assert revised[2:] == ("변경 후", 1., "입력됨", 1.25, "입력됨", 50, 62.5, 50)
     assert delta[2] == "증감" and delta[3] == pytest.approx(.2) and delta[7:] == (-30, None, -75)
+
+
+def test_signed_net_volume_change(tmp_path):
+    record = change((section(0, 1), section(20, -2)))
+    row, = record["summaries"]
+    row.update(after_cut_m3=240, delta_cut_m3=140, after_simple_difference_m3=40, delta_simple_difference_m3=140)
+    sheet = export(tmp_path, record)["노선 증감"]
+    assert list(sheet.values)[3][8:] == (-100, 40, 140)
+
+
+def test_optional_scenario_records_follow_existing_metadata(tmp_path):
+    record = change((section(0, 1), section(20, -1)))
+    record.update(before_base_revision="A", before_scenario_role="reproduction", before_change_note=None,
+                  after_base_revision="A", after_scenario_role="alternative", after_change_note="=1+2")
+    sheet = export(tmp_path, record)["판 정보"]
+    assert sheet["C6"].value == "R" and sheet["C11"].value == "I"
+    assert list(sheet.values)[15:] == [
+        ("변경 전", "기준 판번호", "A"), ("변경 전", "시나리오 구분", "reproduction"),
+        ("변경 후", "기준 판번호", "A"), ("변경 후", "시나리오 구분", "alternative"),
+        ("변경 후", "변경 메모", "=1+2")]
+    assert sheet["C20"].data_type == "s"
 
 
 def test_boundary_and_invalid_intervals(tmp_path):

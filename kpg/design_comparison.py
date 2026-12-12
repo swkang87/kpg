@@ -9,7 +9,7 @@ from .design_workbook import _FACE, _HEADER_ROWS, _MAX_ROWS, _formats, _number, 
 
 
 _NOTES = {
-    "노선 증감": "증감은 변경 후에서 변경 전을 뺀 값입니다. 환산 전 단순 차이(절토 - 성토)는 확정 잔토량이 아닙니다. 빈칸은 미산정 또는 비교 불가입니다.",
+    "노선 증감": "순토량(환산계수 미적용) = 절토 - 성토. 양수는 절토가, 음수는 성토가 더 큽니다. 증감 = 변경 후 - 변경 전. 빈칸은 미산정 또는 비교 불가입니다.",
     "참고 환산": "C는 다짐량 / 자연량, L은 느슨한 양 / 자연량입니다. 미입력 계수는 미검토로 두며 관련 참고량과 증감은 비웁니다.",
     "공통 구간": "같은 위치의 공통 측점 사이에서 양쪽 세부 구간량을 각각 합산해 비교합니다. 0 m 경계는 보존합니다. 빈칸은 미산정입니다.",
     "측점 대조": "노선과 측점 ID, 전후 구분으로 대조합니다. 추가·누락 또는 위치가 바뀐 단면은 면적 증감을 비웁니다. 구간량과 누가는 다음 시트에서 확인하세요.",
@@ -28,7 +28,7 @@ def _triplet(field, label, width=16):
 
 _VOLUMES = [*_triplet("cut_m3", "절토 (㎥)"), *_triplet("fill_m3", "성토 (㎥)")]
 _COLUMNS = {
-    "노선 증감": [_ROUTE, _STATUS, *_VOLUMES, *_triplet("simple_difference_m3", "환산 전 단순 차이 (㎥)", 24)],
+    "노선 증감": [_ROUTE, _STATUS, *_VOLUMES, *_triplet("simple_difference_m3", "순토량(환산계수 미적용) (㎥)", 35)],
     "참고 환산": [_ROUTE, _STATUS, ("version", "구분", 13),
               ("C", "C", 13), ("C_status", "C 상태", 13), ("L", "L", 13), ("L_status", "L 상태", 13),
               ("compact_cut_m3", "절토의 다짐량\n(㎥)", 23), ("loose_cut_m3", "절토의 느슨한 양\n(㎥)", 23),
@@ -71,6 +71,12 @@ def _metadata(change):
             yield dict(version=version, field=label, value=change[prefix+key])
         state = "산정" if change[prefix+"quantity_complete"] else "미산정"
         yield dict(version=version, field="노선 합계", value=state)
+    for prefix, version in _PREFIX[:2]:
+        for key, label in (("base_revision", "기준 판번호"), ("scenario_role", "시나리오 구분"),
+                           ("change_note", "변경 메모")):
+            value = change.get(prefix + key)
+            if value:
+                yield dict(version=version, field=label, value=value)
 
 
 def _render(book, theme, fmt, name, revisions, records, count):

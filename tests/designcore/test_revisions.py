@@ -87,7 +87,7 @@ def test_v1_same_input_without_accepted_points(job, tmp_path):
     assert all(item["delta_fill_m3"] == item["delta_cut_m3"] == 0 for item in change["summaries"])
     assert all(item["delta_bank_for_fill_m3"] is None for item in change["summaries"])
     assert all(item["before_C_status"] == item["after_L_status"] == "미검토" for item in change["summaries"])
-    assert "환산 전 단순 차이" in value["difference_basis"]
+    assert "순토량(환산계수 미적용)" in value["difference_basis"]
     assert load(old / "table.json")["totals"][0]["C"] is None
 
 
@@ -171,3 +171,48 @@ def test_invalid_selection_does_not_publish_first_revision(job, tmp_path):
     with pytest.raises(ValueError, match="후보"):
         task.pair(job, out)
     assert not list(out.iterdir())
+
+
+def test_v1_scenario_roundtrip_and_cli(job, tmp_path, capsys):
+    legacy = job.with_name("design.json")
+    data = load(legacy)
+    data.update(base_revision="기준-01", scenario_role="reproduction", change_note="원본 수량 확인",
+                quantity_policy={"C": None, "L": None})
+    save(legacy, data)
+    before = legacy.read_bytes()
+    assert main(["design-run", "--project", str(legacy), "--output", str(tmp_path)]) == 0
+    output = capsys.readouterr().out
+    assert "C 미검토 / L 미검토" in output
+    assert "순토량(환산계수 미적용)" in output and "잔토량" not in output
+    first, = tmp_path.glob("design-run-*/result.json")
+    saved = load(first)
+    assert saved["base_revision"] == "기준-01"
+    assert saved["project"]["revision_kind"] == "reproduction"
+    assert saved["project"]["quantity_policy"]["transition_mode"] == "existing_only"
+    assert not saved["suggestions"]
+    assert ["설계", "변경 메모", "원본 수량 확인"] in load(first.with_name("table.json"))["records"]
+    with pytest.raises(ValueError, match="재현판"):
+        task.run(legacy, tmp_path, "warn_and_suggest")
+    assert legacy.read_bytes() == before
+
+    data.update(scenario_role="alternative", revision="대안-02", change_note="환산계수 검토",
+                quantity_policy={"C": .9, "L": 1.2})
+    save(legacy, data)
+    other, after = task.run(legacy, tmp_path)
+    assert after["project"]["revision_kind"] == "improvement"
+    assert after["summaries"][1]["compact_cut_m3"] == 72
+    assert after["summaries"][1]["loose_cut_m3"] == 96
+    assert after["summaries"][1]["simple_difference_m3"] == 80
+    assert main(["design-compare", "--before", str(first), "--after", str(other / "result.json"),
+                 "--output", str(tmp_path)]) == 0
+    assert "순토량(환산계수 미적용)" in capsys.readouterr().out
+    result = load(next(tmp_path.glob("design-compare-*/comparison.json")))
+    assert result["before_base_revision"] == result["after_base_revision"] == "기준-01"
+    assert result["before_change_note"] == "원본 수량 확인"
+    assert result["after_change_note"] == "환산계수 검토"
+    assert result["summaries"][1]["delta_simple_difference_m3"] == 0
+    assert main(["design-pair", "--project", str(legacy), "--output", str(tmp_path)]) == 0
+    assert "순토량(환산계수 미적용)" in capsys.readouterr().out
+    pair = load(next(tmp_path.glob("design-pair-*/comparison.json")))
+    assert pair["before_scenario_role"] == "reproduction" and pair["after_scenario_role"] == "alternative"
+    assert pair["before_change_note"] is None and pair["after_change_note"] == "환산계수 검토"

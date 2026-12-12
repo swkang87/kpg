@@ -8,6 +8,9 @@
     "schema_version": {"const": "designcore/2"},
     "name": {"$ref": "#/$defs/text"},
     "revision": {"$ref": "#/$defs/id"},
+    "base_revision": {"anyOf": [{"$ref": "#/$defs/id"}, {"type": "null"}]},
+    "scenario_role": {"enum": ["reproduction", "alternative", null]},
+    "change_note": {"anyOf": [{"$ref": "#/$defs/text"}, {"type": "null"}]},
     "revision_kind": {"enum": ["reproduction", "improvement"]},
     "accepted_transitions": {
       "type": "array", "uniqueItems": true,
@@ -32,8 +35,8 @@
       "type": "object", "additionalProperties": false,
       "properties": {
         "transition_mode": {"enum": ["warn_and_suggest", "existing_only"]},
-        "C": {"type": "number", "exclusiveMinimum": 0, "description": "다짐 상태 체적 / 자연 상태 체적"},
-        "L": {"type": "number", "exclusiveMinimum": 0, "description": "느슨한 상태 체적 / 자연 상태 체적"},
+        "C": {"type": ["number", "null"], "exclusiveMinimum": 0, "description": "다짐 상태 체적 / 자연 상태 체적"},
+        "L": {"type": ["number", "null"], "exclusiveMinimum": 0, "description": "느슨한 상태 체적 / 자연 상태 체적"},
         "distance_basis": {"const": "station_m"},
         "area_basis": {"const": "earthwork"},
         "rounding": {"const": "none"}
@@ -43,11 +46,15 @@
     "slope_ends": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/end"}}
   },
   "if": {
-    "required": ["revision_kind"],
-    "properties": {"revision_kind": {"const": "reproduction"}}
+    "anyOf": [
+      {"required": ["revision_kind"], "properties": {"revision_kind": {"const": "reproduction"}}},
+      {"required": ["scenario_role"], "properties": {"scenario_role": {"const": "reproduction"}}}
+    ]
   },
   "then": {
     "properties": {
+      "revision_kind": {"const": "reproduction"},
+      "scenario_role": {"enum": ["reproduction", null]},
       "quantity_policy": {"properties": {"transition_mode": {"const": "existing_only"}}},
       "accepted_transitions": {"maxItems": 0}
     }

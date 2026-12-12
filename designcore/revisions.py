@@ -28,11 +28,17 @@ def _label(base, suffix):
 def split(project):
     """같은 야장에서 재현판과 개선판을 만든다. 채택한 파생 단면은 개선판에서만 쓴다."""
     before, after = deepcopy(project), deepcopy(project)
-    before.update(revision=_label(project["revision"], "R"), revision_kind="reproduction")
+    before.update(revision=_label(project["revision"], "R"), revision_kind="reproduction",
+                  scenario_role="reproduction")
     before["quantity_policy"]["transition_mode"] = "existing_only"
     before.pop("accepted_transitions", None)
-    after.update(revision=_label(project["revision"], "I"), revision_kind="improvement")
+    after.update(revision=_label(project["revision"], "I"), revision_kind="improvement",
+                 scenario_role="alternative")
     after["quantity_policy"]["transition_mode"] = "warn_and_suggest"
+    # 특정 시나리오에서 작성한 변경 사유를 반대쪽 판에 옮기지 않는다.
+    if project.get("scenario_role") is not None:
+        other = after if project["scenario_role"] == "reproduction" else before
+        other.pop("change_note", None)
     return before, after
 
 
