@@ -13,6 +13,8 @@ def add_operations(commands):
     design.set_defaults(operation=_design)
     for name, help_text, action in (
         ("design-preflight", "납품 전 토적표·횡단 검수", _design_preflight),
+        ("design-pipe", "관로·구조물 공제 및 재료별 토공 수급 검산", _design_pipe),
+        ("design-coverage", "측점별 지형 피복과 보완측량 구간 검사", _design_coverage),
         ("design-reconcile", "측점 전후 정합과 포장 철거 후 토공량 검산", _design_reconcile),
         ("design-pair", "같은 입력에서 재현판·개선판 생성 및 수량 비교", _design_comparison),
         ("design-road", "도로 평면과 지형에서 종횡단을 만들고 양단면 토공량 계산", _design_road),
@@ -78,6 +80,16 @@ def _design_comparison(args):
 
 def _design_ground(args):
     from .design_ground import command
+    return command(args)
+
+
+def _design_pipe(args):
+    from .design_pipe import command
+    return command(args)
+
+
+def _design_coverage(args):
+    from .design_coverage import command
     return command(args)
 
 

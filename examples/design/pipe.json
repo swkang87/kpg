@@ -1,0 +1,45 @@
+{
+  "format": "KPG-pipe/1",
+  "alignment_id": "가상 관로 A",
+  "method": "length",
+  "evidence": "합성 예제의 실연장과 외경. 기초와 모래는 관체와 겹치지 않음",
+  "note": "예제 수치와 공제 방식은 회사 기본값이 아닙니다.",
+  "sections": [
+    {
+      "station_m": 0, "source": "합성 시점 단면",
+      "boundary": [{"outer": [[-1,0],[1,0],[1,1.5],[-1,1.5]]}],
+      "objects": [
+        {"id": "관1", "kind": "pipe", "center": [0,0.55], "outer_diameter_m": 0.5},
+        {"id": "기초1", "kind": "foundation", "outer": [[-1,0],[1,0],[1,0.1],[-1,0.1]]},
+        {"id": "모래1", "kind": "sand", "outer": [[-1,0.1],[1,0.1],[1,0.2],[-1,0.2]]}
+      ]
+    },
+    {
+      "station_m": 10, "source": "합성 종점 단면",
+      "boundary": [{"outer": [[-1,0],[1,0],[1,1.5],[-1,1.5]]}],
+      "objects": [
+        {"id": "관1", "kind": "pipe", "center": [0,0.55], "outer_diameter_m": 0.5},
+        {"id": "기초1", "kind": "foundation", "outer": [[-1,0],[1,0],[1,0.1],[-1,0.1]]},
+        {"id": "모래1", "kind": "sand", "outer": [[-1,0.1],[1,0.1],[1,0.2],[-1,0.2]]}
+      ]
+    }
+  ],
+  "pipes": [
+    {"id": "관1", "outer_diameter_m": 0.5, "actual_length_m": 12, "excluded_length_m": 2, "source": "합성 연장표. 범위 밖 2 m 제외"}
+  ],
+  "extras": [
+    {"id": "기초1", "kind": "foundation", "volume_m3": 2, "source": "합성 기초 순체적"},
+    {"id": "모래1", "kind": "sand", "volume_m3": 2, "source": "합성 모래 순체적"}
+  ],
+  "balance": {
+    "ground_state": "post_demo",
+    "materials": [
+      {"material_class": "soil", "cut_m3": 55, "excavation_m3": 30, "overlap": "partial", "overlap_m3": 12,
+       "reusable_bank_m3": 48, "backfill_m3": 24.03650459150638, "other_fill_m3": 18, "C": 0.9, "L": 1.2},
+      {"material_class": "ripping", "cut_m3": 10, "excavation_m3": 3, "overlap": "included",
+       "reusable_bank_m3": 0, "backfill_m3": 0, "other_fill_m3": 0, "C": 1.1, "L": 1.35},
+      {"material_class": "blasting", "cut_m3": 4, "excavation_m3": 1, "overlap": "separate",
+       "reusable_bank_m3": 0, "backfill_m3": 0, "other_fill_m3": 0, "C": 1.2, "L": 1.5}
+    ]
+  }
+}

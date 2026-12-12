@@ -34,6 +34,7 @@ def check_assets(repo, root):
                  ROAD_PROJECT, "examples/design/road_alignment.json", "examples/design/road_points.csv", ROAD_DETAIL,
                  ROAD_EDIT, "examples/design/road_edit_alignment.json", "examples/design/road_edit_points.csv",
                  SITE_PROJECT, "examples/design/site_points.csv",
+                 "examples/design/pipe.json", "examples/design/coverage.json", "examples/design/coverage_points.csv",
                  "examples/design/reconcile.json", "examples/design/audit_road.csv", "examples/design/ground.json", "examples/design/ground_survey.csv"):
         if (root / name).read_bytes() != (repo / name).read_bytes():
             raise RuntimeError(f"합성 설계 입력이 원본과 다릅니다. {name}")
@@ -202,6 +203,40 @@ def compare(repo, root, work, source_python, portable_python):
         print(f"{command} 소스와 실행판의 {subject} 일치")
 
 
+def check_review_examples(root, work, python):
+    """미확인 자료를 포함한 지형 예제는 결과가 발행되고 검토 코드 3이 반환돼야 한다."""
+    from openpyxl import load_workbook
+    from PIL import Image
+
+    for name, code in (("pipe", 0), ("coverage", 3)):
+        output = work / f"실행판 검산 {name}"
+        args = ["-I", "-B", "-X", "utf8", "-m", "kpg", f"design-{name}",
+                "--project", f"examples/design/{name}.json", "--output", output]
+        if subprocess.run([python, *args], cwd=root).returncode != code:
+            raise RuntimeError(f"{name} 합성 검산 종료 코드가 다릅니다.")
+        folder, = output.glob(f"design-{name}-*")
+        result = json.loads((folder / f"{name}.json").read_bytes())
+        if name == "pipe":
+            if (result["status"] != "calculated" or not math.isclose(result["net_m3"], 26-10*math.pi/16)
+                    or result["balance"]["totals"]["generated_bank_m3"] != 88):
+                raise RuntimeError("관로 공제 또는 중첩 검산 결과가 다릅니다.")
+            book = load_workbook(folder / "pipe.xlsx", read_only=True)
+            try:
+                if not {"검산 요약", "단면 검산", "실연장 공제", "재료별 수급"} <= set(book.sheetnames):
+                    raise RuntimeError("관로 검산표에 필요한 시트가 없습니다.")
+            finally:
+                book.close()
+        else:
+            if (result["status"] != "review" or not result["survey"]
+                    or [r["covered"] for r in result["summary"]] != [3, 0, 0, 3, 3, 0]):
+                raise RuntimeError("지형 피복 검산 결과가 다릅니다.")
+            with Image.open(folder / "coverage.png", formats=["PNG"]) as image:
+                image.verify()
+            with (folder / "survey.csv").open(encoding="utf-8-sig", newline="") as stream:
+                if sum(1 for _ in csv.reader(stream)) != len(result["survey"])+1:
+                    raise RuntimeError("보완측량 목록의 행 수가 다릅니다.")
+
+
 if __name__ == "__main__":
     runtime = Path(sys.executable).resolve().parent
     if not sys.flags.isolated or not all(Path(p).resolve().is_relative_to(runtime) for p in sys.path):
@@ -210,3 +245,4 @@ if __name__ == "__main__":
     root = runtime.parent
     check_assets(repo, root)
     compare(repo, root, Path.cwd(), Path(sys.argv[1]), Path(sys.executable))
+    check_review_examples(root, Path.cwd(), Path(sys.executable))

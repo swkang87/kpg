@@ -262,15 +262,20 @@ def _render(book, theme, fmt, name, note, columns, freeze, records):
 
 
 def write(path: Path, mapping: dict, result: dict) -> None:
+    caption = f"{mapping['alignment_id']}    /    {mapping['revision']}    /    {_SCOPE[result['scope']]}"
+    write_review_sheets(path, caption, _tables(mapping, result))
+
+
+def write_review_sheets(path: Path, caption: str, tables) -> None:
     """새 파일에만 기록한다. 외부 수식, URL과 원문 식별자는 모두 문자열로 저장한다."""
     theme = json.loads(files("designcore").joinpath("resources", "workbook.json").read_text(encoding="utf-8"))
-    theme["caption"] = f"{mapping['alignment_id']}    /    {mapping['revision']}    /    {_SCOPE[result['scope']]}"
+    theme["caption"] = caption
     options = {"constant_memory": True, "strings_to_formulas": False, "strings_to_urls": False}
     output = path.open("xb")
     try:
         with output, Workbook(output, options) as book:
             fmt = _formats(book, theme)
-            for table in _tables(mapping, result):
+            for table in tables:
                 _render(book, theme, fmt, *table)
     except BaseException:
         path.unlink(missing_ok=True)

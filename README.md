@@ -1,6 +1,20 @@
-# KPG 0.46.2 관보 드론 사진측량과 설계
+# KPG 0.46.3 관보 드론 사진측량과 설계
 
 KPG 데스크톱에서 드론 사진을 정렬하고 ODX로 밀집 점군(LAZ)과 정사사진(GeoTIFF)을 생성한다. 결과를 회전·확대해 확인하고 원래 해상도로 내보낼 수 있다. 한글·공백 경로를 고려해 만들었으며 Windows 실기 검증은 남아 있다.
+
+## 관로 공제와 보완측량 검토
+
+명령행에서 다음 두 합성 예제를 실행할 수 있습니다. 매번 새 폴더에 결과를 만듭니다.
+
+```powershell
+python -m kpg design-pipe --project examples/design/pipe.json --output "관로 검산"
+python -m kpg design-coverage --project examples/design/coverage.json --output "지형 피복"
+```
+
+- [관로 공제](docs/pipe_math.md)는 단면 점유 면적과 관별 실연장을 따로 계산합니다. 예제의 두 계산값은 모두 24.036505 ㎥입니다. 실제 공제 방식과 근거가 없으면 선택 결과를 비웁니다. `pipe.xlsx`에서 원표 차이와 [재료별 터파기 중첩 및 토량환산](docs/material_balance.md)을 확인하세요.
+- [지형 피복](docs/design_coverage.md)은 중심 표고와 각 공종에 필요한 횡단 폭을 따로 확인합니다. `coverage.png`와 `survey.csv`에서 보완할 위치와 사유를 확인하세요. 예제는 독립점이 부족한 구간 등을 포함하므로 검토가 필요하다는 종료 코드 3을 반환합니다.
+
+[관로·지형 회귀검사](docs/design_regression.md)는 계산과 보류 사유가 재현되는지 확인합니다. 실제 측량 정확도와 원표의 적정성은 별도로 검토해야 합니다.
 
 ## 측점 대응과 기존 포장 철거 검산
 

@@ -4,7 +4,7 @@
 
 ## 처음 실행
 
-1. KPG-0.46.2-Windows-x64.zip을 직접 받은 경우 2단계로 이동한다. GitHub Actions에서 원하는 커밋의 **Windows portable** 실행이 성공했는지 확인하고 **KPG-Windows-x64** 아티팩트를 받는다. GitHub가 한 번 더 압축하므로 안쪽의 `KPG-Windows-x64.zip`까지 풀어야 한다. Actions 마지막 검사 단계에서 표시한 SHA-256은 안쪽 ZIP 기준이다.
+1. KPG-0.46.3-Windows-x64.zip을 직접 받은 경우 2단계로 이동한다. GitHub Actions에서 원하는 커밋의 **Windows portable** 실행이 성공했는지 확인하고 **KPG-Windows-x64** 아티팩트를 받는다. GitHub가 한 번 더 압축하므로 안쪽의 `KPG-Windows-x64.zip`까지 풀어야 한다. Actions 마지막 검사 단계에서 표시한 SHA-256은 안쪽 ZIP 기준이다.
 2. 폴더 전체를 짧은 로컬 경로에 푼다. 예를 들어 `C:\KPG` 아래에 `KPG.cmd`, `KPG-CLI.cmd`, `runtime` 폴더가 나란히 있어야 한다. 압축 탐색기 안에서 바로 실행하거나 실행 파일만 꺼내면 시작할 수 없다.
 3. **KPG.cmd**를 두 번 클릭하면 주 화면이 열린다. 프로젝트 파일을 이 실행 파일로 끌어다 놓아도 된다. 오류가 나면 콘솔 창에 표시된 내용을 확인한다.
 4. 명령행에서는 기존 문서의 `python -m kpg` 부분을 `.\KPG-CLI.cmd`로 바꾼다. 상대 경로는 명령을 실행한 폴더 기준이다.
@@ -21,6 +21,13 @@
 .\KPG-CLI.cmd design-alignment --project examples\design\alignment.json --output "..\설계 결과"
 .\KPG-CLI.cmd design-hatch --output "..\설계 결과"
 .\KPG.cmd "D:\실습 자료\점군과 정사사진.kpg"
+```
+
+**관로 및 지형 검산**은 아래 명령으로 실행한다. 관로 예제의 pipe.xlsx에서 공제 후 24.036505㎥와 재료별 수급을 확인한다. 지형 예제는 검토할 자료를 포함하므로 종료 코드 3을 반환한다. coverage.png에서 노면 피복이 최대변 4 m에서 0/3, 5 m에서 3/3으로 바뀌는지 보고 survey.csv의 보완 위치를 확인한다.
+
+```powershell
+.\KPG-CLI.cmd design-pipe --project examples\design\pipe.json --output "..\관로 검산"
+.\KPG-CLI.cmd design-coverage --project examples\design\coverage.json --output "..\지형 피복"
 ```
 
 **측점·철거 검산**은 명령행에서 실행한다. 아래 합성 예제는 관통부를 포함해 종료 코드 3과 확인 기록이 생긴다. comparison.xlsx에서 폐기물 12㎥, 절토 공제 6㎥, 처리 방식별 성토 6㎥ 또는 0㎥를 대조한다.

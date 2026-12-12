@@ -1,0 +1,27 @@
+{
+  "format": "KPG-coverage/1",
+  "alignment_id": "합성 횡단선",
+  "horizontal_crs": "합성 평면 m",
+  "vertical_datum": "합성 표고 m",
+  "text_verified": true,
+  "points": "coverage_points.csv",
+  "max_edges_m": [4, 5],
+  "max_slope_deg": 60,
+  "stations": [
+    {
+      "station_id": "A", "station_m": 0, "e_m": 1, "n_m": 0, "right_e": 0, "right_n": -1,
+      "surface": "포장", "widths": {"노면": [-2, 2], "배수로": [-6, 3]},
+      "checks": [{"offset_m": 0, "z_m": 19.98, "role": "independent"}]
+    },
+    {
+      "station_id": "B", "station_m": 2, "e_m": 3, "n_m": 0, "right_e": 0, "right_n": -1,
+      "surface": "나지", "widths": {"노면": [-2, 2]},
+      "checks": [{"offset_m": 0, "z_m": 20.01, "role": "survey"}]
+    },
+    {
+      "station_id": "C", "station_m": 4, "e_m": 5, "n_m": 0, "right_e": 0, "right_n": -1,
+      "surface": "초지", "widths": {"노면": [-2, 2], "배수로": [-4, 5]},
+      "checks": [{"offset_m": 0, "z_m": 19.97, "role": "reference"}]
+    }
+  ]
+}
