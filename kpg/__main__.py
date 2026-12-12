@@ -20,9 +20,16 @@ from .verify_ab import verify_ab
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="python -m kpg", description="관보 사진측량 A/B 비교시험 입력 도구")
+    parser = argparse.ArgumentParser(prog="python -m kpg", description="관보 드론 사진측량과 점군 비교시험")
     parser.add_argument("--version", action="version", version=__version__)
     commands = parser.add_subparsers(dest="command", required=True)
+    process_cmd = commands.add_parser("process", help="ODX 사진 정렬, 점군과 정사사진 생성 (Docker)")
+    source = process_cmd.add_mutually_exclusive_group(required=True)
+    source.add_argument("--photos", type=Path, help="예비 처리할 JPG 폴더 (현장 비교용으로 사용 불가)")
+    source.add_argument("--verified", type=Path, help="verify-ab 실행 폴더 (비교시험)")
+    process_cmd.add_argument("--side", choices=("A", "B"), help="비교시험 A 또는 B")
+    process_cmd.add_argument("--quality", choices=("medium", "high"), default="high", help="점군 품질 (기본 high)")
+    process_cmd.add_argument("--output", type=Path, required=True, help="입력과 분리한 상위 출력 폴더")
     for name in ("inspect-photos", "make-gcp", "make-geo", "verify-ab", "odx-report", "cross-sections", "compare-sections"):
         cmd = commands.add_parser(name)
         cmd.add_argument("--config", type=Path, required=True, help="현장 설정 YAML 파일")
@@ -50,6 +57,22 @@ def main(argv=None):
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="backslashreplace")
+    if args.command == "process":
+        from .engine import process, verified_photos
+
+        if bool(args.verified) != bool(args.side):
+            process_cmd.error("--verified와 --side는 함께 지정하세요")
+        try:
+            photos = args.photos or verified_photos(args.verified, args.side)
+            project = process(photos, args.output, verified=args.verified, side=args.side, quality=args.quality)
+            print(f"완료: {project}")
+            return 0
+        except (OSError, ValueError, ImportError) as exc:
+            print(f"오류: {exc}", file=sys.stderr)
+            return 1
+        except KeyboardInterrupt:
+            print("사진측량을 중단했습니다", file=sys.stderr)
+            return 130
     for key in ("selection", "processing_dir", "a", "b", "gcp_run", "project", "verified", "pair"):
         value = getattr(args, key, None)
         setattr(args, key, value.resolve() if value is not None else None)

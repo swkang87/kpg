@@ -34,7 +34,9 @@
 
 ## 4. 현재 상태
 
-- KPG 0.1.0: `inspect-photos`, `make-gcp`, `make-geo`, `verify-ab`, `odx-report`, `cross-sections`, `compare-sections` 일곱 명령이 구현돼 있다.
+- KPG 개발판은 `inspect-photos`, `make-gcp`, `make-geo`, `verify-ab`, `process`, `odx-report`, `cross-sections`, `compare-sections` 여덟 명령과 한국어 데스크톱을 제공한다.
+- **데스크톱**(2026-12-12)은 `KPG.cmd` 또는 `python -m kpg.desktop`으로 시작한다. 사진 위치로만 예비 처리하거나, 현장 YAML에서 `prepare.py`로 A/B 사본·검증 기록을 만든 뒤 한 조건씩 처리한다. 기존 마킹은 사진 위에 표시만 한다. `engine.py`는 Docker로 ODX 3.8.7을 실행하고 정렬·점군·정사사진을 검사한다. `workspace.py`는 완료된 `process.json`이나 단독 LAS/LAZ·GeoTIFF를 연다. 원본 전체를 내보내며 화면만 최대 45만 점과 긴 변 4,096픽셀로 제한한다.
+- **실행 검증**(2026-12-12, Linux)에서 M4E 원본 4장이 모두 정렬됐다. 사진 위치만 쓴 예비 처리는 307,480점, 고품질 A는 1,203,270점, B는 1,228,349점이며 두 조건의 `odx-report --verified … --pair …`가 통과했다. 점군·정사사진의 좌표계는 모두 EPSG:32652였다. 역산한 모의 기준점·검사점 각 6점과 마킹 39개를 썼으므로 정확도 근거로 쓰지 않는다. SMRF 지면 분류는 완료됐고 OpenPointClass 추가 분류는 모델 다운로드 중 인증서 오류로 실패했다. 화면에 경고를 표시한다.
 - `cross-sections`(4단계 1차): 중심선 CSV + 측점 간격 + 좌우 폭으로 점군에서 횡단 지반선을 뽑아 DXF(R12)·CSV로 낸다. 실제 ODX 점군(M4E 4장)으로 읽기·좌표 변환·분류 선택까지 통과했다(9절). 실측 대조는 합성 점군으로만 시험했다. ZWCAD 열기 확인, 실제 점군 조정이 남았다.
 - **도면의 선으로 종단·횡단 만들기**(2026-12-05, 실장 요청: "PIX4D 처리 후 DXF로 선을 넣어 주면 점군에서 종횡단을 만들 수 있나"): `cross-sections`가 중심선을 DXF로도 받는다(`centerline.file: *.dxf`, `centerline.layer`). 따로 만든 명령은 없다.
   - `kpg/centerline.py`: DXF의 LINE·ARC·LWPOLYLINE·POLYLINE·SPLINE을 끝점끼리(5 mm) 이어 하나의 선으로 만든다. 호는 벌어짐 1 mm·각 0.1도 이하로 나눈다. 갈림길·끊김·닫힌 고리·호뿐인 선은 멈춘다. 방향은 파일에 먼저 나온 조각을 따른다(`centerline.reverse`). `centerline.section_layer`의 직선은 횡단선으로 읽어 위치·방향·좌우 폭을 그린 대로 쓴다. 측점은 `"No.36+13.4"` 표기도 받는다(`station_value`).
@@ -51,7 +53,7 @@
 - 2026-12-04 `odx-report` 독립 검토 결함 7건을 고쳤다. 계산식(좌표 변환, 편향 환산, 부호)은 맞았고, 고친 것은 **무효인 처리를 통과시키던 빈틈**이다: (1) B인데 편향이 추정되지 않은 처리(`bias_missing`, B의 `gps_offset`은 오류), (2) ODX가 프로젝트 폴더 밖의 GCP·geo를 읽은 처리(`input_path`)와 `gcp_list.txt`와 값이 다른 점(좌표·픽셀까지 대조), (3) 이전 결과물 재사용(`outputs_reused`, 문구는 `REUSED`), (4) 무효인 짝(`pair_invalid`: 짝에도 같은 검사를 `Quiet`로 돌린다), (5) 나뉜 재구성·빠진 사진은 오류(`odx.max_lost_photos`로만 받아들임), (6) 구조가 다른 결과 파일은 추적 오류 대신 `odx_format`(`tolerant`), `log.json`을 못 읽으면 A/B를 짐작하지 않음, (7) 검사 보강. 검사를 고칠 때는 변형 검사(코드를 한 줄씩 망가뜨려 검사가 잡는지 확인)로 81가지를 모두 잡는 것을 확인했다. 새 검사를 넣을 때도 그 검사를 지우면 실패하는 시험을 함께 넣는다.
 - WebODM/NodeODM은 GCP 파일을 `--gcp <작업폴더>/gcp/…` 경로로 넘기므로 지금의 `input_path` 검사에 걸린다. 사무실에서 WebODM 화면으로 실행하기로 하면(실장 답 대기) 그 구조를 받아들이도록 고친다.
 - 연습용 자료: `examples/make_demo.py`가 합성 점군 2개(현장 좌표계, UTM+분류)·중심선·실측 CSV·설정을 만든다. 그 결과 DXF가 `examples/demo_output/`에 있다(ZWCAD 열기 확인용).
-- `python -m pytest -q` 결과: 294개 통과(실제 M4E 원본 검사 1개 포함, 2026-12-05). 2026-12-04부터 GitHub Actions(`.github/workflows/tests.yml`)가 올릴 때마다 **Windows**와 Linux에서 검사와 연습용 자료 절차를 돌린다. 결과는 `gh api repos/swkang87/kpg/actions/runs`로 본다.
+- `requirements-desktop.txt` 설치 후 `python -m pytest -q`로 Linux에서 351개가 통과했다(2026-12-12, 기존 294개에 합성 검사 57개 추가). 원본 사진 4장이 없는 배포본에서는 원본 검사 1개를 건너뛴다. GitHub Actions(`.github/workflows/tests.yml`)에 Windows·Linux의 데스크톱 검사와 연습용 자료 절차를 설정했다. 이번 개발판의 Windows 확인은 아직이다.
 - LAS에 기록된 좌표계는 글자가 아니라 좌표로 견준다(`sections.plane_gap`). LAS의 WKT1 표기에는 축 순서가 없어, 글자로 견주면 같은 EPSG:5187 점군(PIX4D가 낼 형식)을 다르다며 멈췄다(2026-12-04 수정).
 - 큰 점군: 1억 점 LAZ를 47초, 메모리 0.5 GB로 처리한다(조각 읽기).
 - 작업 브랜치: `phase1-review-fixes`. 5절 필수·권장 항목(1~7) 모두 완료(2026-12-04). 남은 것은 실제 자료 검증과 ODX 단계. 재현 검사 파일 `tests/test_probe_review.py`는 모두 정식 검사로 옮기고 지웠다.
@@ -145,5 +147,5 @@
   2. 한글 Windows에 설치하고 README의 연습용 자료 절차 실행.
   3. PIX4Dmatic 2.3.0에서 `Export marks`와 점군(LAS/LAZ)을 한 번 내보내기.
   4. 자료: M4E 원본 JPG 전체, GCP·검사점이 구분된 측량표, 지오이드 모델과 기준점 h·H, 실측 횡단 CSV, 실제 좌표의 중심선 DXF.
-- **실장이 정할 것**: 사무실 ODX를 Docker 명령으로 돌릴지 WebODM 화면으로 돌릴지(WebODM이면 4절의 `input_path` 검사를 고친다), 저장소를 비공개로 바꿀지.
+- **실장이 정할 것**: 사무실 ODX를 Docker 명령으로 돌릴지 WebODM 화면으로 돌릴지(WebODM이면 4절의 `input_path` 검사를 고친다), 저장소를 비공개로 바꿀지. 개발판은 우선 Docker로 연결했다. 사무실 한글 Windows에서 `KPG.cmd` 설치와 실행, Docker 폴더 공유, 실제 처리·중단·결과 다시 열기와 내보내기를 확인한다.
 - **저장소에 없는 것**: 받은 설계 도면 3장(실장 보관), 받은 선형으로 한 시험 결과, 변형 검사 스크립트(임시 폴더에서 돌렸다. 방법은 4절: 코드를 한 줄씩 망가뜨린 사본에서 검사가 실패하는지 본다).

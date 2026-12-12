@@ -1,4 +1,46 @@
-# 관보 드론 사진측량 비교시험 입력 도구
+# KPG 관보 드론 사진측량
+
+KPG 데스크톱에서 드론 사진을 정렬하고 ODX로 밀집 점군(LAZ)과 정사사진(GeoTIFF)을 생성한다. 결과를 회전·확대해 확인하고 원래 해상도로 내보낼 수 있다. 한글·공백 경로를 고려해 만들었으며 Windows 실기 검증은 남아 있다.
+
+## Windows에서 시작하기
+
+1. Python 3.11 이상(64비트, 3.11 또는 3.13 권장)을 설치한다. 사진측량까지 실행할 PC에서는 Docker Desktop을 설치하고 Linux 컨테이너 모드로 시작한다.
+2. ZIP을 쓰기 가능한 폴더에 풀고 **KPG.cmd**를 더블클릭한다. 처음에는 전용 `.venv`를 만들고 필요한 패키지를 설치하므로 인터넷이 필요하다. 이후에는 설치된 의존성을 먼저 확인한다. 사진·기존 결과를 보는 데는 Python 환경만 필요하다.
+3. **사진 폴더**를 누르거나 폴더 하나를 창에 끌어 놓는다. 선택한 폴더 바로 아래에 겹쳐 찍은 JPG/JPEG 3장 이상이 있어야 처리할 수 있다. M4E의 MPO 형식 JPG를 지원한다. 사진마다 XMP 또는 EXIF에서 같은 출처의 위도·경도를 읽을 수 있어야 한다. 사진명 안에는 공백을 넣지 않는다.
+4. 왼쪽에서 원본과 RTK 상태를 확인한다. **점군 품질**을 정하고 **처리 시작**을 누른 뒤 원본과 분리된 결과 폴더를 고른다. 예비 처리에는 사진의 위치만 사용한다. 현장 정확도 비교에는 아래의 기준점 절차를 쓴다.
+5. 첫 처리 때 Docker가 ODX 3.8.7 이미지를 내려받는다. 오른쪽에서 실제 시작된 단계, 아래 **처리 로그**에서 세부 진행 상황을 확인한다. 처리 중단 시 복사 중인 파일이나 현재 검증이 끝날 때까지 잠시 걸릴 수 있다. 새 실행에는 항상 새 폴더가 생긴다.
+6. 완료 후 **3D 점군**과 **정사사진**을 전환한다. 점군은 왼쪽 끌기로 회전, 오른쪽 끌기로 이동하며 **높이**를 누르면 색이 높이에 따라 바뀐다. 휠로 확대하고 두 번 클릭하거나 F를 누르면 전체를 본다. 숫자 1·2·3은 사진·점군·정사사진, Ctrl+L은 로그, F1은 도움말이다.
+7. **점군 내보내기** 또는 **정사사진 내보내기**에서 새 파일 이름을 지정한다. 기존 파일과 같은 이름은 거부한다. 다음에 **결과 열기**로 실행 폴더의 `process.json`을 선택하면 사진, 점군, 정사사진을 함께 다시 연다. 단독 LAS/LAZ, 위치 정보가 있는 8·16비트 RGB GeoTIFF도 직접 열 수 있다.
+
+점군은 최대 45만 점, 정사사진은 긴 변 최대 4,096픽셀로 표시한다. 점군의 첫 화면은 멀리 떨어진 이상점의 영향을 줄인다. 전체 보기를 누르면 모든 표본이 들어온다. 내보내기는 원본 파일 전체를 복사하며 좌표 변환이나 재압축을 하지 않는다. 지면 분류는 SMRF를 쓴다. 건물·식생·차량 추가 분류 모델을 받을 수 없으면 처리 로그에 경고가 남는다.
+
+## 현장 기준점과 기존 마킹으로 처리하기
+
+1. `examples/config.example.yaml`을 복사하고 원본 사진, 측량표, PIX4Dmatic Export marks, 지오이드·높이 근거, RTK 정책을 채운다. 설정 방법은 아래 각 절에 있다. 현장 자료와 산출물은 공개 저장소 밖에서 관리한다.
+2. **파일 > 현장 설정으로 비교시험 준비**에서 YAML을 열고 A/B 사본을 보관할 전용 폴더를 선택한다. 예를 들어 원본은 `D:\현장\사진`, YAML의 `project.output_dir`은 `D:\현장\검증`, 사본은 `D:\현장\입력`, ODX 처리 결과는 `D:\현장\처리`로 지정한다. 프로젝트마다 선정 사진의 사본이 생기므로 여유 공간을 확인한다.
+3. KPG가 사진을 선별하고, 사본을 원본과 대조해 `geo.txt`와 `gcp_list.txt`를 만든다. 두 프로젝트에 같은 입력을 넣어 `verify-ab`로 검증한다. 경고를 로그에서 확인하고 A 또는 B를 선택한다. 사진의 민트색 표시는 기준점, 주황색은 검사점이다. **마킹**으로 표시를 켜고 끈다. 원본 픽셀 검수용 PNG는 `make-gcp` 실행 폴더의 `preview`에 있다. 직접 마킹 편집은 첫 현장 비교 후 결정한다.
+4. **처리 시작**으로 한 조건을 처리한다. 다른 조건은 **파일 > 검증된 비교시험 열기**에서 같은 `verify-ab` 실행 폴더의 `ab_manifest.json`을 선택한다. 수동으로 준비한 경우에도 `--selection`과 `--gcp-run`을 모두 사용한 검증 기록이 필요하다. 두 프로젝트와 선정·마킹 검증 기록의 원래 경로를 유지한다.
+5. 완료된 두 실행 폴더를 아래의 `odx-report --verified ... --pair ...`에 전달해 수치와 조건을 비교한다. 이어서 `cross-sections`, `compare-sections`에 각 점군을 사용한다. 처리 성공은 파일 생성과 기본 검증을 뜻하며 측량 정확도는 독립 검사점과 실측 횡단으로 판단한다.
+
+### PowerShell에서 같은 처리 실행
+
+프로젝트 루트의 활성 Python 환경에서 실행한다. `KPG.cmd`로 설치했다면 아래 `python` 대신 `.\.venv\Scripts\python.exe`를 써도 된다.
+
+```powershell
+python -m pip install -r requirements-desktop.txt
+python -m kpg.desktop
+python -m kpg process --photos "D:\현장\사진" --quality medium --output "D:\현장\예비"
+$verified = "D:\현장\검증\verify-ab\이번실행폴더"
+python -m kpg process --verified $verified --side A --output "D:\현장\처리"
+python -m kpg process --verified $verified --side B --output "D:\현장\처리"
+```
+
+예비 처리의 기본 품질은 `high`이며 `medium`도 선택할 수 있다. A/B는 `high`로 고정한다. 모든 처리에서 지면 분류를 켜고, 별도 3D 메시 내보내기는 `--skip-3dmodel`로 생략한다. 밀집 점군과 정사사진용 2.5D 표면을 생성한다. 동시 처리 수는 4다. 실행별 폴더에 입력 사본과 `process.log`, 처리 상태·조건·시간을 담은 `process.json`이 남는다. 한 묶음으로 정렬된 사진 수, LAZ 점 수, GeoTIFF 데이터, 두 좌표계 일치를 검사한다. 실패·중단된 폴더를 재사용하지 않는다. 주요 결과는 다음 두 파일이다.
+
+- `odm_georeferencing/odm_georeferenced_model.laz`
+- `odm_orthophoto/odm_orthophoto.tif`
+
+## 비교시험 입력 명령
 
 KPG 0.1.0은 DJI Matrice 4E 원본 JPG, PIX4Dmatic에서 내보낸 픽셀 마킹, 현장 측량좌표표로 ODX 비교시험 입력을 만든다. A와 B에는 같은 사진, 마킹, GCP, 검사점, 사진 위치 파일을 공급한다. 번들조정에서 사진 GPS 위치 제약을 사용하는 조건만 바꾼다.
 
@@ -8,7 +50,7 @@ KPG 0.1.0은 DJI Matrice 4E 원본 JPG, PIX4Dmatic에서 내보낸 픽셀 마킹
 | `make-gcp` | `gcp_list.txt`, `gcp_check.csv`, `point_name_map.csv`, `gcp_manifest.json` | 측량점과 마킹 결합, 검사점 분리, 남은 관측 수 확인, 입력 해시 기록 |
 | `make-geo` | `geo.txt`, `geo_detail.csv`, `selected_photos.txt`, `excluded_photos.txt`, `selection.json` | 현장 높이 기준과 RTK 정책을 적용한 사진 위치 및 공통 처리 목록 생성 |
 
-## 설치와 첫 실행
+## 입력 명령만 설치하고 실행하기
 
 Windows 10/11에서 ZIP을 풀고 `README.md`가 있는 폴더에서 PowerShell을 연다. Python 3.11 이상을 사용한다. 아래 예시는 3.11 기준이다.
 
@@ -25,7 +67,7 @@ $cfg = Join-Path $kpgRoot "현장 설정.yaml"
 
 **주의**: KPG는 설치형 패키지가 아니다. `python -m kpg`는 현재 폴더 또는 `PYTHONPATH`에 배포 폴더가 있어야 동작한다. 위 블록은 반드시 **배포 폴더(README.md가 있는 폴더)에서** 실행하고, 이후 다른 폴더로 이동해도 같은 PowerShell 창에서는 `$py`, `$cfg`, `$env:PYTHONPATH`가 절대 경로로 남아 있어 동작한다. 새 PowerShell 창을 열면 배포 폴더에서 `$kpgRoot`, `$py`, `$env:PYTHONPATH`, `$cfg` 네 줄을 다시 실행한다.
 
-실행 의존성은 Pillow, pyproj, PyYAML이고, 횡단 기능(`cross-sections`)에는 numpy와 laspy(LAZ 읽기용 lazrs 포함), ezdxf(중심선 DXF 읽기와 종단면도·횡단면도 양식 쓰기)가 더 필요하다. pytest는 테스트에만 사용한다. 실행에는 인터넷이나 외부 메타데이터 프로그램이 필요하지 않다. 폐쇄망에서는 같은 운영체제·Python 버전용 wheel을 준비하고 `pip install --no-index --find-links <wheel폴더> -r requirements.txt`로 설치한다. 구형 PowerShell에서 출력을 파일로 리디렉션할 때는 `$env:PYTHONUTF8 = "1"`로 Python 표준 출력 인코딩도 지정할 수 있다.
+실행 의존성은 Pillow, pyproj, PyYAML이고, 횡단 기능(`cross-sections`)에는 numpy와 laspy(LAZ 읽기용 lazrs 포함), ezdxf(중심선 DXF 읽기와 종단면도·횡단면도 양식 쓰기)가 더 필요하다. pytest는 테스트에만 사용한다. 입력 명령은 설치 후 인터넷이나 외부 메타데이터 프로그램 없이 동작한다. 데스크톱과 `process`는 위의 `requirements-desktop.txt`를 사용한다. 폐쇄망에서는 같은 운영체제·Python 버전용 wheel을 준비하고 `pip install --no-index --find-links <wheel폴더> -r requirements.txt`로 설치한다. 구형 PowerShell에서 출력을 파일로 리디렉션할 때는 `$env:PYTHONUTF8 = "1"`로 Python 표준 출력 인코딩도 지정할 수 있다.
 
 **사진만 먼저 점검**하려면 YAML에 아래 두 경로만 있으면 된다. 산출물 전용 폴더는 원본·설정·처리용 사진 폴더와 겹치지 않게 놓는다. YAML의 상대 경로는 설정 파일 위치 기준이고 명령행 경로는 현재 폴더 기준이다.
 
@@ -385,13 +427,29 @@ $runs = Get-ChildItem "$demo\결과\cross-sections" | Sort-Object Name
 
 ## 검증 결과와 현장 인계
 
+### 데스크톱과 사진측량 검증 (2026-12-12)
+
+`requirements-desktop.txt` 설치 후 Linux, Python 3.12.14에서 `QT_QPA_PLATFORM=offscreen python -m pytest -q`로 351개가 통과했다. 실제 사진이 없는 소스 ZIP에서는 원본 확인 1개를 건너뛴다. 추가한 57개는 임시 폴더의 합성 자료를 사용한다. 테스트에서는 Docker 실행을 대체하며 실제 처리는 별도로 확인했다.
+
+ODX 3.8.7로 M4E 원본 4장을 처리했다. 세 번 모두 네 장이 하나의 묶음으로 정렬됐다. 좌표계는 EPSG:32652, 정사사진 픽셀 크기는 약 5 cm다. 픽셀 크기로 현장 위치 정확도를 판단할 수 없다.
+
+| 구분 | 점군 품질 | LAZ 점 수 | 정사사진 크기 |
+|---|---|---:|---:|
+| 사진 위치만 사용 | medium | 307,480 | 1,265 × 1,283 |
+| A 기준점 | high | 1,203,270 | 1,298 × 1,283 |
+| B 기준점 + 사진 위치 제약 | high | 1,228,349 | 1,266 × 1,298 |
+
+데스크톱에서 예비 처리를 실행한 뒤 내보낸 두 파일과 처리 원본의 SHA-256이 일치했다. A/B는 첫 정렬 결과로 역산한 모의 기준점 6개·검사점 6개·마킹 39개를 사용했다. 양쪽의 검증 기록과 짝 시험을 `odx-report`로 대조했다. SMRF 지면 분류는 완료됐고 건물·식생·차량 모델은 다운로드 중 인증서 오류가 발생해 적용되지 않았다. 실제 측량표와 독립 검사점, 현장 지오이드, PIX4Dmatic 내보내기 자료로 검증해야 한다.
+
+### 기존 명령 검증 (2026-12-05)
+
 **실행 결과**는 Linux x86_64, Python 3.13.18, pytest 9.1.1에서 `294 passed`다(2026-12-05). 올릴 때마다 GitHub Actions가 Windows와 Linux, Python 3.11과 3.13에서 같은 검사와 아래 "연습용 자료" 절차를 돌린다(`.github/workflows/tests.yml`). 1억 점 LAZ(677 MB, 횡단 51개)는 Linux 4코어에서 47초, 메모리 0.5 GB로 처리됐다. 이 실행에서 사용한 버전은 Pillow 13.0.0, pyproj 3.8.0(PROJ 9.8.1), PyYAML 6.0.3, numpy 2.5.3, laspy 2.7.0, ezdxf 1.4.5다.
 
 **Linux 합성 검증**에는 실제 JPEG에 삽입한 APP1 XMP와 EXIF GPS, 한글·공백 경로에서의 세 CLI, CP949·BOM, 독립 점 좌표와 축 반전, 점 충돌·제외 후 마킹 소실, 원본 해시, 로컬 텍스트·GTX·GeoTIFF, 두 RTK 정책과 실패 재실행을 포함한다. 테스트는 임시 폴더에 자료를 만들고 오프라인에서 실행한다. ODX 파서의 9열 계약은 작성한 파일을 독립적으로 분해해 자세 결측, 0.02/0.03 m 정확도, 역투영 위치·높이를 확인한다.
 
 EPSG:5187 투영 원점은 경도 129°, 위도 38°에서 E 200000, N 600000 m이다. 부산 PUSN은 국토지리정보원 고시 제2008-259호 첨부 12번의 위도 35°14′02.1759″, 경도 129°04′29.4402″를 사용했다. 같은 표의 가산 전 Y +6812.916, X −306948.860 m에 2010 동부원점의 E +200000, N +600000 m를 더한 기대값은 E 206812.916, N 293051.140 m이다. 각 축 0.001 m 허용차는 고정된 수치 회귀 기준이다. 현장 정확도는 현장 독립 기준점으로 평가한다. [국토지리정보원 고시 첨부 공지](https://www.jeonbuk.go.kr/board/view.jeonbuk?boardId=BBS_0000114&dataSid=13123&menuCd=DOM_000000102001003000) · [동부원점 가산수치](https://www.law.go.kr/LSW/flDownload.do?bylClsCd=110201&flSeq=160125933&gubun=)
 
-**실제 Windows 10/11 확인**은 인계 항목이다. 한글과 공백이 있는 경로에 압축을 풀고 위 설치·pytest·세 CLI·공통 목록 전달 절차를 실행한다. PowerShell에서 원본 파일명, CP949 머리글, UTF-8 로그, 미리보기 폴더, 실제 사용하는 로컬 격자 경로를 확인한다. ODX 설치판의 TXT 읽기 환경이 UTF-8인지 한글 사진명으로 대조한다.
+**실제 Windows 10/11 확인**은 인계 항목이다. 한글과 공백이 있는 경로에 압축을 풀고 KPG.cmd 실행, Docker 폴더 공유, 처리 시작과 중단, 결과 열기와 내보내기를 확인한다. 위 설치·pytest·세 CLI·공통 목록 전달 절차도 실행한다. PowerShell에서 원본 파일명, CP949 머리글, UTF-8 로그, 미리보기 폴더, 실제 사용하는 로컬 격자 경로를 확인한다. ODX 설치판의 TXT 읽기 환경이 UTF-8인지 한글 사진명으로 대조한다.
 
 **가정한 것과 확인이 필요한 것**
 
@@ -403,4 +461,4 @@ EPSG:5187 투영 원점은 경도 129°, 위도 38°에서 E 200000, N 600000 m�
 | DJI 태그 | DJI 네임스페이스의 표준 APP1 태그, 위경도만 EXIF 대체 | 같은 과업의 M4E 원본으로 태그명·AltitudeType·AbsoluteAltitude의 타원체고 근거·RTK Std 단위 대조 |
 | 지오이드 격자 | 확인된 위경도/N 텍스트 또는 PROJ 호환 로컬 GTX/GeoTIFF | 실제 배포 모델·버전·좌표 기준·행 방향·단위·부호·결측·경계와 독립 N, 현장 기준점 h−H 대조 |
 
-현장에서는 같은 과업의 JPG, PIX4Dmatic 마킹, 역할이 있는 측량표, 수직기준과 실제 격자, 설치 ODX 버전을 함께 사용한다. 원본 M4E 대조와 ODX 전체 처리는 이번 합성 검증 범위 밖에 있다. [PIX4Dmatic 마킹 내보내기](https://support.pix4d.com/hc/en-us/articles/360035474951) · [DJI Matrice 4 설명서](https://dl.djicdn.com/downloads/DJI_Matrice_4_Series/DJI_Matrice_4_Series_User_Manual_en.pdf#page=89) · [KNGeoid24 모델 설명](https://new.isgeoid.polimi.it/Geoid/Asia/Korea_SUD/korea_sud2024_g.html)
+현장에서는 같은 과업의 JPG, PIX4Dmatic 마킹, 역할이 있는 측량표, 수직기준과 실제 격자, 설치 ODX 버전을 함께 사용한다. 원본 4장으로 처리 절차를 확인했으며 전체 현장의 품질 검증은 남아 있다. [PIX4Dmatic 마킹 내보내기](https://support.pix4d.com/hc/en-us/articles/360035474951) · [DJI Matrice 4 설명서](https://dl.djicdn.com/downloads/DJI_Matrice_4_Series/DJI_Matrice_4_Series_User_Manual_en.pdf#page=89) · [KNGeoid24 모델 설명](https://new.isgeoid.polimi.it/Geoid/Asia/Korea_SUD/korea_sud2024_g.html)
