@@ -43,7 +43,7 @@ class Workspace:
         if path.is_file() and path.name == "process.json":
             path = path.parent
         if path.is_file() and path.name == "ab_manifest.json":
-            folder = engine.verified_photos(path.parent, side)
+            folder = engine.verified_photos(path.parent, side, preview=True)
             result = cls(folder, verified=path.parent, mode=side)
             result.photos = _read_photos(folder)
             result.marks = _read_marks(folder.parent)

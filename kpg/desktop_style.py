@@ -23,6 +23,7 @@ QLabel { background: transparent; }
 QLabel#title { font-size: 15px; font-weight: bold; }
 QLabel#brand { color: #f0f6f8; font-size: 21px; font-weight: 750; letter-spacing: 1px; }
 QLabel#hero { font-size: 24px; font-weight: bold; }
+QLabel#projectName { font-size: 15px; font-weight: 600; }
 QLabel#muted { color: #a1b3bf; font-size: 12px; }
 QLabel#value { font-size: 13px; font-weight: 600; }
 QLabel#accent { color: #65e1ce; font-size: 12px; font-weight: bold; }
@@ -46,6 +47,18 @@ QPushButton:disabled, QPushButton#primary:disabled, QComboBox:disabled {
 QPushButton#tool:disabled, QPushButton#tab:disabled { color: #76868f; background: transparent; }
 QMenu::item:disabled { color: #778894; }
 QComboBox QAbstractItemView { background: #283744; selection-background-color: #3d5565; }
+QSpinBox, QDoubleSpinBox {
+    padding: 6px 8px; min-height: 18px; background: #192229; border: 1px solid #42505a;
+    border-radius: 4px; selection-background-color: #26665c;
+}
+QSpinBox:disabled, QDoubleSpinBox:disabled { color: #9daeb9; }
+QListWidget#history, QListWidget#recent { border: none; background: transparent; outline: none; }
+QListWidget#history::item { height: 34px; padding: 1px 4px; border-radius: 4px; }
+QListWidget#recent::item { height: 42px; padding: 3px 14px; border-radius: 5px; background: #202d37; }
+QListWidget#history::item:selected, QListWidget#recent::item:selected {
+    background: #204a46; color: #82eed9;
+}
+QListWidget#history::item:hover:!selected, QListWidget#recent::item:hover:!selected { background: #2c3d47; }
 QListView#photos { border: none; background: transparent; outline: none; }
 QListView#photos::item { border-radius: 4px; padding: 5px 8px; font-size: 12px; }
 QListView#photos::item:selected { background: #224340; color: #8aedda; }

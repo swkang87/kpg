@@ -1,5 +1,6 @@
 """python -m kpg.desktop [사진 폴더, 프로젝트 또는 점군·정사사진 파일]"""
 import argparse
+from dataclasses import asdict
 from pathlib import Path
 import re
 import sys
@@ -7,17 +8,20 @@ from threading import Event
 
 from PySide6.QtCore import Qt, QThread, Signal, QUrl, QSize, QTimer
 from PySide6.QtGui import QDesktopServices, QKeySequence
-from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QInputDialog,
+from PySide6.QtWidgets import (QApplication, QComboBox, QDoubleSpinBox, QSpinBox, QFileDialog, QFrame, QHBoxLayout, QInputDialog,
                                QLabel, QListView, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar,
                                QPushButton, QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
 import qtawesome as qta
 
-from . import engine
+from . import __version__, engine
 from .cloud_view import CloudView
 from .desktop_style import ACCENT, apply_style
 from .imagery import ImageView, PhotoList, photo_preview
 from .prepare import prepare
-from .workspace import Workspace, export_file
+from .project import Options
+from .project_session import Session
+from .project_widgets import Banner, LinkList
+from .workspace import export_file
 
 
 MODES = {"raw": "사진 위치만 사용 · 예비 처리", "A": "A 시험 · 기준점",
@@ -56,7 +60,8 @@ def button(text, glyph, fn, name="", tooltip=""):
     item.setCursor(Qt.CursorShape.PointingHandCursor)
     if tooltip:
         item.setToolTip(tooltip)
-    item.clicked.connect(fn)
+    if fn is not None:
+        item.clicked.connect(fn)
     return item
 
 
@@ -94,8 +99,9 @@ class Job(QThread):
 
 
 class Window(QMainWindow):
-    def __init__(self):
+    def __init__(self, settings=None):
         super().__init__()
+        self.session = Session(self, settings)
         self.data = None
         self.job = None
         self.processing = False
@@ -103,8 +109,8 @@ class Window(QMainWindow):
         self.setAcceptDrops(True)
         self.setWindowTitle("KPG  |  관보 드론 사진측량")
         self.setWindowIcon(icon("layers-outline", ACCENT))
-        self.resize(1360, 840)
-        self.setMinimumSize(960, 660)
+        self.resize(1440, 880)
+        self.setMinimumSize(990, 660)
         root, layout = panel("main", margin=0, gap=0)
         self.setCentralWidget(root)
         layout.addWidget(self._header())
@@ -130,7 +136,7 @@ class Window(QMainWindow):
         layout.addWidget(self.progress)
         bottom, row = panel("bottom", horizontal=True, margin=4)
         row.setContentsMargins(14, 2, 10, 2)
-        self.status = label("사진 폴더 또는 결과 파일을 여세요", "muted")
+        self.status = label("프로젝트를 만들거나 사진 폴더와 결과 파일을 여세요", "muted")
         self.status.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         row.addWidget(self.status, 1)
         self.stop_prepare = button("입력 준비 중단", "stop", self.stop_job, "stop")
@@ -140,50 +146,213 @@ class Window(QMainWindow):
         row.addWidget(self.log_button)
         layout.addWidget(bottom)
         self._menus()
+        self.refresh_recent()
+        self.refresh_project()
+        for signal in (self.quality.currentIndexChanged, self.resolution.valueChanged,
+                       self.ground.currentIndexChanged, self.workers.valueChanged, self.marks.toggled,
+                       self.elevation.toggled, self.photo.view_changed, self.cloud.view_changed,
+                       self.ortho.view_changed):
+            signal.connect(self.session.changed)
+        self._enable_controls()
+
+
+    def read_options(self):
+        return Options(self.quality.currentData(), self.ground.currentData(),
+                       self.resolution.value(), self.workers.value())
+
+    def set_options(self, options):
+        self.quality.setCurrentIndex(self.quality.findData(options.quality))
+        self.ground.setCurrentIndex(0 if options.ground else 1)
+        self.workers.setValue(options.concurrency)
+        self.resolution.setValue(options.resolution)
+        if self.data and self.data.info:
+            ground = "사용" if options.ground else "사용 안 함"
+            self.run_settings.setText(
+                f"지면 분류 {ground}  ·  동시 처리 {options.concurrency}개\n"
+                f"요청 해상도 {options.resolution:g} cm/px")
+
+    def blank(self):
+        self.data = None
+        self.model.replace([])
+        self.cloud.set_cloud(None)
+        self.photo.display(None)
+        self.ortho.display(None)
+        self.console.clear()
+        self.console.hide()
+        self.log_button.setChecked(False)
+        self.pages.setCurrentIndex(0)
+        self.status.setText("사진 폴더 또는 결과 파일을 여세요")
+        self._enable_controls()
+
+    def refresh_recent(self):
+        self.a_recent.clear()
+        for path in self.session.recents:
+            self.a_recent.addAction(str(path).replace("&", "&&"),
+                                    lambda checked=False, p=path: self.session.open(p))
+        if not self.data and not self.session.current:
+            self.recent.clear()
+            for path in self.session.recents:
+                self.recent.add_link(icon("file-outline", ACCENT), f"{path.stem}      {path.parent}", path)
+            self.clear_recent.setVisible(bool(self.recent.count()))
+            self.home_empty.setVisible(not self.recent.count())
+            self.recent.setVisible(bool(self.recent.count()))
+        self.a_recent.setEnabled(self.job is None and bool(self.a_recent.actions()))
+
+    def _home_link(self, row):
+        if self.session.current:
+            self.session.select(row)
+        elif 0 <= row < len(self.session.recents):
+            self.session.open(self.session.recents[row])
+
+    def _selected_row(self):
+        index = (self.history if self.data else self.recent).currentRow()
+        return index if index >= 0 else self.session.project.index
+
+    def _relink_selected(self):
+        self.session.relink(self._selected_row())
+
+    def refresh_project(self):
+        current = self.session.current
+        doc = self.session.file
+        if doc:
+            name = doc.path.stem
+            self.title.setToolTip(str(doc.path))
+            if not self.session.dirty:
+                self.save_status.setText("저장됨")
+        else:
+            name = "임시 프로젝트" if current else "관보 드론 사진측량"
+            self.save_status.setText("저장 전" if current else "")
+            self.title.setToolTip("Ctrl+S로 프로젝트를 저장할 수 있습니다.")
+        self.title.setText(name)
+        self.setWindowTitle(f"{name}  |  KPG {__version__}")
+        self.link_heading.setText("프로젝트 자료" if current else "최근 프로젝트")
+        self.home_relink.setVisible(bool(current))
+        self.welcome.setText(doc.path.stem if doc else "사진측량 프로젝트")
+        self.hint.setText("저장된 자료를 선택하거나 이동한 폴더를 다시 연결하세요." if current else
+                          "사진 폴더 또는 기존 처리 결과를 추가하세요." if doc else
+                          "새 현장을 만들거나 저장한 작업을 이어서 진행하세요.")
+        self.home_new.setVisible(not doc)
+        self.home_import.setText("사진 폴더 추가" if doc else "사진 폴더 선택")
+        self.history.clear()
+        if not current:
+            self.refresh_recent()
+            return
+        items = self.history if self.data else self.recent
+        items.clear()
+        if not self.data:
+            self.clear_recent.hide()
+            self.home_empty.hide()
+            self.recent.show()
+        for i, entry in enumerate(self.session.project.entries):
+            glyph = {"photos": "folder-image", "verified": "crosshairs-gps", "external": "file-outline",
+                     "result": "cube-outline"}[entry.role]
+            items.add_link(icon(glyph, ACCENT if current is entry else "#a4b9c4"),
+                           f"{i + 1:02d}    {entry.title}", entry.path, entry.stamp)
+        items.setCurrentRow(self.session.project.index)
+        height = min(178, 42 * len(self.session.project.entries) + 8) if self.data and self.data.photos else 225
+        self.history.setFixedHeight(height)
         self._enable_controls()
 
     def _header(self):
-        widget, row = panel("header", horizontal=True)
-        row.setContentsMargins(16, 10, 14, 10)
+        widget, row = panel("header", horizontal=True, gap=5)
+        row.setContentsMargins(15, 9, 14, 9)
         logo = label()
-        logo.setPixmap(icon("layers-outline", ACCENT).pixmap(32, 32))
+        logo.setPixmap(icon("layers-outline", ACCENT).pixmap(31, 31))
         row.addWidget(logo)
         row.addWidget(label("KPG", "brand"))
-        row.addSpacing(10)
-        self.title = label("관보 드론 사진측량", "muted")
+        row.addSpacing(12)
+        self.new_button = button("", "file-plus-outline", self.session.new, "tool", "새 프로젝트  Ctrl+N")
+        self.project_button = button("", "folder-open-outline", self.session.choose, "tool", "프로젝트 열기  Ctrl+O")
+        self.save_button = button("", "content-save-outline", self.session.save, "tool", "프로젝트 저장  Ctrl+S")
+        for b in (self.new_button, self.project_button, self.save_button):
+            b.setAccessibleName(b.toolTip())
+            row.addWidget(b)
+        row.addSpacing(12)
+        self.title = label("", "projectName")
         self.title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.save_status = label("", "accent")
         row.addWidget(self.title, 1)
+        row.addWidget(self.save_status)
+        row.addSpacing(8)
         self.import_button = button("사진 폴더", "folder-plus-outline", self.choose_photos)
-        self.open_button = button("결과 열기", "folder-open-outline", self.choose_result)
+        self.open_button = button("결과 열기", "file-image-outline", self.choose_result)
         row.addWidget(self.import_button)
         row.addWidget(self.open_button)
         return widget
 
     def _home(self):
-        widget, layout = panel("home", gap=14)
-        layout.addStretch()
-        symbol = label()
-        symbol.setPixmap(icon("cube-scan", ACCENT).pixmap(72, 72))
-        center = Qt.AlignmentFlag.AlignHCenter
-        layout.addWidget(symbol, 0, center)
-        layout.addWidget(label("사진 폴더를 여기에 놓으세요", "hero"), 0, center)
-        layout.addWidget(label("위치 정보가 있는 드론 사진으로 3D 점군과 정사사진을 생성합니다."), 0, center)
-        layout.addSpacing(8)
-        self.home_import = button("사진 폴더 선택", "folder-open-outline", self.choose_photos, "primary")
-        self.home_import.setMinimumSize(180, 40)
-        layout.addWidget(self.home_import, 0, center)
+        widget, layout = panel("home", gap=0)
+        area, column = panel("landing", margin=14, gap=12)
+        area.setMaximumWidth(900)
+        area.setMinimumWidth(750)
+        banner = Banner()
+        banner.setFixedHeight(190)
+        welcome = QVBoxLayout(banner)
+        welcome.setContentsMargins(28, 21, 28, 21)
+        welcome.addWidget(label(f"KPG {__version__}    /    관보 드론 사진측량", "accent"))
+        self.welcome = label("사진측량 프로젝트", "hero")
+        self.welcome.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        welcome.addWidget(self.welcome)
+        self.hint = label("새 현장을 만들거나 저장한 작업을 이어서 진행하세요.")
+        welcome.addWidget(self.hint)
+        welcome.addSpacing(12)
+        actions = QHBoxLayout()
+        self.home_new = button("새 프로젝트", "plus", self.session.new, "primary")
+        self.home_open = button("프로젝트 열기", "folder-open-outline", self.session.choose)
+        self.home_import = button("사진 폴더 선택", "folder-plus-outline", self.choose_photos)
+        for b in (self.home_new, self.home_open, self.home_import):
+            b.setMinimumHeight(22)
+            actions.addWidget(b)
+        actions.addStretch()
+        welcome.addLayout(actions)
+        column.addWidget(banner)
+        links = QHBoxLayout()
         self.home_ab = button("현장 설정으로 비교시험 준비", "file-document-outline", self.choose_site, "tool")
-        layout.addWidget(self.home_ab, 0, center)
-        layout.addSpacing(16)
-        layout.addWidget(label("불러오기   JPG · JPEG     /     결과 열기   LAS · LAZ · GeoTIFF · process.json", "muted"), 0, center)
+        self.home_result = button("기존 결과 열기", "cube-scan", self.choose_result, "tool")
+        self.home_relink = button("선택한 자료 다시 연결", "link-variant", self._relink_selected, "tool")
+        links.addWidget(self.home_ab)
+        links.addWidget(self.home_result)
+        links.addWidget(self.home_relink)
+        links.addStretch()
+        column.addLayout(links)
+        column.addWidget(rule())
+        row = QHBoxLayout()
+        self.link_heading = label("최근 프로젝트", "title")
+        row.addWidget(self.link_heading)
+        row.addStretch()
+        self.clear_recent = button("목록 지우기", "close", self.session.clear_recent, "tool")
+        row.addWidget(self.clear_recent)
+        column.addLayout(row)
+        self.recent = LinkList("recent")
+        self.recent.setMinimumHeight(116)
+        self.recent.setMaximumHeight(218)
+        self.recent.selected.connect(self._home_link)
+        column.addWidget(self.recent)
+        self.home_empty = label("최근 프로젝트가 없습니다. 사진 폴더를 창에 놓아 시작할 수도 있습니다.", "muted")
+        self.home_empty.setMinimumHeight(58)
+        column.addWidget(self.home_empty)
+        column.addWidget(label("입력    JPG · JPEG      /      프로젝트    KPG      /      결과    LAS · LAZ · GeoTIFF · process.json", "muted"))
+        layout.addStretch()
+        layout.addWidget(area, 0, Qt.AlignmentFlag.AlignHCenter)
         layout.addStretch()
         return widget
 
     def _photo_panel(self):
         widget, layout = panel("left")
-        widget.setFixedWidth(228)
+        widget.setFixedWidth(232)
+        row = QHBoxLayout()
+        row.addWidget(label("프로젝트 자료", "title"))
+        row.addStretch()
+        self.link_button = button("", "link-variant", self._relink_selected, "tool", "선택한 자료 다시 연결")
+        row.addWidget(self.link_button)
+        layout.addLayout(row)
+        self.history = LinkList("history")
+        self.history.selected.connect(self.session.select)
+        layout.addWidget(self.history)
+        layout.addWidget(rule())
         head = QHBoxLayout()
-        head.addWidget(label("입력 사진", "title"))
+        self.photo_heading = label("입력 사진", "title")
+        head.addWidget(self.photo_heading)
         head.addStretch()
         self.count = label("", "accent")
         head.addWidget(self.count)
@@ -218,10 +387,11 @@ class Window(QMainWindow):
             self.tabs.append(tab)
             row.addWidget(tab)
         row.addStretch()
-        self.elevation = button("높이", "layers-outline", self._elevation, "tool", "높이에 따라 색상 표시")
+        self.elevation = button("높이", "layers-outline", None, "tool", "높이에 따라 색상 표시")
         self.elevation.setCheckable(True)
+        self.elevation.toggled.connect(self._elevation)
         self.top = button("", "axis-arrow", lambda: self.cloud.top_view(), "tool", "위에서 보기")
-        self.marks = button("마킹", "crosshairs-gps", lambda checked: self.photo.toggle_marks(checked), "tool",
+        self.marks = button("마킹", "crosshairs-gps", None, "tool",
                             "기준점과 검사점 위치 표시")
         self.marks.setCheckable(True)
         row.addWidget(self.marks)
@@ -233,6 +403,7 @@ class Window(QMainWindow):
         layout.addWidget(toolbar)
         self.view = QStackedWidget()
         self.photo = ImageView()
+        self.marks.toggled.connect(self.photo.toggle_marks)
         self.cloud = CloudView()
         self.ortho = ImageView()
         for view in (self.photo, self.cloud, self.ortho):
@@ -246,11 +417,11 @@ class Window(QMainWindow):
         return widget
 
     def _process_panel(self):
-        widget, layout = panel("right", margin=16, gap=12)
+        widget, layout = panel("right", margin=15, gap=10)
         scroll = QScrollArea()
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setWidgetResizable(True)
-        scroll.setFixedWidth(250)
+        scroll.setFixedWidth(260)
         scroll.setWidget(widget)
         self.panel_title = label("", "title")
         self.mode = label("", "value")
@@ -263,6 +434,29 @@ class Window(QMainWindow):
         self.quality.addItem("보통   (medium)", "medium")
         layout.addWidget(self.quality_label)
         layout.addWidget(self.quality)
+        self.options, fields = panel("options", margin=0, gap=7)
+        self.resolution = QDoubleSpinBox()
+        self.resolution.setRange(1, 50)
+        self.resolution.setDecimals(1)
+        self.resolution.setSuffix(" cm/px")
+        self.resolution.setToolTip("요청 해상도입니다. 실제 해상도는 촬영 조건에 따라 달라집니다.")
+        self.workers = QSpinBox()
+        self.workers.setRange(1, 8)
+        for editor in (self.resolution, self.workers):
+            editor.setButtonSymbols(QSpinBox.ButtonSymbols.PlusMinus)
+        self.workers.setToolTip("동시 처리 수가 많을수록 더 많은 메모리를 사용합니다.")
+        self.ground = QComboBox()
+        self.ground.addItem("사용", True)
+        self.ground.addItem("사용 안 함", False)
+        for title, editor in (("정사사진", self.resolution), ("지면 분류", self.ground), ("동시 처리 수", self.workers)):
+            field = QHBoxLayout()
+            field.addWidget(label(title, "muted"))
+            editor.setAccessibleName(title)
+            editor.setFixedWidth(120)
+            field.addWidget(editor)
+            fields.addLayout(field)
+        self.set_options(Options())
+        layout.addWidget(self.options)
         self.start = button("처리 시작", "play", self.select_output, "primary")
         self.start.setMinimumHeight(38)
         self.stop = button("처리 중단", "stop", self.stop_job, "stop")
@@ -291,6 +485,9 @@ class Window(QMainWindow):
             row.addWidget(value, 1)
             layout.addLayout(row)
             self.details.append((key, value))
+        self.run_settings = label("", "muted")
+        self.run_settings.setWordWrap(True)
+        layout.addWidget(self.run_settings)
         self.note = label("", "soon")
         self.note.setWordWrap(True)
         layout.addWidget(self.note)
@@ -304,13 +501,24 @@ class Window(QMainWindow):
 
     def _menus(self):
         files = self.menuBar().addMenu("파일(&F)")
-        self.a_photos = files.addAction("사진 폴더 열기...", QKeySequence("Ctrl+O"), self.choose_photos)
+        self.a_new = files.addAction("새 프로젝트...", QKeySequence("Ctrl+N"), self.session.new)
+        self.a_open = files.addAction("프로젝트 열기...", QKeySequence("Ctrl+O"), self.session.choose)
+        self.a_recent = files.addMenu("최근 프로젝트")
+        self.a_save = files.addAction("프로젝트 저장", QKeySequence("Ctrl+S"), self.session.save)
+        self.a_save_as = files.addAction("다른 이름으로 저장...", QKeySequence("Ctrl+Shift+S"),
+                                         lambda: self.session.save(copy=True))
+        self.a_close = files.addAction("프로젝트 닫기", QKeySequence("Ctrl+W"), self.session.close)
+        files.addSeparator()
+        self.a_photos = files.addAction("사진 폴더 열기...", QKeySequence("Ctrl+I"), self.choose_photos)
+        self.a_relink = files.addAction("선택한 자료 다시 연결...", self._relink_selected)
+        self.a_remove = files.addAction("선택한 자료를 프로젝트에서 제외...",
+                                        lambda: self.session.remove(self._selected_row()))
         self.a_site = files.addAction("현장 설정으로 비교시험 준비...", self.choose_site)
         self.a_verified = files.addAction("검증된 비교시험 열기...", self.choose_verified)
         self.a_result = files.addAction("결과 열기...", QKeySequence("Ctrl+R"), self.choose_result)
         files.addSeparator()
         files.addAction("종료", QKeySequence("Ctrl+Q"), self.close)
-        process = self.menuBar().addMenu("프로세스(&P)")
+        process = self.menuBar().addMenu("처리(&P)")
         self.a_start = process.addAction("처리 시작...", QKeySequence("Ctrl+Return"), self.select_output)
         self.a_stop = process.addAction("처리 중단", self.stop_job)
         view = self.menuBar().addMenu("보기(&V)")
@@ -324,6 +532,8 @@ class Window(QMainWindow):
 
     def help(self):
         QMessageBox.information(self, "KPG 사용 방법",
+            "Ctrl+N으로 새 프로젝트를 만들면 사진과 처리 결과가 왼쪽에 쌓입니다. "
+            "Ctrl+S로 저장하고 Ctrl+O로 다시 열 수 있습니다. 이동한 자료는 연결 아이콘으로 지정하세요.\n\n"
             "위치 정보가 있는 JPG 사진을 같은 폴더에 3장 이상 준비하세요. 겹쳐 찍은 사진이어야 합니다.\n\n"
             "사진 폴더를 열고 처리 시작을 누른 뒤 별도 결과 폴더를 선택하세요. 처리에는 Docker Desktop의 "
             "Linux 컨테이너가 필요합니다. 첫 실행 시 ODX 3.8.7 이미지를 내려받습니다.\n\n"
@@ -373,13 +583,16 @@ class Window(QMainWindow):
     def open_path(self, path):
         if self.job:
             return
+        if path.suffix.lower() == ".kpg" and not path.is_dir():
+            self.session.open(path)
+            return
         side = None
         if path.name == "ab_manifest.json":
             selected, ok = QInputDialog.getItem(self, "검증된 입력 열기", "비교 조건", [MODES["A"], MODES["B"]], 0, False)
             if not ok:
                 return
             side = selected[0]
-        self._run("자료를 읽고 있습니다", lambda job: Workspace.open(path, side), self._loaded)
+        self.session.add(path, side)
 
     def select_output(self):
         folder = QFileDialog.getExistingDirectory(self, "사진과 분리된 결과 폴더 선택")
@@ -390,13 +603,16 @@ class Window(QMainWindow):
         data = self.data
         if self.job or not data or not data.is_input:
             return
-        quality = self.quality.currentData()
+        self.session.snapshot()
+        self.session.autosave()
+        options = self.read_options()
+        identity = self.session.current.identity
         self.console.clear()
         self._stage(0)
 
         def process(job):
             return engine.process(data.path, output, verified=data.verified, side=data.mode if data.verified else None,
-                                  quality=quality, log=job.line.emit, cancel=job.cancel,
+                                  **asdict(options), log=job.line.emit, cancel=job.cancel, expected_identity=identity,
                                   expected_photos=[photo.path for photo in data.photos])
         self._run("사진을 복사하고 입력을 점검합니다", process, self.open_path, processing=True)
 
@@ -486,14 +702,24 @@ class Window(QMainWindow):
         data = self.data
         idle = self.job is None
         for item in (self.a_photos, self.a_result, self.a_verified, self.a_site, self.import_button, self.open_button,
-                     self.home_import, self.home_ab):
+                     self.home_import, self.home_ab, self.home_new, self.home_open, self.home_result,
+                     self.new_button, self.project_button, self.a_new, self.a_open, self.history,
+                     self.recent, self.clear_recent):
             item.setEnabled(idle)
+        self.a_recent.setEnabled(idle and bool(self.a_recent.actions()))
+        has_project = bool(self.session.file or self.session.current)
+        for item in (self.a_save, self.a_save_as, self.save_button, self.a_close):
+            item.setEnabled(idle and has_project)
+        for item in (self.link_button, self.a_relink, self.home_relink, self.a_remove):
+            item.setEnabled(idle and bool(self.session.current))
         self.progress.setVisible(not idle)
         ready = bool(data and data.is_input)
         self.start.setVisible(ready and not self.processing)
         self.quality_label.setVisible(ready)
         self.quality.setVisible(ready)
         self.quality.setEnabled(idle and ready and not data.verified)
+        self.options.setVisible(ready)
+        self.options.setEnabled(self.quality.isEnabled())
         can_start = idle and ready and len(data.photos) >= 3
         self.start.setEnabled(can_start)
         self.a_start.setEnabled(can_start)
@@ -529,7 +755,8 @@ class Window(QMainWindow):
                 self.console.setPlainText(str(exc))
         self.pages.setCurrentIndex(1)
         self.model.replace(data.photos)
-        self.left.setVisible(bool(data.photos))
+        for item in (self.camera, self.photo_size, self.rtk, self.count, self.photo_heading, self.photos):
+            item.setVisible(bool(data.photos))
         self.photo.display(None)
         self.ortho.display(None)
         self.title.setText(data.title)
@@ -538,8 +765,11 @@ class Window(QMainWindow):
         self.panel_title.setText("사진측량 처리" if data.is_input else "결과 정보")
         self.mode.setText(MODES[data.mode])
         self.marks.setChecked(True)
-        self.quality.setCurrentIndex(0)
+        self.run_settings.setVisible(bool(data.info))
+        self.run_settings.clear()
         notes = []
+        if data.verified:
+            notes.append("동일 조건 비교를 위해 처리 설정이 고정됩니다.")
         if data.mode == "raw":
             notes.append("예비 처리 결과는 측량 성과 비교에 사용할 수 없습니다.")
         if data.info and "Cannot classify using OpenPointClass" in self.console.toPlainText():
@@ -583,6 +813,7 @@ class Window(QMainWindow):
             self.photo.display(None)
             self._error(str(exc))
         self._view(0)
+        self.session.changed()
 
     def _view(self, index):
         data = self.data
@@ -590,7 +821,9 @@ class Window(QMainWindow):
             return
         for i, tab in enumerate(self.tabs):
             tab.setChecked(i == index)
-        self.view.setCurrentIndex(index)
+        if self.view.currentIndex() != index:
+            self.view.setCurrentIndex(index)
+            self.session.changed()
         self.elevation.setVisible(index == 1)
         self.top.setVisible(index == 1)
         self.marks.setVisible(index == 0 and bool(data.marks))
@@ -615,7 +848,7 @@ class Window(QMainWindow):
             details.append(("점군 품질", str(data.info.get("quality", ""))))
         elif data.is_input:
             fixed = sum(p.rtk == "50" for p in data.photos)
-            details = [("RTK 고정해", f"{fixed:,} / {len(data.photos):,}장"), ("지면 분류", "사용"), ("엔진", "ODX 3.8.7")]
+            details = [("RTK 고정해", f"{fixed:,} / {len(data.photos):,}장"), ("엔진", "ODX 3.8.7")]
         for i, (key, value) in enumerate(self.details):
             key.setVisible(i < len(details))
             value.setVisible(i < len(details))
@@ -649,8 +882,10 @@ class Window(QMainWindow):
                     self.stop_job()
             else:
                 self.status.setText("작업이 끝난 뒤 창을 닫으세요")
-        else:
+        elif self.session.finish():
             super().closeEvent(event)
+        else:
+            event.ignore()
 
 
 def main():

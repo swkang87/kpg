@@ -4,6 +4,7 @@ from PIL import Image
 import pytest
 
 from conftest import BASIC, csv_rows, jpeg
+from kpg import __version__
 
 
 def test_format_precision_first_mark_prefix_cp949_preview(site):
@@ -20,7 +21,8 @@ def test_format_precision_first_mark_prefix_cp949_preview(site):
     assert csv_rows(out / "gcp_check.csv")[0]["accuracy_px"] == "0.3456"
     assert {r["output"]: r["marked_images"] for r in csv_rows(out / "point_name_map.csv")} == {"기준A": "1", "CHK-검사B": "3"}
     log = (out / "run_log.txt").read_text(encoding="utf-8")
-    assert "cp949" in log and "mtime_ns=" in log and "0.1.0" in log and site.config.read_text(encoding="utf-8") in log
+    assert f"kpg {__version__}  make-gcp" in log
+    assert "cp949" in log and "mtime_ns=" in log and site.config.read_text(encoding="utf-8") in log
     previews = [r for r in csv_rows(out / "preview_index.csv") if r["point"] == "CHK-검사B"]
     assert len(previews) == 3 and previews[0]["image"] == "나.jpeg"
     for row in previews:

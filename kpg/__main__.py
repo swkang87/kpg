@@ -29,6 +29,9 @@ def main(argv=None):
     source.add_argument("--verified", type=Path, help="verify-ab 실행 폴더 (비교시험)")
     process_cmd.add_argument("--side", choices=("A", "B"), help="비교시험 A 또는 B")
     process_cmd.add_argument("--quality", choices=("medium", "high"), default="high", help="점군 품질 (기본 high)")
+    process_cmd.add_argument("--resolution", type=float, default=5.0, help="정사사진 해상도 1~50 cm/픽셀 (기본 5)")
+    process_cmd.add_argument("--concurrency", type=int, default=4, help="동시 처리 수 1~8 (기본 4)")
+    process_cmd.add_argument("--no-ground", action="store_true", help="예비 처리에서 지면 분류 끄기")
     process_cmd.add_argument("--output", type=Path, required=True, help="입력과 분리한 상위 출력 폴더")
     for name in ("inspect-photos", "make-gcp", "make-geo", "verify-ab", "odx-report", "cross-sections", "compare-sections"):
         cmd = commands.add_parser(name)
@@ -64,7 +67,8 @@ def main(argv=None):
             process_cmd.error("--verified와 --side는 함께 지정하세요")
         try:
             photos = args.photos or verified_photos(args.verified, args.side)
-            project = process(photos, args.output, verified=args.verified, side=args.side, quality=args.quality)
+            project = process(photos, args.output, verified=args.verified, side=args.side, quality=args.quality,
+                              ground=not args.no_ground, resolution=args.resolution, concurrency=args.concurrency)
             print(f"완료: {project}")
             return 0
         except (OSError, ValueError, ImportError) as exc:

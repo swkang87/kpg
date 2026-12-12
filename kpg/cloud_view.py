@@ -1,11 +1,11 @@
 """LAS/LAZ 미리보기. 원본의 좌표와 색은 그대로 두고 표시용 표본만 회전한다."""
 from dataclasses import dataclass
-from math import cos, floor, log10, radians, sin
+from math import cos, floor, log10, pi, radians, remainder, sin, tau
 from pathlib import Path
 
 import laspy
 import numpy as np
-from PySide6.QtCore import QPointF, QRect, Qt
+from PySide6.QtCore import QPointF, QRect, Qt, Signal
 from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPen, QTransform
 from PySide6.QtWidgets import QWidget
 
@@ -117,6 +117,8 @@ def rasterize(xyz, colors, axes, center, scale, width, height):
 class CloudView(QWidget):
     """왼쪽 끌기로 회전, 오른쪽·가운데 끌기로 이동, 휠로 확대, 두 번 눌러 전체 보기."""
 
+    view_changed = Signal()
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self._points = None
@@ -157,15 +159,43 @@ class CloudView(QWidget):
     def fit(self, *, initial=False):
         if self._points is None:
             return
-        self._initial = initial
         axes = view_axes(self._yaw, self._pitch)
         projection = np.einsum("ij,kj->ki", axes[:2], self._points)
         low, high = framing_bounds(projection, initial)
-        width, height = np.maximum(high - low, 0.001)
-        self._scale = 0.9 * min(self.width() / width, self.height() / height)
-        self._offset = QPointF(*(-0.5 * (high + low) * self._scale))
+        # 투영면 단위로 저장해야 창 크기가 바뀌어도 같은 지점을 본다.
+        self._frame_width, self._frame_height = map(float, np.maximum(high - low, 0.001))
+        self._offset = QPointF(*(-0.5 * (high + low)))
         self._zoom = 1.0
         self.update()
+        if not initial:
+            self.view_changed.emit()
+
+    @property
+    def _scale(self):
+        return 0.9 * self._zoom * min(self.width() / self._frame_width, self.height() / self._frame_height)
+
+    def view_state(self) -> dict:
+        if self._points is None:
+            return {}
+        return dict(yaw=self._yaw, pitch=self._pitch, zoom=self._zoom,
+                    x=self._offset.x(), y=self._offset.y(),
+                    width=self._frame_width, height=self._frame_height)
+
+    def restore_view(self, state: dict) -> bool:
+        limits = {"yaw": (-pi, pi), "pitch": (-pi / 2, pi / 2), "zoom": (0.1, 200),
+                  "width": (0.001, 1e8), "height": (0.001, 1e8), "x": (-1e8, 1e8), "y": (-1e8, 1e8)}
+        if self._points is None or not isinstance(state, dict):
+            return False
+        for key, (low, high) in limits.items():
+            if type(state.get(key)) not in (float, int) or not low <= state[key] <= high:
+                return False
+        if max(abs(state["x"]), abs(state["y"])) > 100 * max(state["width"], state["height"]):
+            return False
+        self._yaw, self._pitch, self._zoom = state["yaw"], state["pitch"], state["zoom"]
+        self._frame_width, self._frame_height = state["width"], state["height"]
+        self._offset = QPointF(state["x"], state["y"])
+        self.update()
+        return True
 
     def top_view(self):
         self._yaw, self._pitch = 0, radians(90)
@@ -175,20 +205,18 @@ class CloudView(QWidget):
         if self._points is None:
             return
         target = min(200.0, max(0.1, self._zoom * factor))
-        ratio = target / self._zoom
+        if target == self._zoom:
+            return
+        old_scale = self._scale
         self._zoom = target
-        self._scale *= ratio
         # 커서 아래의 점이 같은 화면 위치에 남도록 확대 중심을 옮긴다.
-        delta = anchor - self._center() if anchor is not None else QPointF()
-        self._offset = delta + (self._offset - delta) * ratio
+        if anchor is not None:
+            self._offset += (anchor - self._center()) * (1 / self._scale - 1 / old_scale)
         self.update()
+        self.view_changed.emit()
 
     def _center(self):
         return QPointF(self.width() / 2, self.height() / 2)
-
-    def resizeEvent(self, event):
-        if self._points is not None and self._zoom == 1.0:
-            self.fit(initial=self._initial)
 
     def wheelEvent(self, event):
         self.zoom(1.2 ** (event.angleDelta().y() / 120), event.position())
@@ -203,11 +231,12 @@ class CloudView(QWidget):
         move = event.position() - self._drag
         self._drag = event.position()
         if event.buttons() & Qt.MouseButton.LeftButton:
-            self._yaw += radians(move.x() * 0.4)
+            self._yaw = remainder(self._yaw + radians(move.x() * 0.4), tau)
             self._pitch = max(radians(-90), min(radians(90), self._pitch + radians(move.y() * 0.4)))
         else:
-            self._offset += move
+            self._offset += move / self._scale
         self.update()
+        self.view_changed.emit()
 
     def mouseReleaseEvent(self, event):
         self._drag = None
@@ -222,7 +251,7 @@ class CloudView(QWidget):
             if self._points is None:
                 return
             axes = view_axes(self._yaw, self._pitch)
-            center = self._center() + self._offset
+            center = self._center() + self._offset * self._scale
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             self._grid(painter, axes, center)
             pixels = rasterize(self._points, self._colors, axes, center, self._scale, self.width(), self.height())

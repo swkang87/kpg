@@ -5,7 +5,7 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image
-from PySide6.QtCore import QAbstractListModel, QPointF, QSize, Qt
+from PySide6.QtCore import QAbstractListModel, QPointF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QFrame, QGraphicsItem, QGraphicsScene, QGraphicsView
 
@@ -121,27 +121,32 @@ class PhotoList(QAbstractListModel):
 
 
 class ImageView(QGraphicsView):
+    view_changed = Signal()
+
     def __init__(self):
         super().__init__()
         self.setScene(QGraphicsScene(self))
         self.setBackgroundBrush(QColor("#141c23"))
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setDragMode(self.DragMode.ScrollHandDrag)
-        self.setTransformationAnchor(self.ViewportAnchor.AnchorUnderMouse)
         self.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._zoom = 1
+        self._focus = None
         self.marks = []
 
     def display(self, image):
+        self._focus = None
         self.marks.clear()
         self.scene().clear()
-        if image is not None:
+        if image is not None and not image.isNull():
             item = self.scene().addPixmap(QPixmap.fromImage(image))
             item.setTransformationMode(Qt.TransformationMode.SmoothTransformation)
             self.scene().setSceneRect(item.boundingRect())
-            self.fit()
+            self._zoom = 1.0
+            self._focus = QPointF(0.5, 0.5)
+            self._apply_view()
 
     def show_marks(self, photo, marks):
         # ODX의 (0,0)은 첫 픽셀 중심이다. 축소 미리보기의 왼쪽 위 경계 기준으로 옮긴다.
@@ -165,22 +170,67 @@ class ImageView(QGraphicsView):
         for mark in self.marks:
             mark.setVisible(visible)
 
-    def fit(self):
-        self._zoom = 1
-        self.fitInView(self.sceneRect(), Qt.AspectRatioMode.KeepAspectRatio)
+    def view_state(self) -> dict:
+        if self._focus is None:
+            return {}
+        return dict(zoom=self._zoom, x=self._focus.x(), y=self._focus.y())
 
-    def zoom(self, factor):
+    def restore_view(self, state: dict) -> bool:
+        if self._focus is None or not isinstance(state, dict):
+            return False
+        for key, low, high in (("zoom", 0.1, 100), ("x", 0, 1), ("y", 0, 1)):
+            if type(state.get(key)) not in (float, int) or not low <= state[key] <= high:
+                return False
+        self._zoom = state["zoom"]
+        self._focus = QPointF(state["x"], state["y"])
+        self._apply_view()
+        return True
+
+    def _apply_view(self):
+        # 스크롤 막대 값은 정수여서 창 크기를 바꿀 때마다 다시 읽으면 중심이 조금씩 밀린다.
+        self.fitInView(self.sceneRect(), Qt.AspectRatioMode.KeepAspectRatio)
+        self.scale(self._zoom, self._zoom)
+        self.centerOn(self._focus.x() * self.sceneRect().width(), self._focus.y() * self.sceneRect().height())
+
+    def _record_focus(self):
+        center = QPointF(self.viewport().width() / 2, self.viewport().height() / 2)
+        point = self.viewportTransform().inverted()[0].map(center)
+        x = point.x() / self.sceneRect().width() if self.horizontalScrollBar().maximum() else 0.5
+        y = point.y() / self.sceneRect().height() if self.verticalScrollBar().maximum() else 0.5
+        self._focus = QPointF(x, y)
+        self.view_changed.emit()
+
+    def fit(self):
+        if self.restore_view(dict(zoom=1.0, x=0.5, y=0.5)):
+            self.view_changed.emit()
+
+    def zoom(self, factor, anchor=None):
         target = min(100, max(0.1, self._zoom * factor))
+        if self._focus is None or target == self._zoom:
+            return
+        # 도구 모음은 현재 중심, 휠은 커서 아래의 화소를 고정한다.
+        center = QPointF(self.viewport().width() / 2, self.viewport().height() / 2)
+        if anchor is None:
+            anchor = center
+        point = self.viewportTransform().inverted()[0].map(anchor)
         self.scale(target / self._zoom, target / self._zoom)
+        self.centerOn(point + (center - anchor) / self.transform().m11())
         self._zoom = target
+        self._record_focus()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        if self._zoom == 1:
-            self.fit()
+        if self._focus is not None:
+            self._apply_view()
+
+    def mouseMoveEvent(self, event):
+        before = self.viewportTransform()
+        super().mouseMoveEvent(event)
+        if self._focus is not None and self.viewportTransform() != before:
+            self._record_focus()
 
     def wheelEvent(self, event):
-        self.zoom(1.2 ** (event.angleDelta().y() / 120))
+        self.zoom(1.2 ** (event.angleDelta().y() / 120), event.position())
         event.accept()
 
     def mouseDoubleClickEvent(self, event):

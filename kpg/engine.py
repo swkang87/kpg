@@ -12,8 +12,10 @@ from threading import Thread
 import time
 from uuid import uuid4
 
-from .config import InputError, choice, decoded, number
+from . import __version__
+from .config import InputError, boolean, choice, decoded, number
 from .dji_meta import photo_data
+from .photo_identity import check_file, check_names, validate_identity, validate_names
 from .report import sha256
 from .verify_ab import INPUT_FILES, check_gcp_run, check_inside, check_selection, read_project
 
@@ -49,14 +51,10 @@ def _folder(path):
 def photo_files(photos: Path) -> list[Path]:
     """원본 폴더의 바로 아래에 있는 JPG만 이름순으로 돌려준다."""
     files = sorted(p for p in _folder(photos).iterdir() if p.suffix.lower() in (".jpg", ".jpeg"))
-    names = set()
     for path in files:
         _regular(path)
-        if path.name.casefold() in names:
-            raise InputError(f"Windows에서 중복되는 사진명입니다: {path.name}")
-        if any(c.isspace() for c in path.name) or path.name.startswith("#") or "\ufeff" in path.name:
-            raise InputError(f"ODX가 읽을 수 없는 사진명입니다: {path.name}")
-        names.add(path.name.casefold())
+    if files:
+        validate_names(path.name for path in files)
     return files
 
 
@@ -80,8 +78,14 @@ def _images(manifest, side):
     return _folder(Path(path) / "images")
 
 
-def verified_photos(verified: Path, side: str) -> Path:
-    return _images(_manifest(verified), side)
+def verified_photos(verified: Path, side: str, *, preview=False) -> Path:
+    manifest = _manifest(verified)
+    folder = _images(manifest, side)
+    if preview:
+        for name in INPUT_FILES:
+            if sha256(_regular(folder.parent / name)) != manifest["files"].get(name):
+                raise InputError(f"검증 후 {name} 내용이 달라져 마킹을 표시할 수 없습니다")
+    return folder
 
 
 class _Audit:
@@ -120,7 +124,7 @@ def _check_staged(project, manifest, side):
         raise InputError("make-geo 또는 make-gcp 실행 기록의 형식을 확인하세요") from exc
 
 
-def _stage(project, photos, manifest, side, cancel):
+def _stage(project, photos, manifest, side, cancel, expected_identity=None):
     images = project / "images"
     images.mkdir()
     for source in photos:
@@ -143,16 +147,42 @@ def _stage(project, photos, manifest, side, cancel):
         for name in INPUT_FILES:
             shutil.copyfile(_regular(source_project / name), project / name)
         _check_staged(project, manifest, side)
+    if expected_identity is not None:
+        # A/B 사본은 위에서 이미 verify-ab의 SHA-256과 대조했다.
+        if manifest:
+            if manifest["images"] != expected_identity:
+                raise InputError("저장한 원본 사진과 비교시험에서 검증한 사진이 다릅니다")
+        else:
+            staged = photo_files(images)
+            check_names(staged, expected_identity)
+            for path in staged:
+                _check_cancel(cancel)
+                check_file(path, expected_identity)
+        check_names(photo_files(photos[0].parent), expected_identity)
 
 
-def _docker(project, quality, mode, emit, cancel):
+def validate_options(quality, ground, resolution, concurrency):
+    """정사사진 해상도는 cm/픽셀 단위의 요청값이다. 실제 해상도는 ODX가 원본 GSD로 제한한다."""
+    choice(quality, ("high", "medium"), "점군 품질")
+    boolean(ground, "지면 분류")
+    if type(resolution) not in (float, int) or not 1 <= resolution <= 50:
+        raise InputError("정사사진 해상도는 1~50 cm/픽셀 범위의 수여야 합니다")
+    if type(concurrency) is not int or not 1 <= concurrency <= 8:
+        raise InputError("동시 처리 수는 1~8 범위의 정수여야 합니다")
+
+
+def _docker(project, options, mode, emit, cancel):
     # 실행별 이름으로 이 호출에서 시작한 컨테이너만 중단한다.
     name = f"kpg-{uuid4().hex}"
-    # 지면 분류와 정사사진용 2.5D 표면을 만든다. 별도 3D 메시용 Poisson 재구성은 생략한다.
+    # 정사사진용 2.5D 표면을 만든다. 별도 3D 메시용 Poisson 재구성은 생략한다.
+    threads = str(options["concurrency"])
     command = ["docker", "run", "--rm", "--name", name, "-v", f"{project}:/datasets/kpg",
-               "-e", "OMP_NUM_THREADS=4", "-e", "OPENBLAS_NUM_THREADS=1",
-               IMAGE, "--project-path", "/datasets", "kpg", "--max-concurrency", "4", "--pc-classify",
-               "--pc-quality", quality, "--skip-3dmodel"]
+               "-e", f"OMP_NUM_THREADS={threads}", "-e", "OPENBLAS_NUM_THREADS=1",
+               IMAGE, "--project-path", "/datasets", "kpg", "--max-concurrency", threads,
+               "--pc-quality", options["quality"], "--skip-3dmodel",
+               "--orthophoto-resolution", str(options["resolution"])]
+    if options["ground"]:
+        command.append("--pc-classify")
     if mode == "B":
         command.append("--force-gps")
     try:
@@ -250,13 +280,21 @@ def _check_products(project, cancel):
 
 
 def process(photos: Path, output: Path, *, quality="high", verified: Path | None = None,
-            side="A", log=print, cancel=None, expected_photos=None) -> Path:
+            side="A", log=print, cancel=None, expected_photos=None, expected_identity=None,
+            ground=True, resolution=5.0, concurrency=4) -> Path:
     """성공하면 새 프로젝트 경로를 준다. 실패·중단 시 실행 기록을 보존한다."""
     _check_cancel(cancel)
-    choice(quality, ("high", "medium"), "점군 품질")
+    validate_options(quality, ground, resolution, concurrency)
+    if verified is not None and (quality, ground, resolution, concurrency) != ("high", True, 5.0, 4):
+        raise InputError("A/B 비교시험은 점군 품질 high, 지면 분류 사용, 정사사진 5 cm/픽셀, 동시 처리 수 4로 고정합니다")
+    options = dict(quality=quality, ground=ground, resolution=float(resolution), concurrency=concurrency)
     sources = photo_files(photos)
     if expected_photos is not None and sources != expected_photos:
         raise InputError("미리 본 사진 목록이 바뀌었습니다. 원본 폴더를 다시 여세요")
+    if expected_identity is not None:
+        validate_identity(expected_identity)
+        expected_identity = {name: digest.lower() for name, digest in expected_identity.items()}
+        check_names(sources, expected_identity)
     if len(sources) < 3:
         raise InputError("사진측량에는 폴더 바로 아래에 겹쳐 찍은 JPG가 최소 3장 필요합니다")
     photos = photos.resolve()
@@ -268,8 +306,6 @@ def process(photos: Path, output: Path, *, quality="high", verified: Path | None
         manifest = _manifest(verified)
         if photos != _images(manifest, side) or set(photos.iterdir()) != set(sources):
             raise InputError(f"verify-ab에서 확인한 시험 {side}의 images 폴더를 그대로 사용하세요")
-        if quality != "high":
-            raise InputError("A/B 비교시험의 점군 품질은 high로 고정합니다")
         inputs.extend([verified.resolve(), Path(manifest["selection"]), Path(manifest["gcp_run"])])
         inputs.extend(_images(manifest, key).parent for key in ("A", "B"))
     mode = side if manifest else "raw"
@@ -289,7 +325,7 @@ def process(photos: Path, output: Path, *, quality="high", verified: Path | None
     now = datetime.now(timezone.utc)
     started = time.monotonic()
     project = Path(tempfile.mkdtemp(prefix=f"{now:%Y%m%dT%H%M%SZ}-{mode}-", dir=output))
-    info = dict(status="running", mode=mode, photos=len(sources), quality=quality, image=IMAGE,
+    info = dict(status="running", mode=mode, photos=len(sources), image=IMAGE, kpg_version=__version__, **options,
                 started=now.isoformat(), source=str(photos), verified=str(verified.resolve()) if verified else None)
 
     def save():
@@ -306,11 +342,12 @@ def process(photos: Path, output: Path, *, quality="high", verified: Path | None
         try:
             emit(f"실행 폴더 {project}")
             emit(f"사진 {len(sources)}장 복사 및 확인")
-            _stage(project, sources, manifest, side, cancel)
+            _stage(project, sources, manifest, side, cancel, expected_identity)
             _check_cancel(cancel)
             emit(f"비교시험 {mode} 입력 확인 완료" if manifest else "사진 위치만 사용한 예비 처리입니다. 측량 성과 비교에는 쓸 수 없습니다")
-            emit(f"ODX 실행 (점군 품질 {quality}, 지면 분류 사용)")
-            _docker(project, quality, mode, emit, cancel)
+            emit(f"ODX 실행 (점군 품질 {quality}, 지면 분류 {'사용' if ground else '해제'}, "
+                 f"정사사진 요청 {resolution:g} cm/픽셀, 동시 처리 수 {concurrency})")
+            _docker(project, options, mode, emit, cancel)
             _check_cancel(cancel)
             emit("점군 및 정사사진 확인")
             info["aligned"] = _check_alignment(project, len(sources), mode)
