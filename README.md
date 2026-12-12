@@ -1,6 +1,16 @@
-# KPG 0.46.1 관보 드론 사진측량과 설계
+# KPG 0.46.2 관보 드론 사진측량과 설계
 
 KPG 데스크톱에서 드론 사진을 정렬하고 ODX로 밀집 점군(LAZ)과 정사사진(GeoTIFF)을 생성한다. 결과를 회전·확대해 확인하고 원래 해상도로 내보낼 수 있다. 한글·공백 경로를 고려해 만들었으며 Windows 실기 검증은 남아 있다.
+
+## 측점 대응과 기존 포장 철거 검산
+
+[측점·포장 검산](docs/reconcile.md)은 원표의 표기 측점·실제 축상 위치·구간 거리를 구별하고, 기존 아스콘을 별도 폐기물로 계상합니다. 철거 저면이 토공선 아래로 내려갈 때 두 가지 성토 처리 방식을 비교합니다. 현재 명령행에서 정리한 입력을 사용합니다.
+
+```powershell
+python -m kpg design-reconcile --project examples/design/reconcile.json --output "측점 검산"
+```
+
+예제는 철거 저면이 계획선보다 0.10 m 낮아 확인 기록과 종료 코드 3을 반환합니다. 결과 폴더의 comparison.xlsx와 decision.md를 확인하세요. [개발판·Windows 검수 결과 대조](docs/preflight_gate.md)
 
 ## 납품 전 토적표·횡단 검수
 

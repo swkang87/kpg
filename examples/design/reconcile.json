@@ -1,0 +1,33 @@
+{
+  "format": "KPG-reconcile/1",
+  "alignment_id": "합성선",
+  "revision": "R1",
+  "source_id": "합성 검산 야장",
+  "direction": "forward",
+  "horizontal_crs": "합성 직교축 m",
+  "vertical_datum": "합성 기준면 m",
+  "work_item": "cut",
+  "material_class": "soil",
+  "scope": "trial",
+  "demolition_policy": null,
+  "stations": [
+    {
+      "station_id": "P1", "station_m": 0, "axis_m": 0, "face": "single",
+      "area_m2": 0.6, "distance_m": null, "stored_m3": null,
+      "ground_state": "pre_demo", "boundary": [-3, 3], "basis": "합성 철거 전 지반",
+      "ground": [[-3, 100], [3, 100]],
+      "design": [[-3, 99.9], [3, 99.9]],
+      "strips": [{"start_m": -3, "end_m": 3, "depth_m": 0.2}],
+      "reference": {"ground": [[-3, 100], [3, 100]], "lower": [[-3, 99.9], [3, 99.9]], "bounds": [-3, 3]}
+    },
+    {
+      "station_id": "P2", "station_m": 10, "axis_m": 10, "face": "single",
+      "area_m2": 0.6, "distance_m": 10, "stored_m3": 6,
+      "ground_state": "pre_demo", "boundary": [-3, 3], "basis": "합성 철거 전 지반",
+      "ground": [[-3, 100], [3, 100]],
+      "design": [[-3, 99.9], [3, 99.9]],
+      "strips": [{"start_m": -3, "end_m": 3, "depth_m": 0.2}],
+      "reference": {"ground": [[-3, 100], [3, 100]], "lower": [[-3, 99.9], [3, 99.9]], "bounds": [-3, 3]}
+    }
+  ]
+}

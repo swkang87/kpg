@@ -199,18 +199,32 @@ def _run_one(path, parent, project):
     return _fingerprint(disk, project)
 
 
-def rerun(private: Path, *, record=False, number=None):
+def _check_version(private, reports, version):
+    if (not version or _read(private, "results")[1]["version"] != version
+            or any(item["report"]["version"] != version for item in reports)):
+        raise InputError("등록 버전이 다릅니다. 이전 판과 대조하려면 --from-version에 해당 버전을 명시하세요.")
+
+
+def rerun(private: Path, *, record=False, number=None, from_version=None):
     """입력과 기준을 매회 확인하고 별도의 작업 폴더에서 원표를 다시 검수한다."""
     paths = _projects(private)
     if number is not None and (record or not 1 <= number <= len(paths)):
         raise InputError("최초 등록은 전 건, 개별 검증은 01~10번만 가능합니다")
     numbers = range(1, len(paths) + 1) if number is None else [number]
     if record:
+        if from_version is not None:
+            raise InputError("등록 시 이전 판 대조를 지정할 수 없습니다")
         _require_new(private, "results")
     digest = verify(private)
     fixed = _read(private, "projects")[1]
     if not record:
         saved = _results(private, digest)
+        if from_version is not None:
+            _check_version(private, saved, from_version)
+            # 대조용 메모리 사본에서만 version 필드를 현재 버전으로 바꾼다.
+            for entry in saved:
+                entry["report"]["version"] = __version__
+                entry["report_sha256"] = _digest(entry["report"])
     passes, conversions = [], []
     for _ in range(2):
         reports, hashes = [None] * len(paths), []
@@ -241,6 +255,8 @@ def main(argv=None):
         if name == "freeze":
             cmd.add_argument("--original", nargs="+", type=Path, required=True)
             cmd.add_argument("--reference", nargs="+", type=Path, required=True)
+        if name == "check":
+            cmd.add_argument("--from-version")
     args = parser.parse_args(argv)
     try:
         private = args.private.absolute()
@@ -251,7 +267,8 @@ def main(argv=None):
         elif args.command == "verify":
             digest = verify(private)
         else:
-            digest = rerun(private, record=args.command == "record")
+            digest = rerun(private, record=args.command == "record",
+                           from_version=getattr(args, "from_version", None))
     except InputError as exc:
         encoding = sys.stdout.encoding or "utf-8"
         print(f"기준 검증 실패 - {exc}".encode(encoding, "replace").decode(encoding))

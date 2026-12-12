@@ -44,13 +44,14 @@ class Profile:
     has_step: bool
 
 
-def _line(points, name):
+def _line(points, name, *, allow_vertical_chain=False):
     if not isinstance(points, Sequence) or isinstance(points, (str, bytes)):
         raise ValueError(f"{name} 정점 목록이 필요합니다")
     if not points:
         return [], []
     spans, steps = [], []
     previous = None
+    rising = None
     last_seq = None
     # 모델에서 순번을 생략한 직접 호출은 전부 기본값 0이다.
     numbered = any(isinstance(p, Point) and p.point_seq != 0 for p in points)
@@ -72,9 +73,14 @@ def _line(points, name):
                 if b == z:
                     raise ValueError(f"{where} 같은 정점이 중복되었습니다")
                 if steps and steps[-1] == x:
-                    raise ValueError(f"{where} 수직 단차는 같은 횡거리에 정점 두 개만 허용합니다")
-                # 수직선 자체는 면적이 없지만 양옆 선분은 서로 다른 높이에서 끝나고 시작한다.
-                steps.append(x)
+                    if not allow_vertical_chain:
+                        raise ValueError(f"{where} 수직 단차는 같은 횡거리에 정점 두 개만 허용합니다")
+                    if rising != (z > b):
+                        raise ValueError(f"{where} 같은 횡거리의 수직면이 위아래로 왕복합니다")
+                else:
+                    # 수직선의 중간 점은 면적이 없지만 양옆 선분의 끝과 시작은 구분한다.
+                    rising = z > b
+                    steps.append(x)
             else:
                 spans.append(Span(a, x, b, z))
         previous, last_seq = (x, z), p.point_seq
@@ -109,10 +115,10 @@ def _split(ground, design):
             yield Span(left, right, a, b)
 
 
-def profile(section: Section) -> tuple[Profile | None, str]:
+def profile(section: Section, *, allow_vertical_chain=False) -> tuple[Profile | None, str]:
     """토공선 전체를 지반이 덮어야 한다. 겹치는 부분만 잘라 수량을 확정하지 않는다."""
-    ground, g_steps = _line(section.ground, "지반선")
-    design, d_steps = _line(section.design, "토공선")
+    ground, g_steps = _line(section.ground, "지반선", allow_vertical_chain=allow_vertical_chain)
+    design, d_steps = _line(section.design, "토공선", allow_vertical_chain=allow_vertical_chain)
     if not ground:
         return None, "지반선이 없습니다"
     if not design:

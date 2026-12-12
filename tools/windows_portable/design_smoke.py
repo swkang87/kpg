@@ -34,7 +34,7 @@ def check_assets(repo, root):
                  ROAD_PROJECT, "examples/design/road_alignment.json", "examples/design/road_points.csv", ROAD_DETAIL,
                  ROAD_EDIT, "examples/design/road_edit_alignment.json", "examples/design/road_edit_points.csv",
                  SITE_PROJECT, "examples/design/site_points.csv",
-                 "examples/design/audit_road.csv", "examples/design/ground.json", "examples/design/ground_survey.csv"):
+                 "examples/design/reconcile.json", "examples/design/audit_road.csv", "examples/design/ground.json", "examples/design/ground_survey.csv"):
         if (root / name).read_bytes() != (repo / name).read_bytes():
             raise RuntimeError(f"합성 설계 입력이 원본과 다릅니다. {name}")
 

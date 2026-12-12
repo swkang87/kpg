@@ -15,7 +15,7 @@ def test_private_preflight(number):
     if not location:
         pytest.skip("KPG_PREFLIGHT_PRIVATE에 등록한 비공개 프로젝트 폴더를 지정하세요")
     try:
-        rerun(Path(location).absolute(), number=number)
+        rerun(Path(location).absolute(), number=number, from_version=os.getenv("KPG_PREFLIGHT_FROM_VERSION"))
     except Exception as exc:
         # 비공개 원표·셀·수량 또는 경로가 공개 테스트 로그에 섞이지 않게 한다.
         failure = type(exc).__name__
