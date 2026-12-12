@@ -71,6 +71,15 @@ TASKS = {
             "gap": Option("최대 보간 거리 (m)", 0., 0., 100),
             "ground_class": Option("지면 분류 번호", 2, 0, 255),
         }),
+    "quality-report": Task(
+        "기준점과 검사점 품질보고서", "검증한 odx-report 폴더를 선택하세요. 원래 ODX 처리 폴더를 함께 지정하면 "
+        "사진별 정렬과 마킹을 대조합니다. 허용 오차를 비우면 적합 여부를 판정하지 않습니다.",
+        "quality", (Source("source", "검증 보고서 폴더"), Source("project", "ODX 폴더 (선택)", optional=True),
+                    Source("reference", "비교표 (선택)", "외부 비교표 (*.csv)", optional=True)),
+        {
+            "horizontal": Option("수평 허용 오차 (m)", None, 0.000001, 100000),
+            "vertical": Option("수직 허용 오차 (m)", None, 0.000001, 100000),
+        }),
 }
 
 

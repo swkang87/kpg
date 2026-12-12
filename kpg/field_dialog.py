@@ -169,6 +169,10 @@ def summary_line(folder):
     if record.exists():
         data = json.loads(record.read_text(encoding="utf-8"))
         stats = data["summary"]
+        if data["command"] == "quality-report":
+            return (("합성 자료   ·   " if stats["synthetic"] else "")
+                    + f"기준점 {stats['gcp']['points']}개   ·   검사점 {stats['check']['points']}개"
+                    f"   ·   {stats['status']}   ·   검토 후보 {stats['candidates']}건")
         if data["command"] == "terrain":
             return (f"지면 관측 {stats['dtm_observed_cells']:,}칸   ·   보간 {stats['dtm_filled_cells']:,}칸"
                     f"   ·   삼각형 {stats['tin_faces']:,}개   ·   등고선 {stats['contours']:,}개")

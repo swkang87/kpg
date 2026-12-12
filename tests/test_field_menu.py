@@ -69,3 +69,33 @@ def test_terrain_dialog_integrated(gui, tmp_path, monkeypatch):
     assert (result.folder / "tin.dxf").exists()
     assert (result.folder / "dtm.tif").exists()
     result.accept()
+
+
+def test_quality_report_from_gui_separates_controls(gui, tmp_path, monkeypatch):
+    from examples.quality_demo import generate as quality_demo
+    from kpg.field_dialog import Settings, Results
+    import json
+
+    root = quality_demo(tmp_path / "합성 검수")
+    out = tmp_path / "출력"
+
+    def accept(dialog):
+        for key, path in dict(source=root / "report", project=root / "project",
+                              reference=root / "reference.csv", output=out).items():
+            dialog.paths[key].setText(str(path))
+        assert not dialog.values["horizontal"].text() and not dialog.values["vertical"].text()
+        dialog.values["horizontal"].setText("0.05")
+        dialog.values["vertical"].setText("0.08")
+        dialog.accept()
+        return dialog.result()
+
+    monkeypatch.setattr(Settings, "exec", accept)
+    gui.field_actions["quality-report"].trigger()
+    wait_for(gui)
+    assert not gui.errors
+    result = gui.findChild(Results)
+    summary = json.loads((result.folder / "task.json").read_text(encoding="utf8"))["summary"]
+    assert summary["synthetic"] and summary["check"]["points"] == 4 and summary["gcp"]["points"] == 3
+    assert summary["alignment"]["missing"] == 1 and summary["exceeded"] == 1
+    assert (result.folder / "quality.pdf").read_bytes().startswith(b"%PDF")
+    result.accept()
