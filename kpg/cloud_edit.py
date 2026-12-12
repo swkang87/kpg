@@ -2,6 +2,7 @@
 from concurrent.futures import CancelledError
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
+from hashlib import sha256
 import json
 from math import ceil, isfinite, ulp
 from numbers import Real
@@ -11,6 +12,7 @@ import tempfile
 
 import laspy
 import numpy as np
+import scipy
 from scipy import ndimage
 from scipy.spatial import cKDTree
 import shapely
@@ -37,7 +39,7 @@ def _check(cancel):
 
 
 def _valid_number(x):
-    return isinstance(x, Real) and not isinstance(x, bool) and isfinite(x)
+    return isinstance(x, Real) and not isinstance(x, bool) and 0 < x <= 1e6 and isfinite(x)
 
 
 @dataclass(frozen=True)
@@ -57,8 +59,8 @@ class Rules:
     vehicle_area_max: float = 16.0
 
     def __post_init__(self):
-        if any(not _valid_number(v) or not 0 < v <= 1e6 for v in asdict(self).values()):
-            raise InputError("분류 조건에는 유한한 양수를 지정하세요")
+        if not all(map(_valid_number, asdict(self).values())):
+            raise InputError("분류 조건에는 1,000,000 이하인 양수를 지정하세요")
         if type(self.min_neighbors) is not int or self.min_neighbors > 64:
             raise InputError("최소 이웃 수는 1~64 사이의 정수입니다")
         if self.vehicle_low >= self.vehicle_high or self.vehicle_area_min >= self.vehicle_area_max:
@@ -111,7 +113,7 @@ def _geometry(kind, vertices, radius):
         geometry = polygon.buffer(margin)
         shapely.prepare(geometry)
     elif kind == "brush":
-        if not _valid_number(radius) or not 0 < radius <= 1e6:
+        if not _valid_number(radius):
             raise InputError("브러시 반경은 유한한 양수로 지정하세요")
         margin += radius
         recipe["radius"] = float(radius)
@@ -133,13 +135,14 @@ def _geometry(kind, vertices, radius):
 
 def _noise(xyz, rules, cancel):
     tree = cKDTree(xyz)
+    radius = rules.noise_radius + 4 * ulp(float(np.abs(xyz).max()))
     mask = np.zeros(len(xyz), dtype=bool)
     for start in range(0, len(xyz), CHUNK):
         _check(cancel)
         part = xyz[start:start + CHUNK]
         # 자기 자신을 포함하므로 최소 이웃 수에 1을 더한다.
         d, _ = tree.query(part, k=[rules.min_neighbors + 1])
-        mask[start:start + len(part)] = d[:, 0] > rules.noise_radius
+        mask[start:start + len(part)] = d[:, 0] > radius
     return mask
 
 
@@ -188,6 +191,9 @@ def _objects(xyz, kind, rules, cancel):
         eligible &= ~rough
     if kind == "vehicle":
         eligible &= top <= rules.vehicle_high
+    if kind != "tree":
+        # 한 줄로 이어지는 울타리·난간은 면적이 커도 차량이나 지붕으로 삼지 않는다.
+        eligible = ndimage.binary_opening(eligible, structure=np.ones((2, 2)))
     labels, count = ndimage.label(eligible)
     size = np.bincount(labels.ravel(), minlength=count + 1)
     area = size * step ** 2
@@ -280,7 +286,7 @@ class Editor:
         return len(ids)
 
     def _filters(self):
-        return dict(hidden=sorted(self.hidden), show_deleted=self.show_deleted)
+        return dict(hidden=sorted(map(int, self.hidden)), show_deleted=self.show_deleted)
 
     def select(self, kind, vertices, *, radius=0.5, cancel=None):
         low, high, recipe, inside = _geometry(kind, vertices, radius)
@@ -295,13 +301,16 @@ class Editor:
             low, high = self._bounds
         else:
             low, high = self.index.bounds[:, 0, :2].min(axis=0), self.index.bounds[:, 1, :2].max(axis=0)
+        margin += 4 * ulp(float(np.abs([low, high]).max()))
         ids, codes, xyz = self._read(low - margin, high + margin, cancel)
         if len(ids):
             mask = _noise(xyz, rules, cancel) if kind == "noise" else _objects(xyz, kind, rules, cancel)
             if len(self.selected):
                 mask &= _contains(self.selected, ids)
             ids, codes, xyz = ids[mask], codes[mask], xyz[mask]
-        condition = dict(kind=kind, rules=asdict(rules), within=self._condition, **self._filters())
+        settings = {k: float(v) if k != "min_neighbors" else v for k, v in asdict(rules).items()}
+        condition = dict(kind=kind, rules=settings, within=self._condition if len(self.selected) else None,
+                         **self._filters())
         return self._set(ids, codes, xyz, condition, cancel)
 
     @property
@@ -365,8 +374,6 @@ class Editor:
 
     def _write_points(self, path, cancel):
         """원본 행 순서·포인트 형식·추가 차원을 유지한다. 내보낸 점 레코드를 다시 읽어 대조한다."""
-        from hashlib import sha256
-
         index = self.index
         expected = sha256()
         kept = start = 0
@@ -419,6 +426,8 @@ class Editor:
                                     count=len(op.ids), condition=op.condition))
                 (op.ids + 1).astype("<u8", copy=False).tofile(stream)
         data = dict(version=1, kpg=__version__, created_utc=datetime.now(timezone.utc).isoformat(),
+                    libraries=dict(laspy=laspy.__version__, scipy=scipy.__version__,
+                                   numpy=np.__version__, shapely=shapely.__version__),
                     source=dict(name=self.index.path.name, count=self.index.count, sha256=digest,
                                 crs=self.index.crs),
                     result=dict(name=path.name, count=count, sha256=hash_file(path, cancel)),

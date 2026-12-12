@@ -170,6 +170,19 @@ def test_noise_uses_3d_neighbors_and_selection_context(tmp_path):
     assert not e.detect("noise", rules)
 
 
+def test_noise_counts_exact_radius_on_projected_coordinates(tmp_path):
+    e = Editor(_index(tmp_path, [(0, 0, 0, 1), (.4, 0, 0, 1), (0, .4, 0, 1)]))
+    assert e.select("brush", [XY], radius=.01) == 1
+    assert not e.detect("noise", Rules(noise_radius=.4, min_neighbors=2))
+
+
+def test_single_row_fence_is_not_a_vehicle(tmp_path):
+    rows = [(x * .5, y * .5, 1.5 if y == 8 and 4 <= x < 18 else 0., 1)
+            for y in range(16) for x in range(24)]
+    e = Editor(_index(tmp_path, rows))
+    assert not e.detect("vehicle")
+
+
 @pytest.mark.parametrize("options", [
     {"min_neighbors": 0}, {"min_neighbors": True}, {"min_neighbors": 65}, {"cell": np.nan},
     {"ground_tol": -1}, {"roughness": np.inf}, {"vehicle_high": .5}, {"vehicle_area_max": 2.5},
