@@ -174,11 +174,12 @@ class Canvas(QWidget):
 
     def _draw(self, p, kind, vertices, selected=False, draft=False):
         color = QColor("#f98270" if selected else COLORS[kind])
-        points = QPolygonF([self.screen(pt) for pt in vertices])
+        positions = [self.screen(pt) for pt in vertices]
         if selected and self._drag and self._drag[0] == "vertex" and self._cursor:
-            points.replace(self._drag[1], self.screen(self._cursor))
+            positions[self._drag[1]] = self.screen(self._cursor)
         if draft and self._cursor:
-            points.append(self.screen(self._cursor))
+            positions.append(self.screen(self._cursor))
+        points = QPolygonF(positions)
         if len(points) > 1:
             p.setBrush(Qt.BrushStyle.NoBrush)
             for ink, width in ((QColor(16, 28, 38, 205), 5), (color, 2)):

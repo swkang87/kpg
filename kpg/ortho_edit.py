@@ -86,6 +86,9 @@ class OrthoDialog(QDialog):
         self.stop = button("중단", "close", self._cancel, "stop")
         bottom.addWidget(self.note, 1)
         bottom.addWidget(self.pointer)
+        # 좌표 표시로 상태 줄이 커지면 드래그 중 영상 배율과 원점도 달라진다.
+        for field in (self.note, self.pointer):
+            field.setFixedHeight(field.fontMetrics().height() + 6)
         bottom.addWidget(self.stop)
         root.addWidget(footer)
         for btn in self.findChildren(QPushButton):

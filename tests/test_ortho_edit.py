@@ -54,11 +54,15 @@ def click(d, *points):
 
 
 def drag(d, start, end, button=Qt.MouseButton.LeftButton):
+    QApplication.processEvents()
     v = d.view
     a, b = v.screen(start).toPoint(), v.screen(end).toPoint()
     QTest.mousePress(v, button, pos=a)
     QTest.mouseMove(v, pos=b, delay=1)
     QApplication.processEvents()
+    if v._drag and v._drag[0] == "vertex":
+        assert v.screen(end).toPoint() == b
+        assert v.pixel(b.toPointF()) == pytest.approx(end, abs=.500001 / v.scale)
     QTest.mouseRelease(v, button, pos=b)
     QApplication.processEvents()
 
@@ -113,6 +117,34 @@ def test_draft_keys_and_finish(dialog):
     assert len(d.state.features) == 1
     d.redo.click()
     assert len(d.state.features) == 2
+
+
+def test_vertex_preview_follows_mouse_without_rescaling(dialog):
+    from PySide6.QtGui import QImage, QPainter
+    d = dialog
+    d.tools["point"].click()
+    click(d, (150, 130))
+    d.tools["pan"].click()
+    QApplication.processEvents()
+    v = d.view
+    start, end = v.screen((150, 130)).toPoint(), v.screen((305, 250)).toPoint()
+    geometry = v.geometry()
+    QTest.mousePress(v, Qt.MouseButton.LeftButton, pos=start)
+    try:
+        QTest.mouseMove(v, pos=end)
+        QApplication.processEvents()
+        assert geometry == v.geometry() and d.pointer.text()
+        image = QImage(v.size(), QImage.Format.Format_ARGB32)
+        image.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(image)
+        try:
+            v._draw(painter, "point", d.state.features[0].vertices, selected=True)
+        finally:
+            painter.end()
+        assert image.pixelColor(end).alpha() == 255 and image.pixelColor(start).alpha() == 0
+    finally:
+        QTest.mouseRelease(v, Qt.MouseButton.LeftButton, pos=end)
+    assert d.state.features[0].vertices[0] == pytest.approx(v.pixel(end.toPointF()))
 
 
 def test_zoom_and_crop_rejection(dialog):
