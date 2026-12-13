@@ -258,6 +258,22 @@ def _environments(repo, root):
     return source_env, packaged_env
 
 
+def source_interpreter(python, root, work):
+    """인쇄 작업자가 PYTHONPATH를 제거해도 검사용 wheel과 DLL 경로를 찾게 한다."""
+    venv = work / "source-venv"
+    subprocess.run([python, "-I", "-m", "venv", "--without-pip", venv], check=True)
+    if os.name == "nt":
+        exe, lib = venv / "Scripts/python.exe", venv / "Lib"
+    else:
+        exe, lib = venv / "bin/python", venv / "lib" / f"python{sys.version_info.major}.{sys.version_info.minor}"
+    site = lib / "site-packages"
+    # 저장소는 -m 작업 디렉터리로 우선한다. 상대경로로 한글 상위 폴더의 코드페이지 영향을 피한다.
+    runtime = root / "runtime"
+    paths = [os.path.relpath(p, site) for p in (runtime / "packages", runtime)]
+    (site / "kpg-smoke.pth").write_text("\n".join(paths) + "\n", encoding="utf-8")
+    return exe
+
+
 def compare_release(repo, root, work, source_python, portable_python):
     source_env, packaged_env = _environments(repo, root)
     args = ["-B", "-X", "utf8", "-m", "kpg", "design-trial", "check-release", "--output"]
@@ -575,8 +591,9 @@ if __name__ == "__main__":
     repo = Path(__file__).resolve().parents[2]
     root = runtime.parent
     check_assets(repo, root)
-    compare_release(repo, root, Path.cwd(), Path(sys.argv[1]), Path(sys.executable))
-    compare(repo, root, Path.cwd(), Path(sys.argv[1]), Path(sys.executable))
+    source_python = source_interpreter(Path(sys.argv[1]), root, Path.cwd())
+    compare_release(repo, root, Path.cwd(), source_python, Path(sys.executable))
+    compare(repo, root, Path.cwd(), source_python, Path(sys.executable))
     check_review_examples(root, Path.cwd(), Path(sys.executable))
     check_editor_trials(root, Path.cwd())
     check_section_sheets(root, Path.cwd())

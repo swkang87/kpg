@@ -1,6 +1,8 @@
 """배포 원본 제한, 중첩 모듈 경로와 압축 해제 후 설계 결과 대조를 합성 자료로 확인한다."""
 import json
 import os
+import subprocess
+import sys
 from hashlib import sha256
 from pathlib import Path
 from zipfile import ZipFile
@@ -470,3 +472,19 @@ def test_release_verification_requires_real_target_and_all_outputs(tmp_path, mon
             design_smoke.compare_release(source, root, tmp_path, "source", "run")
     else:
         design_smoke.compare_release(source, root, tmp_path, "source", "run")
+
+
+def test_source_print_worker_uses_repo_and_bundled_packages_without_pythonpath(tmp_path):
+    work = tmp_path / "한글 실행 검사"
+    repo, root = work / "source", work / "KPG"
+    repo.mkdir(parents=True)
+    packages = root / "runtime" / "packages"
+    packages.mkdir(parents=True)
+    (packages / "test_wheel.py").write_text("value = 51", encoding="utf-8")
+    (root / "runtime" / "print_example.py").write_text("raise RuntimeError('wrong source')", encoding="utf-8")
+    (repo / "print_example.py").write_text("import test_wheel\nprint(test_wheel.value)", encoding="utf-8")
+    python = design_smoke.source_interpreter(sys.executable, root, work)
+    env = os.environ.copy()
+    env.pop("PYTHONPATH", None)
+    value = subprocess.check_output([python, "-B", "-X", "utf8", "-m", "print_example"], env=env, cwd=repo)
+    assert value.strip() == b"51"
