@@ -1,6 +1,8 @@
 # KPG 공동 검토
 
-[현재 안건 한 파일로 보기](CURRENT.md) · [58차 Matic 실기 계획](KPG58-v1.0/plan.pdf) · [0.57.0 직원용 안내](KPG58-v1.0/staff.pdf) · [Matic·RP 관찰 기록지](KPG58-v1.0/observer.pdf) · [58차 공유 이슈 #9](https://github.com/swkang87/kpg/issues/9) · [58차 의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG58-v1.0)
+[현재 안건 한 파일로 보기](CURRENT.md) · [58차 수정계획](KPG58-v1.1/plan.pdf) · [0.57.1 직원용 화면 안내](KPG58-v1.1/staff.pdf) · [Matic·RP 관찰 기록지](KPG58-v1.0/observer.pdf) · [58차 수정계획 #10](https://github.com/swkang87/kpg/issues/10) · [58차 의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG58-v1.1)
+
+[58차 Matic 실기 첫 계획](KPG58-v1.0/plan.pdf) · [0.57.0 직원용 안내](KPG58-v1.0/staff.pdf) · [Matic·RP 관찰 기록지](KPG58-v1.0/observer.pdf) · [58차 공유 이슈 #9](https://github.com/swkang87/kpg/issues/9) · [58차 의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG58-v1.0)
 
 [54-2 수정계획](KPG54-2-v1.1/plan.pdf) · [직원용 안내](KPG54-2-v1.1/staff.pdf) · [관찰 기록지](KPG54-2-v1.1/observer.pdf) · [54-2 수정안 #8](https://github.com/swkang87/kpg/issues/8) · [수정안 의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG54-2-v1.1)
 
