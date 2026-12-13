@@ -1,6 +1,8 @@
 # KPG 공동 검토
 
-[현재 안건 한 파일로 보기](CURRENT.md) · [53차 실무 인계와 첫 과업 검증](KPG53-v1.0/plan.pdf) · [53차 검토 이슈 #5](https://github.com/swkang87/kpg/issues/5) · [53차 회신 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG53-v1.0)
+[현재 안건 한 파일로 보기](CURRENT.md) · [54차 작업계획](KPG54-v1.0/plan.pdf) · [54차 공유 이슈 #6](https://github.com/swkang87/kpg/issues/6) · [54차 의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG54-v1.0)
+
+[53차 구현 회신](https://github.com/swkang87/kpg/issues/5#issuecomment-7670047656) · [직원용 시작 안내](KPG53-v1.0/staff.pdf) · [53차 실무 인계와 첫 과업 검증](KPG53-v1.0/plan.pdf) · [53차 검토 이슈 #5](https://github.com/swkang87/kpg/issues/5) · [53차 회신 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG53-v1.0)
 
 [52차 구현 회신](https://github.com/swkang87/kpg/issues/4#issuecomment-7669529279) · [51차 총량·접수증 후속 회신](https://github.com/swkang87/kpg/issues/3#issuecomment-7669464288) · [52차 단지 원표 재현과 신규 과업 준비](KPG52-v1.0/plan.pdf) · [52차 검토 이슈 #4](https://github.com/swkang87/kpg/issues/4) · [52차 회신 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG52-v1.0)
 
@@ -29,7 +31,7 @@ Codex는 사용자가 맡긴 개발 단위를 마치면 **같은 작업 안에�
 > 앞으로 “KPG 검토”라고 하면 swkang87/kpg의 phase1-review-fixes 브랜치에서 docs/reviews/CURRENT.md를 확인해 주세요. 현재 이슈 번호와 기준 커밋을 먼저 알려 주세요. 해당 검토안에 따라 독립 검산해 공개 가능한 의견만 회신해 주세요. GitHub 댓글 권한이 있으면 해당 이슈에 게시하고 댓글 주소를 알려 주세요. 쓰기 권한이 없으면 사용자가 확인할 수 있도록 검토 결과가 담긴 GitHub 회신 초안 링크를 만들어 주세요. 직접 읽지 못한 파일과 등록하지 못한 회신을 명시해 주세요.
 
 - **Claude**에서 GitHub를 추가할 때는 채팅의 더하기 메뉴 또는 프로젝트 지식을 사용합니다. 브랜치를 확인하고 프로젝트의 동기화 버튼으로 내용을 새로 가져옵니다. 기본 저장소 파일 연결과 이슈 댓글 쓰기 권한은 별개입니다.
-- **휴대폰만 쓰는 경우**에는 공개 이슈를 읽을 수 있는 대화에서 이슈 주소를 지정합니다. 접근이 안 되면 [검토 원문 한 파일](https://raw.githubusercontent.com/swkang87/kpg/phase1-review-fixes/docs/reviews/CURRENT.md)을 텍스트로 첨부합니다. 이 안에 질문·구판 재현 결과·계획서 전문이 들어 있습니다.
+- **휴대폰만 쓰는 경우**에는 공개 이슈를 읽을 수 있는 대화에서 이슈 주소를 지정합니다. 접근이 안 되면 [검토 원문 한 파일](https://raw.githubusercontent.com/swkang87/kpg/phase1-review-fixes/docs/reviews/CURRENT.md)을 텍스트로 첨부합니다. 이 안에 직전 차수의 결과와 계획서 전문이 들어 있습니다.
 - **등록 확인**은 댓글 주소 또는 새 이슈 번호로 합니다. 초안 링크는 기존 이슈와 연결된 새 회신 이슈를 엽니다. 제목과 본문, 저장소 주소를 확인하고 제출하세요. 주소가 잘리면 제출하지 않습니다. 원문과 댓글을 읽는 도구가 없는 세션은 확인하지 못한 부분을 명시합니다.
 
 이 절차는 연결된 AI에 명시적으로 검토를 요청할 때 작동합니다. 별도 계정에 자동 로그인하거나 대화 내용을 수집하지 않습니다. 사용자 승인 없이 API 비용이 생기는 호출이나 댓글 자동 응답을 설정하지 않습니다.
