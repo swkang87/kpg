@@ -47,26 +47,34 @@ def _crs(header):
     return crs
 
 
+def _cell(coord, tolerance, resolution):
+    return np.floor((coord + tolerance) / resolution).astype(np.int64)
+
+
+def grid_layout(h, resolution):
+    """미리보기와 지형 계산이 같은 원점, 격자 경계, 반올림 오차를 쓴다."""
+    resolution = _setting(resolution, 0.01, "격자 한 변")
+    bounds = np.array([h.mins, h.maxs])
+    if (not h.point_count or not np.isfinite([h.scales, h.offsets, *bounds]).all()
+            or (h.scales <= 0).any() or (h.mins > h.maxs).any()):
+        raise InputError("점군의 점 수, 좌표 범위와 저장 단위를 확인하세요")
+    # 원본 정수 좌표를 실수로 변환한 오차 때문에 같은 경계점이 옆 칸으로 가지 않도록 한다.
+    tol = 8 * np.spacing(np.maximum(1., np.maximum(np.abs(h.offsets), np.abs(bounds).max(axis=0))))
+    if tol.max() >= resolution * .001:
+        raise InputError("좌표의 크기에 비해 지형 격자가 너무 작습니다")
+
+    west, east = map(int, _cell(bounds[:, 0], tol[0], resolution))
+    south, north = map(int, _cell(bounds[:, 1], tol[1], resolution))
+    width, height = east - west + 1, north - south + 1
+    return tol, west, north, width, height
+
+
 def _grids(source, resolution, ground_class, cancel):
     """원점을 기준으로 동·북 양의 방향에 경계점을 배정하고 저장할 때만 행을 뒤집는다."""
     with laspy.open(source) as reader:
         h = reader.header
         crs = _crs(h)
-        bounds = np.array([h.mins, h.maxs])
-        if (not h.point_count or not np.isfinite([h.scales, h.offsets, *bounds]).all()
-                or (h.scales <= 0).any() or (h.mins > h.maxs).any()):
-            raise InputError("점군의 점 수, 좌표 범위와 저장 단위를 확인하세요")
-        # 원본 정수 좌표를 실수로 변환한 오차 때문에 같은 경계점이 옆 칸으로 가지 않도록 한다.
-        tol = 8 * np.spacing(np.maximum(1., np.maximum(np.abs(h.offsets), np.abs(bounds).max(axis=0))))
-        if tol.max() >= resolution * .001:
-            raise InputError("좌표의 크기에 비해 지형 격자가 너무 작습니다")
-
-        def cell(axis, coord):
-            return np.floor((coord + tol[axis]) / resolution).astype(np.int64)
-
-        west, east = map(int, cell(0, bounds[:, 0]))
-        south, north = map(int, cell(1, bounds[:, 1]))
-        width, height = east - west + 1, north - south + 1
+        tol, west, north, width, height = grid_layout(h, resolution)
         if width * height > MAX_CELLS or max(width, height) > MAX_SIDE:
             raise InputError(f"격자 {width:,} x {height:,}칸이 처리 한도를 넘습니다. 해상도 값을 늘리거나 범위를 줄이세요")
         if min(width, height) < 2:
@@ -86,7 +94,8 @@ def _grids(source, resolution, ground_class, cancel):
             use = np.asarray(points.withheld) == 0
             withheld += len(points) - int(use.sum())
             x, y, z = xyz[:, use]
-            col, row = cell(0, x) - west, north - cell(1, y)
+            col = _cell(x, tol[0], resolution) - west
+            row = north - _cell(y, tol[1], resolution)
             if (col < 0).any() or (row < 0).any() or (col >= width).any() or (row >= height).any():
                 raise InputError("점군 좌표와 격자 범위가 맞지 않습니다")
             np.maximum.at(dsm, (row, col), z)

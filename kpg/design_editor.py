@@ -186,6 +186,9 @@ class DesignEditor(QDialog):
         self.note.textChanged.connect(self._actions)
         footer.addWidget(self.note)
         self.drawing = button("DXF 열기", "vector-polyline", self.open_drawing)
+        self.outputs = button("이 판의 성과품 열기", "folder-open-outline", self.open_outputs,
+                              tooltip="저장한 토적표와 종횡단 DXF를 함께 엽니다")
+        footer.addWidget(self.outputs)
         footer.addWidget(self.drawing)
         footer.addWidget(self.explore)
         self.recover = button("자동 사본", "history", self._restore_copy)
@@ -232,6 +235,7 @@ class DesignEditor(QDialog):
         self.ledger_button.setEnabled(bool(ready and not self.job and self.saved_report
                                            and self.saved_report["ledger"]["path"]
                                            and not self._unsaved()))
+        self.outputs.setEnabled(self.ledger_button.isEnabled() and self.drawing.isEnabled())
         self.split.setEnabled(not self.loading)
         self.table.setEnabled(ready)
         self.review_button.setVisible(self.doc is not None and not self.doc.site)
@@ -319,6 +323,24 @@ class DesignEditor(QDialog):
                 show(self)
             except (ValueError, OSError) as exc:
                 self._message(str(exc), True)
+
+    def open_outputs(self):
+        from .design_history import deliverables
+        self._commit_focus()
+        if not self.outputs.isEnabled():
+            return
+        try:
+            paths = deliverables(self.saved_folder, self.doc.site)
+        except (ValueError, OSError) as exc:
+            self._message(f"저장한 판의 성과품을 확인하세요. {exc}", True)
+            return
+        failed = [p.name for p in paths if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(p)))]
+        if failed:
+            opened = QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.saved_folder / "output")))
+            self._message("연결 프로그램 확인   " + ", ".join(failed)
+                          + ("   결과 폴더를 열었습니다." if opened else "   저장 폴더의 output을 확인하세요."), True)
+        else:
+            self._message("열기 요청   " + "   /   ".join(p.name for p in paths))
 
     def open_drawing(self):
         self._commit_focus()

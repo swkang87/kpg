@@ -25,10 +25,12 @@ class Surface:
     unit_missing: bool = False
 
 
-def read_surface(source):
+def read_surface(source, *, expected=None):
     """검토용 표시는 표본을 쓴다. 계산은 Document에서 원래 해상도로 수행한다."""
     path = _file(Path(source))
     digest = sha256(path)
+    if expected is not None and digest != expected:
+        raise ValueError("삼각망 결과가 변경되었습니다. 원본 결과를 다시 확인하세요.")
     suffix = path.suffix.lower()
     crs = datum = ""
     if suffix == ".csv":

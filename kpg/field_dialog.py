@@ -85,6 +85,11 @@ class Settings(QDialog):
             form.addRow(option.label, control)
             self.values[key] = control
         body.addStretch()
+        if command in ("terrain", "tin"):
+            from .field_grid import GridGuide
+            self.grid_guide = GridGuide(command, self.paths["source"], self.values)
+            box.addWidget(self.grid_guide)
+            self.resize(640, 650)
         self.notice = label("결과는 매번 새 폴더에 저장됩니다.", "muted")
         self.notice.setWordWrap(True)
         box.addWidget(self.notice)
@@ -227,6 +232,7 @@ class Results(QDialog):
         record = json.loads((folder / "task.json").read_text(encoding="utf-8"))
         self.command = record["command"]
         self.hashes = record.get("artifacts", {})
+        self.summary = record["summary"]
         box = QVBoxLayout(self)
         box.setContentsMargins(18, 16, 18, 16)
         box.addWidget(label(title, "hero"))
@@ -239,6 +245,28 @@ class Results(QDialog):
             reading = label(summary, "reading")
             reading.setWordWrap(True)
             box.addWidget(reading)
+        self.continue_button = None
+        if self.command == "terrain" and "dtm.tif" in self.hashes:
+            self.continue_button = button("이 결과로 삼각망 만들기", "vector-triangle",
+                                          lambda: self._next("tin"), "primary")
+        elif self.command == "tin" and "terrain.kpgtin" in self.hashes:
+            self.continue_button = button("이 삼각망으로 설계 시작", "map-outline", self._design, "primary")
+        if self.continue_button:
+            line = QHBoxLayout()
+            line.addWidget(self.continue_button)
+            if self.command == "terrain":
+                from .tin import MAX_NODES
+                n = self.summary.get("dtm_cells")
+                text = f"설계 절점 한도 {MAX_NODES:,}점"
+                if n is not None:
+                    text = f"DTM 유효 {n:,}칸   /   " + text
+                if n is not None and n > MAX_NODES:
+                    text += "   표본 간격을 확인하세요."
+            else:
+                text = "현황 DXF를 고르고 측량 시점과 지형 선택 근거를 확인하세요."
+            line.addWidget(label(text, "muted"))
+            line.addStretch()
+            box.addLayout(line)
         body = QHBoxLayout()
         self.files = QListWidget()
         self.files.setObjectName("results")
@@ -276,6 +304,8 @@ class Results(QDialog):
         self.close_button = button("닫기", "", self.reject, "primary")
         row.addWidget(self.close_button)
         self.actions = [row.itemAt(i).widget() for i in range(1, row.count()-1)]
+        if self.continue_button:
+            self.actions.append(self.continue_button)
         box.addLayout(row)
         self.pixmap = QPixmap()
         self.files.currentTextChanged.connect(self._select)
@@ -294,13 +324,29 @@ class Results(QDialog):
         if folder:
             Results(self, TASKS["road-features"].title, folder).open()
 
+    def _design(self):
+        from .design_start_dialog import launch
+        if not self.job:
+            folder = launch(self, terrain=self.folder / "terrain.kpgtin",
+                            expected=self.hashes["terrain.kpgtin"])
+            if folder:
+                self.message.setText(f"설계 저장 완료   {folder}")
+
     def _next(self, command):
         """일괄 작업에서 연 결과도 같은 창에서 검토하고 다음 단계로 보낸다."""
         from .desktop import Job
         if self.job:
             return
         approved = self.command == "road-features"
-        dialog = Settings(self, command, None if approved else self.folder)
+        dtm = self.folder / "dtm.tif" if command == "tin" else None
+        dialog = Settings(self, command, None if approved else (dtm or self.folder))
+        if dtm:
+            dialog.grid_guide.linked = (dtm, self.summary.get("dtm_cells"))
+            crs = self.summary.get("crs") or ""
+            if crs.startswith("EPSG:") and crs[5:].isdigit():
+                epsg = dialog.values["epsg"]
+                epsg.setText(crs[5:])
+                dialog.paths["source"].textChanged.connect(epsg.clear)
         if approved:
             dialog.paths["features"].setText(str(self.folder))
             dialog.paths["source"].setPlaceholderText("검토에 사용한 종횡단 결과 폴더를 선택하세요")
@@ -315,7 +361,15 @@ class Results(QDialog):
         for item in self.actions:
             item.setEnabled(False)
         self.close_button.setText("중단")
-        self.job = Job(lambda job: execute(command, cancel=job.cancel, **request), self)
+
+        def run(job):
+            if dtm and request["inputs"]["source"] == dtm:
+                from .cloud_index import hash_file
+                if dtm.is_symlink() or hash_file(dtm, job.cancel) != self.hashes["dtm.tif"]:
+                    raise InputError("지형 결과의 dtm.tif가 변경되었습니다. 원본 결과를 확인하세요.")
+            return execute(command, cancel=job.cancel, **request)
+
+        self.job = Job(run, self)
         self.job.finished.connect(self._next_done)
         self.job.start()
 

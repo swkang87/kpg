@@ -260,6 +260,23 @@ def _restore(path):
     return doc, state, preview, limits, report
 
 
+def deliverables(folder, site):
+    """같은 저장판의 토적표와 도면을 모두 대조한 뒤 함께 연다."""
+    root = Path(folder).absolute()
+    files = _history(root / "history.json")["files"]
+    names = ["ledger.xlsx", "site.dxf", "site_profile.dxf"] if site else ["ledger.xlsx", "road.dxf"]
+    result = []
+    for name in names:
+        key = "output/" + name
+        if name == "site_profile.dxf" and key not in files:
+            continue  # 블록 종단을 만들기 전 저장판
+        path = root / key
+        _regular(path)
+        _require(sha256(path) == files.get(key), f"{name} 파일이 변경되었습니다.")
+        result.append(path)
+    return result
+
+
 def open_folder(folder):
     """직원이 옮긴 저장판의 상대 파일 목록을 확인하고 기존 지문 대조와 재계산을 호출한다."""
     root = Path(folder).absolute()

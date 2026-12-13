@@ -531,10 +531,12 @@ class StartDialog(QDialog):
             super().done(result)
 
 
-def launch(window):
+def launch(window, *, terrain=None, expected=None):
     from .design_editor import DesignEditor
     start_dialog = StartDialog(window)
     try:
+        if terrain is not None:
+            start_dialog._start("terrain", lambda: start.read_surface(terrain, expected=expected))
         if not start_dialog.exec():
             return None
         editor = DesignEditor(window)

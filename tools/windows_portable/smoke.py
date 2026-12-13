@@ -46,7 +46,9 @@ def start_smoke(app, window):
     from shutil import copytree
     from time import monotonic, sleep
     from kpg.design_start_dialog import StartDialog
-    from kpg.design_history import open_folder
+    import numpy as np
+    from kpg.field_dialog import Settings
+    from kpg.design_history import deliverables, open_folder
     from kpg.design_start import create
     if not window.home_design.isEnabled():
         raise RuntimeError("직원용 설계 시작 버튼 확인 실패")
@@ -66,8 +68,31 @@ def start_smoke(app, window):
             or not all((moved/"output"/f).is_file() for f in
                        ("site.dxf", "site_profile.dxf", "site_profile.png", "ledger.xlsx"))):
         raise RuntimeError("단지 종횡단·토적표 인계 실패")
+    if len(deliverables(moved, True)) != 3:
+        raise RuntimeError("토적표와 종횡단 도면 묶음 확인 실패")
     ui.close()
     ui.example_root.cleanup()
+    # 점군을 읽어 계산하기 전 헤더만으로 넓은 범위의 상한을 안내한다.
+    source = Path.cwd()/"격자 안내.laz"
+    header = laspy.LasHeader(point_format=7, version="1.4")
+    header.scales = np.full(3, .001)
+    header.add_crs(pyproj.CRS.from_epsg(5187))
+    cloud = laspy.LasData(header)
+    cloud.x = np.array([-.875, 118.875])
+    cloud.y = np.array([-.875, 68.875])
+    cloud.z = np.array([30., 30.])
+    cloud.write(source)
+    form = Settings(window, "terrain", source)
+    resolution = form.values["resolution"]
+    resolution.setText("0.25")
+    form.grid_guide.refresh()
+    if "134,400" not in form.grid_guide.info.text() or resolution.text() != "0.25":
+        raise RuntimeError("설계 절점 예상치 또는 원래 간격 확인 실패")
+    form.grid_guide.use.click()
+    if resolution.text() != "0.42":
+        raise RuntimeError("격자 간격 제안 적용 실패")
+    form.close()
+    print("0.53.1 격자 간격 안내와 저장판 토적표 및 도면 3개 확인", flush=True)
     print("53차 단지 시작 화면, 절토 1200 m3, 종횡단과 엑셀 저장 및 한글 경로 이동 확인", flush=True)
 
 
