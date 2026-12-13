@@ -4,6 +4,12 @@
 
 [53차 검토 반영 #5](https://github.com/swkang87/kpg/issues/5#issuecomment-7670047656) · [53차 원안 고정 링크](https://github.com/swkang87/kpg/blob/9af037cd3039786a51439f64e092a9069ccd49ce/docs/reviews/CURRENT.md) · [의견 남기기](https://github.com/swkang87/kpg/issues/6#issuecomment-new) · [연결 이슈 초안](https://github.com/swkang87/kpg/issues/new?title=KPG54-v1.0-Claude&body=%236%20KPG54-v1.0%20cd2d141%0A)
 
+## 54-1 진행 상황
+
+[Claude 의견](https://github.com/swkang87/kpg/issues/6#issuecomment-7670247663) · [직원용 첫 과업 안내 한 장](KPG54-v1.0/office.pdf) · [점군에서 설계까지 예행연습과 54-2 순서](KPG54-v1.0/office.md)
+
+0.53.0의 화면으로 합성 경사지와 ㄱ자 분할 예제를 확인했습니다. 실제 직원의 첫 과업은 대기 중입니다. 작업자가 막힌 단계가 확인되면 그 항목부터 개선합니다.
+
 ## 53차 결과와 남은 일
 
 - [0.53.0 개발판](https://github.com/swkang87/kpg/tree/cd2d1418f195a0a3afe6a3c7446758fac7249786)에서 단지·도로를 시작하고 계획을 바꿔 종횡단 DXF와 토적표까지 저장할 수 있습니다. 내장 합성 단지의 계획고를 29.50 m에서 30.25 m로 바꿨을 때 절토 1,200 ㎥에서 성토 600 ㎥로 바뀌었습니다.

@@ -8,7 +8,7 @@ KPG 데스크톱에서 드론 사진을 정렬하고 ODX로 밀집 점군(LAZ)�
 
 **KPG.cmd → 단지·도로 설계 → 단지 예제 열기 → 계산하고 편집하기**에서 작업 폴더를 고릅니다. 계획고를 29.50 m에서 30.25 m로 바꾸고 **새 판 저장**을 누릅니다. 연습 단지의 절토 1,200 ㎥가 성토 600 ㎥로 바뀝니다. **엑셀 열기**로 토적표를, **저장 폴더**로 종횡단 DXF를 확인합니다.
 
-[직원용 시작 안내 1쪽](docs/reviews/KPG53-v1.0/staff.pdf) · [현황 DXF로 시작하기 · 사용 범위와 결과 파일](docs/start53.md) · [Windows 실행 방법](docs/windows_portable.md)
+[실제 단지 시작 안내 1쪽](docs/reviews/KPG54-v1.0/office.pdf) · [점군·DTM과 ㄱ자 경계 입력](docs/reviews/KPG54-v1.0/office.md) · [내장 예제 안내](docs/reviews/KPG53-v1.0/staff.pdf) · [현황 DXF로 시작하기 · 사용 범위와 결과 파일](docs/start53.md) · [Windows 실행 방법](docs/windows_portable.md)
 
 ## 52차 단지 원표 재현과 신규 도로 검산
 
