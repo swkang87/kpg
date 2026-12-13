@@ -1,6 +1,8 @@
 # KPG 공동 검토
 
-[현재 안건 한 파일로 보기](CURRENT.md) · [52차 단지 원표 재현과 신규 과업 준비](KPG52-v1.0/plan.pdf) · [52차 검토 이슈 #4](https://github.com/swkang87/kpg/issues/4) · [52차 회신 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG52-v1.0)
+[현재 안건 한 파일로 보기](CURRENT.md) · [53차 실무 인계와 첫 과업 검증](KPG53-v1.0/plan.pdf) · [53차 검토 이슈 #5](https://github.com/swkang87/kpg/issues/5) · [53차 회신 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG53-v1.0)
+
+[52차 구현 회신](https://github.com/swkang87/kpg/issues/4#issuecomment-7669529279) · [51차 총량·접수증 후속 회신](https://github.com/swkang87/kpg/issues/3#issuecomment-7669464288) · [52차 단지 원표 재현과 신규 과업 준비](KPG52-v1.0/plan.pdf) · [52차 검토 이슈 #4](https://github.com/swkang87/kpg/issues/4) · [52차 회신 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG52-v1.0)
 
 [51차 구현 회신](https://github.com/swkang87/kpg/issues/3#issuecomment-7669007802) · [50차 조정점 후속 회신](https://github.com/swkang87/kpg/issues/2#issuecomment-7668954084) · [51차 검토 반영본](KPG51-v1.0/reviewed.pdf) · [51차 합성 재현 결과](KPG51-v1.0/recheck.txt) · [51차 원안](KPG51-v1.0/plan.pdf) · [51차 검토 이슈 #3](https://github.com/swkang87/kpg/issues/3) · [51차 회신 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG51-v1.0)
 
