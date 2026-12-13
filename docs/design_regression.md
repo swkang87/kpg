@@ -39,4 +39,19 @@ Remove-Item Env:KPG_DESIGN_PRIVATE
 - 단위가 `_m3`으로 명시된 체적만 절대차 0.000001 ㎥까지 허용한다. 비율, 측점, 면적, 공란과 0, 누락 구간, 보류 사유 및 경고 목록은 정확히 비교한다. 관로 XLSX와 피복률 PNG의 파일 구조, 피복률 CSV의 행 수와 파일 지문도 확인한다. 그림 픽셀이나 Excel 화면의 동일성은 별도 검토한다.
 - 회귀 pytest는 비공개 경로가 없으면 건너뛴다. `check`는 경로가 없으면 실패한다. 합성 검사는 `python -m pytest -q -m unit tests/test_design_regression.py`로 실행한다.
 
+## 이전 프로그램 버전으로 등록한 결과와 대조
+
+예를 들어 0.46.3에서 기준을 등록하고 0.47.0에서 대조할 때는 **기존 기준을 그대로 보존한다**. `freeze`와 `record`를 다시 실행하지 않는다. 열려 있는 PowerShell에서 `$p`에 기존 등록 폴더를 지정하고 빈 출력 경로를 사용한다.
+
+```powershell
+python -m kpg.design_regression check --private $p --from-version 0.46.3 --output "D:\검산\추가회귀-02"
+$env:KPG_DESIGN_PRIVATE = $p
+$env:KPG_DESIGN_FROM_VERSION = "0.46.3"
+python -m pytest -q -m regression tests/test_design_regression.py
+Remove-Item Env:KPG_DESIGN_FROM_VERSION
+Remove-Item Env:KPG_DESIGN_PRIVATE
+```
+
+`check`에 두 설정이 있으면 명령행의 `--from-version`을 먼저 사용한다. 둘 다 없으면 실행 중인 버전과 같은 기준만 허용한다. 지정한 판본과 기준 파일 및 두 보고서의 버전이 모두 일치해야 한다. 새 보고서 네 건은 실행 중인 버전으로 작성됐는지 확인한다. 기준과 새 결과를 대조할 때만 보고서 최상위 `version`을 따로 처리한다. 중첩된 버전, 입력 지문, 수치, 보류 사유와 반복 실행의 비교 규칙은 그대로 적용한다. `check.json`의 `from_version`은 등록판이고 `version`은 실행판이다.
+
 기준판·원본·검산 결과·실패 로그에는 비공개 정보가 담긴다. 모두 사내에서만 보관하고 공개 저장소나 배포판에는 넣지 않는다.

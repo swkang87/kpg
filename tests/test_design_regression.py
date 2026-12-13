@@ -21,7 +21,8 @@ def test_private_design_check(name):
         pytest.skip("KPG_DESIGN_PRIVATE에 등록한 두 검산 사례의 상위 폴더를 지정하세요.")
     try:
         with TemporaryDirectory(prefix="design-regression-") as temp:
-            reg.check(Path(location).absolute(), Path(temp) / "실행", case=name)
+            reg.check(Path(location).absolute(), Path(temp) / "실행", case=name,
+                      from_version=os.environ.get("KPG_DESIGN_FROM_VERSION"))
     except Exception as exc:
         reason = type(exc).__name__
     else:
@@ -33,7 +34,7 @@ def _synthetic(name, project, output):
     folder = output / "실행"
     folder.mkdir()
     result = dict(format=f"KPG-{name}-result/1", status="review", issues=["근거 부족"],
-                  warnings=[], version=__version__, project_sha256=sha256(project),
+                  warnings=[], version=reg.__version__, project_sha256=sha256(project),
                   sections=[dict(station_m=10, area_m2=4.0)], pipes=[], extras=[],
                   gross_m3=100.0, section_deduction_m3=None, section_net_m3=None,
                   length_deduction_m3=None, length_net_m3=None, deduction_m3=None,
@@ -150,3 +151,69 @@ def test_tolerance_excludes_missing_values_status_and_reasons():
                       ("area_m2", 1, 1.0000001), ("status", "review", "calculated"),
                       ("issues", [dict(q_m3=1)], [dict(q_m3=1.0000001)])]:
         assert list(reg._changes({key: a}, {key: b}))
+
+
+@pytest.mark.unit
+def test_explicit_registration_version_only_for_check(registered, tmp_path, monkeypatch):
+    before = {f: sha256(f) for f in (registered / "baseline").iterdir()}
+    monkeypatch.setattr(reg, "__version__", "dev")
+    monkeypatch.delenv("KPG_DESIGN_FROM_VERSION", raising=False)
+    args = ["check", "--private", str(registered), "--output"]
+    for bad in ([], ["--from-version", ""], ["--from-version", "dev"], ["--from-version", "other"]):
+        assert reg.main([*args, str(tmp_path / "미실행"), *bad]) == 1
+        assert not (tmp_path / "미실행").exists()
+    monkeypatch.setenv("KPG_DESIGN_FROM_VERSION", __version__)
+    assert reg.main([*args, str(tmp_path / "환경변수")]) == 0
+    monkeypatch.setenv("KPG_DESIGN_FROM_VERSION", "other")
+    assert reg.main([*args, str(tmp_path / "명시"), "--from-version", __version__]) == 0
+    for output in ("환경변수", "명시"):
+        report = json.loads((tmp_path / output / "check.json").read_bytes())
+        assert report["passed"] and report["matched"] == 4
+        assert report["from_version"] == __version__ and report["version"] == "dev"
+        assert not any(row["differences"] for row in report["attempts"])
+    assert {f: sha256(f) for f in (registered / "baseline").iterdir()} == before
+
+
+@pytest.mark.unit
+def test_cross_version_still_validates_live_version_and_contents(registered, tmp_path, monkeypatch):
+    def modified(name, project, output):
+        folder, result = _synthetic(name, project, output)
+        if name == "pipe":
+            result["version"] = __version__  # 현재 실행판이 아닌 등록판 번호를 재사용한 경우
+        else:
+            result["rows"][0]["reason"] = "다른 사유"
+            result["coverage_pct"] -= .01
+        (folder / f"{name}.json").write_bytes(json.dumps(result).encode())
+        return folder, result
+
+    monkeypatch.setattr(reg, "__version__", "dev")
+    monkeypatch.setattr(reg, "_run", modified)
+    output = tmp_path / "변경"
+    with pytest.raises(InputError):
+        reg.check(registered, output, from_version=__version__)
+    report = json.loads((output / "check.json").read_bytes())
+    assert [r["state"] for r in report["attempts"]] == ["failed", "changed"] * 2
+    assert [d["path"] for d in report["attempts"][1]["differences"]] == [
+        ["coverage_pct"], ["rows", 0, "reason"]]
+    saved = dict(report=dict(version="old", inner=dict(version="old")), files={})
+    actual = dict(report=dict(version="dev", inner=dict(version="dev")), files={})
+    assert [d["path"] for d in reg._differences(saved, actual, cross_version=True)] == [("inner", "version")]
+
+
+@pytest.mark.unit
+def test_checks_version_in_both_baseline_reports(registered, tmp_path, monkeypatch):
+    original = reg.base._read
+
+    def mixed(private, name):
+        digest, data = original(private, name)
+        if name == reg._RESULTS:
+            item = data["cases"]["coverage"]
+            item["report"]["version"] = "dev"
+            item["report_sha256"] = reg.base._digest(item["report"])
+        return digest, data
+
+    monkeypatch.setattr(reg, "__version__", "dev")
+    monkeypatch.setattr(reg.base, "_read", mixed)
+    with pytest.raises(InputError, match="판본"):
+        reg.check(registered, tmp_path / "출력", case="pipe", from_version=__version__)
+    assert not (tmp_path / "출력").exists()

@@ -4,7 +4,7 @@
 
 ## 처음 실행
 
-1. KPG-0.46.3-Windows-x64.zip을 직접 받은 경우 2단계로 이동한다. GitHub Actions에서 원하는 커밋의 **Windows portable** 실행이 성공했는지 확인하고 **KPG-Windows-x64** 아티팩트를 받는다. GitHub가 한 번 더 압축하므로 안쪽의 `KPG-Windows-x64.zip`까지 풀어야 한다. Actions 마지막 검사 단계에서 표시한 SHA-256은 안쪽 ZIP 기준이다.
+1. KPG-0.47.0-Windows-x64.zip을 직접 받은 경우 2단계로 이동한다. GitHub Actions에서 원하는 커밋의 **Windows portable** 실행이 성공했는지 확인하고 **KPG-Windows-x64** 아티팩트를 받는다. GitHub가 한 번 더 압축하므로 안쪽의 `KPG-Windows-x64.zip`까지 풀어야 한다. Actions 마지막 검사 단계에서 표시한 SHA-256은 안쪽 ZIP 기준이다.
 2. 폴더 전체를 짧은 로컬 경로에 푼다. 예를 들어 `C:\KPG` 아래에 `KPG.cmd`, `KPG-CLI.cmd`, `runtime` 폴더가 나란히 있어야 한다. 압축 탐색기 안에서 바로 실행하거나 실행 파일만 꺼내면 시작할 수 없다.
 3. **KPG.cmd**를 두 번 클릭하면 주 화면이 열린다. 프로젝트 파일을 이 실행 파일로 끌어다 놓아도 된다. 오류가 나면 콘솔 창에 표시된 내용을 확인한다.
 4. 명령행에서는 기존 문서의 `python -m kpg` 부분을 `.\KPG-CLI.cmd`로 바꾼다. 상대 경로는 명령을 실행한 폴더 기준이다.
@@ -22,6 +22,20 @@
 .\KPG-CLI.cmd design-hatch --output "..\설계 결과"
 .\KPG.cmd "D:\실습 자료\점군과 정사사진.kpg"
 ```
+
+**토적표와 변경 비교**는 PowerShell에서 다음 순서로 실습한다. 첫 명령의 결과 폴더에 생성된 `ledger.json`을 다음 판의 `--previous`에 지정한다. 실습마다 고유한 임시 폴더를 사용한다.
+
+```powershell
+$study = Join-Path $env:TEMP ("KPG-수량표-" + [guid]::NewGuid().ToString("N"))
+.\KPG-CLI.cmd design-ledger --project examples\design\ledger.json --output "$study\기준"
+if ($LASTEXITCODE -ne 0) { throw "기준판 검산을 확인하세요." }
+$previous = Get-ChildItem -LiteralPath "$study\기준" -Directory -Filter 'design-ledger-*' | Select-Object -First 1
+.\KPG-CLI.cmd design-ledger --project examples\design\ledger_next.json --output "$study\변경" --previous (Join-Path $previous.FullName "ledger.json")
+if ($LASTEXITCODE -ne 0) { throw "변경판 검산을 확인하세요." }
+explorer.exe $study
+```
+
+두 합성 예제 모두 종료 코드 0이 예상된다. 각 `design-ledger-*` 폴더의 `ledger.xlsx`에 총괄표, 토적표, 터파기 및 되메우기, 토공유동표, 철거 수량표, 검산표, 설계조건이 있다. R02에서 추가된 **변경 비교** 시트에서 절토가 R01의 248.5 ㎥에서 244.5 ㎥로 4 ㎥ 감소하고 성토는 132 ㎥로 같은지 확인한다. 출력 양식은 관보 표준 토적표 1.0으로 확정했다. 예제에 쓰인 수량과 계수는 합성 검산용이다.
 
 **관로 및 지형 검산**은 아래 명령으로 실행한다. 관로 예제의 pipe.xlsx에서 공제 후 24.036505㎥와 재료별 수급을 확인한다. 지형 예제는 검토할 자료를 포함하므로 종료 코드 3을 반환한다. coverage.png에서 노면 피복이 최대변 4 m에서 0/3, 5 m에서 3/3으로 바뀌는지 보고 survey.csv의 보완 위치를 확인한다.
 
@@ -54,7 +68,7 @@ $road = Get-ChildItem "..\도로 검산" -Directory -Filter "design-road-*" | So
 
 위 원표 비교에는 앞에서 생성한 합성 road.json의 결과 폴더를 사용한다. 자료가 섞이지 않도록 빈 상위 폴더에서 실습한다. 검토 조건이 부족하면 결과 폴더에 사유가 남고 종료 코드 3을 반환한다. 설계 편집기의 자동 사본은 사용자 계정 아래에 최근 5개를 유지하므로 공동 PC에서 보관 위치와 접근 권한을 확인한다.
 
-설계 야장 실습은 명령행에서 진행한다. design-run 결과의 earthwork.xlsx 첫 시트에서 전환 노선의 절토·성토 각 100 ㎥와 단차 노선의 절토 80 ㎥를 확인한다. 전환점 검산 시트의 각 50 ㎥는 추가 단면을 가정한 값이다. design-pair에서는 [판 비교 안내](design_revisions.md)에 따라 전환점 채택 전후를 comparison.xlsx에서 확인한다. 토적표와 비교표는 임시 양식이다. design-hatch는 별도 시험용 도면이다. hatch_sample.png를 열고 ZWCAD에서 DXF 사본의 경계 꼭짓점을 옮겨 빗금이 따라오는지 확인한다. 이 예제는 실제 납품에 사용하지 않는다.
+설계 야장 실습은 명령행에서 진행한다. design-run 결과의 earthwork.xlsx 첫 시트에서 전환 노선의 절토·성토 각 100 ㎥와 단차 노선의 절토 80 ㎥를 확인한다. 전환점 검산 시트의 각 50 ㎥는 추가 단면을 가정한 값이다. design-pair에서는 [판 비교 안내](design_revisions.md)에 따라 전환점 채택 전후를 comparison.xlsx에서 확인한다. 여기서 만든 earthwork.xlsx와 comparison.xlsx는 기존 보조표다. 관보 표준 양식은 design-ledger 명령으로 만든다. design-hatch는 별도 시험용 도면이다. hatch_sample.png를 열고 ZWCAD에서 DXF 사본의 경계 꼭짓점을 옮겨 빗금이 따라오는지 확인한다. 이 예제는 실제 납품에 사용하지 않는다.
 
 원본과 프로젝트, 결과는 프로그램 폴더 밖에 보관한다. 새 판은 새 빈 폴더에 푼다. 소스 배포본의 동명 `KPG.cmd`는 별도의 Python 설치를 사용하는 방식이다.
 
@@ -82,6 +96,8 @@ $road = Get-ChildItem "..\도로 검산" -Directory -Filter "design-road-*" | So
 `phase1-review-fixes`에 올리거나 GitHub Actions에서 수동 실행하면 Windows x64에서 공식 CPython 3.13.17 임베디드 배포본의 SHA-256을 대조한 뒤 실행용 wheel과 묶는다. Git이 추적하는 kpg, designcore 모듈과 입력 스키마, 기준표·서식, 설계 실습용 design.json, design-v2.json, fieldbook.csv, alignment.json, road.json, road_detail.json, road_alignment.json, road_points.csv, 실행 안내와 실행 스크립트를 포함한다. 작업 기록, 사용자 원본, 저장소 관리 파일은 넣지 않는다. 작업 결과의 보관 기간은 14일이며 GitHub Release는 만들지 않는다.
 
 빌드 시 압축 파일을 한글과 공백이 있는 경로에 다시 풀고 외부 Python 경로를 제외해 두 실행 파일과 화면 없는 Qt 창, 좌표계·LAZ 라이브러리, 합성 자료 품질보고서 PDF를 확인한다. 합성 도로 일괄 작업 6개도 실행해 후보 수, 도면 7장과 PDF, 순토량과 엑셀 생성을 검사한다. 설계 실습은 소스와 실행판에서 각각 실행하고 v1 단일판과 v2 재현·개선판의 전체 result.json, 토적표 수식 셀과 comparison.json을 대조한다. 도로 예제의 종단표·야장·계산 기록과 토적표 수식, PNG와 DXF 구성도 검사한다. 검사 글꼴과 설계 예제 이외의 합성 자료는 검사에만 사용한다.
+
+수량표 서식 `designcore/resources/ledger.json`과 실습 입력 `examples/design/ledger.json`, `ledger_next.json`도 포함한다. 소스와 실행판에서 각각 두 판을 순서대로 계산해 입력 및 이전 결과의 SHA-256, 합성 수량과 변경량을 검증한다. 두 환경의 전체 결과 JSON과 Excel 필수 시트별 셀 내용도 대조한다.
 
 ## 외부 구성 요소
 

@@ -1,0 +1,23 @@
+{
+  "name": "관보 표준 토적표",
+  "edition": "1.0",
+  "font": "맑은 고딕",
+  "ink": "#153349",
+  "muted": "#506778",
+  "paper": "#F1F5F7",
+  "teal": "#086F69",
+  "cut": "#954726",
+  "fill": "#225F92",
+  "edge": "#CBD9DE",
+  "review": "#FFEBD0",
+  "pair_widths": [15, 10, 9, 9.5, 10.5, 9.5, 10.5, 9.5, 10.5, 9.5, 10.5, 9.5, 10.5, 12],
+  "labels": {
+    "cut_m3": "흙깎기", "fill_m3": "흙쌓기", "net_m3": "순토량(환산계수 미적용)",
+    "soil_m3": "절토 · 토사", "ripping_m3": "절토 · 리핑암", "blasting_m3": "절토 · 발파암",
+    "subgrade_m3": "성토 · 노상", "embankment_m3": "성토 · 노체",
+    "removal_m3": "기존 포장 철거", "topsoil_m3": "표토 제거", "clearing_m2": "벌개제근",
+    "excavation_m3": "터파기", "backfill_m3": "되메우기", "sand_m3": "모래 부설",
+    "excavation_soil_m3": "터파기 · 토사", "excavation_ripping_m3": "터파기 · 리핑암",
+    "excavation_blasting_m3": "터파기 · 발파암"
+  }
+}

@@ -18,11 +18,13 @@ EXAMPLES = ("examples/design/design.json", "examples/design/fieldbook.csv",
             "examples/design/road_points.csv", "examples/design/road_detail.json",
             "examples/design/road_edit.json", "examples/design/road_edit_alignment.json",
             "examples/design/road_edit_points.csv", "examples/design/site.json", "examples/design/site_points.csv",
+            "examples/design/ledger.json", "examples/design/ledger_next.json",
             "examples/design/pipe.json", "examples/design/coverage.json", "examples/design/coverage_points.csv",
             "examples/design/reconcile.json", "examples/design/audit_road.csv", "examples/design/ground.json", "examples/design/ground_survey.csv")
 SCHEMAS = ("designcore/schema/design-v1.schema.json", "designcore/schema/design-v2.schema.json",
            "designcore/schema/preflight-v1.schema.json")
 REQUIRED = {*EXAMPLES, *SCHEMAS, "designcore/resources/rules.json", "designcore/resources/workbook.json",
+            "designcore/resources/ledger.json",
             "designcore/__init__.py", "kpg/__init__.py", "kpg/__main__.py", "kpg/desktop.py"}
 
 

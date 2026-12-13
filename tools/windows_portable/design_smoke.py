@@ -1,6 +1,7 @@
 """한글 경로에 푼 실행판과 같은 커밋의 소스에서 합성 야장, 도로와 단지를 계산한다."""
 from collections import Counter
 import csv
+from hashlib import sha256
 from importlib.resources import files
 import json
 import math
@@ -17,6 +18,8 @@ ROAD_PROJECT = "examples/design/road.json"
 ROAD_DETAIL = "examples/design/road_detail.json"
 ROAD_EDIT = "examples/design/road_edit.json"
 SITE_PROJECT = "examples/design/site.json"
+LEDGER_PROJECTS = ("examples/design/ledger.json", "examples/design/ledger_next.json")
+LEDGER_SHEETS = ("총괄표", "토적표", "터파기 및 되메우기", "토공유동표", "철거 수량표", "검산표", "설계조건")
 
 
 def check_assets(repo, root):
@@ -26,14 +29,14 @@ def check_assets(repo, root):
             raise RuntimeError(f"실행판 밖에서 모듈을 불러왔습니다. {name}")
     design = files("designcore")
     for name in ("schema/design-v1.schema.json", "schema/design-v2.schema.json", "schema/preflight-v1.schema.json",
-                 "resources/rules.json", "resources/workbook.json"):
+                 "resources/rules.json", "resources/workbook.json", "resources/ledger.json"):
         data = design.joinpath(name).read_bytes()
         if not json.loads(data) or data != (repo / "designcore" / name).read_bytes():
             raise RuntimeError(f"설계 자료가 비었거나 원본과 다릅니다. {name}")
     for name in (PROJECT, "examples/design/fieldbook.csv", PAIR_PROJECT, "examples/design/alignment.json",
                  ROAD_PROJECT, "examples/design/road_alignment.json", "examples/design/road_points.csv", ROAD_DETAIL,
                  ROAD_EDIT, "examples/design/road_edit_alignment.json", "examples/design/road_edit_points.csv",
-                 SITE_PROJECT, "examples/design/site_points.csv",
+                 SITE_PROJECT, "examples/design/site_points.csv", *LEDGER_PROJECTS,
                  "examples/design/pipe.json", "examples/design/coverage.json", "examples/design/coverage_points.csv",
                  "examples/design/reconcile.json", "examples/design/audit_road.csv", "examples/design/ground.json", "examples/design/ground_survey.csv"):
         if (root / name).read_bytes() != (repo / name).read_bytes():
@@ -180,6 +183,61 @@ def result(parent, command, *, detail=False):
     return reproduction, improvement, comparison
 
 
+def _ledger_result(folder, project, previous):
+    """합성 수량, 두 판을 잇는 실제 결과 파일 지문과 시트별 셀 내용을 확인한다."""
+    from openpyxl import load_workbook
+
+    report = json.loads((folder / "ledger.json").read_bytes())
+    revision, cut = ("R01", 248.5) if previous is None else ("R02", 244.5)
+    if (report["format"] != "KPG-ledger-result/1" or report["status"] != "calculated"
+            or report["project"]["revision"] != revision or not report["rows"]
+            or report["input_sha256"] != sha256(project.read_bytes()).hexdigest()
+            or not math.isclose(report["totals"]["cut_m3"], cut)
+            or not math.isclose(report["totals"]["fill_m3"], 132.0)):
+        raise RuntimeError(f"design-ledger {revision} 합성 수량 또는 입력 지문이 다릅니다.")
+    sheets = LEDGER_SHEETS
+    if previous is None:
+        if report["previous_sha256"] is not None or report["changes"] is not None:
+            raise RuntimeError("design-ledger 최초판에 이전 결과가 연결됐습니다.")
+    else:
+        if (report["previous_sha256"] != sha256(previous.read_bytes()).hexdigest()
+                or not report["changes"] or not report["changes"]["rows"]
+                or not math.isclose(report["changes"]["totals"]["cut_m3"], -4.0)):
+            raise RuntimeError("design-ledger 이전 결과 지문 또는 변경 수량이 다릅니다.")
+        sheets += ("변경 비교",)
+    book = load_workbook(folder / "ledger.xlsx", read_only=True)
+    contents = {}
+    try:
+        for title in sheets:
+            if title not in book.sheetnames:
+                raise RuntimeError(f"design-ledger 필수 시트가 없습니다. {title}")
+            cells = {cell.coordinate: (cell.data_type, cell.value)
+                     for row in book[title] for cell in row if cell.value is not None}
+            if not cells or any(kind == "e" for kind, _ in cells.values()):
+                raise RuntimeError(f"design-ledger 시트가 비었거나 오류 셀이 있습니다. {title}")
+            contents[title] = cells
+    finally:
+        book.close()
+    return report, contents
+
+
+def _ledger_pair(root, work, python, flag, env):
+    results, previous = [], None
+    for project in LEDGER_PROJECTS:
+        output = work / Path(project).stem
+        args = [python, flag, "-B", "-X", "utf8", "-m", "kpg", "design-ledger",
+                "--project", project, "--output", output]
+        if previous is not None:
+            args.extend(["--previous", previous])
+        subprocess.run(args, cwd=root, env=env, check=True)
+        folders = list(output.glob("design-ledger-*"))
+        if len(folders) != 1 or not folders[0].is_dir():
+            raise RuntimeError("design-ledger 결과 폴더 수가 다릅니다.")
+        results.append(_ledger_result(folders[0], root / project, previous))
+        previous = folders[0] / "ledger.json"
+    return results
+
+
 def compare(repo, root, work, source_python, portable_python):
     # 저장소 모듈을 우선하고 같은 wheel과 sitecustomize의 Windows DLL 검색 설정을 쓴다.
     runtime = root / "runtime"
@@ -201,6 +259,11 @@ def compare(repo, root, work, source_python, portable_python):
         if result(reference, command, detail=detail) != result(actual, command, detail=detail):
             raise RuntimeError(f"{command} 소스와 실행판의 {subject} 대조 결과가 다릅니다.")
         print(f"{command} 소스와 실행판의 {subject} 일치")
+    source = _ledger_pair(repo, work / "소스 수량표", source_python, "-s", source_env)
+    packaged = _ledger_pair(root, work / "실행판 수량표", portable_python, "-I", packaged_env)
+    if source != packaged:
+        raise RuntimeError("design-ledger 소스와 실행판의 수량표 또는 변경 비교가 다릅니다.")
+    print("design-ledger 소스와 실행판의 최초판 및 변경판 수량표 일치")
 
 
 def check_review_examples(root, work, python):

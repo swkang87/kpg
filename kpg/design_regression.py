@@ -78,12 +78,12 @@ def _run(name, path, output):
     return run(path, output)
 
 
-def _validate(name, report, project):
+def _validate(name, report, project, version):
     _require(report["format"] == f"KPG-{name}-result/1"
              and report["status"] in ("calculated", "review")
              and isinstance(report["issues" if name == "pipe" else "messages"], list),
              f"{name} 판정이나 사유가 없습니다.")
-    _require(report["version"] == __version__
+    _require(report["version"] == version
              and report["project_sha256"] == sha256(project),
              f"{name} 실행 판본 또는 설정이 다릅니다.")
     if name == "pipe":
@@ -132,7 +132,7 @@ def _one(private, name, output):
     actual = json.loads((folder / (name + ".json")).read_bytes())
     fingerprint = base._digest(actual)
     _require(fingerprint == base._digest(result), "파일과 반환 결과가 다릅니다.")
-    _validate(name, actual, project)
+    _validate(name, actual, project, __version__)
     _outputs(name, folder, actual)
     return dict(report=actual, report_sha256=fingerprint, files=files)
 
@@ -146,15 +146,16 @@ def record(private):
     return base._publish(private / "pipe", _RESULTS, inputs_sha256=inputs, cases=cases)
 
 
-def _baseline(private):
+def _baseline(private, version):
     inputs = _inputs(private)
     digest, data = base._read(private / "pipe", _RESULTS)
     cases = data["cases"]
-    _require(data["version"] == __version__ and data["inputs_sha256"] == inputs
+    _require(isinstance(version, str) and version.strip() and data["version"] == version
+             and data["inputs_sha256"] == inputs
              and set(cases) == set(_CASES), "등록 판본, 입력 또는 검산 사례가 다릅니다.")
     for name, item in cases.items():
         _require(base._digest(item["report"]) == item["report_sha256"], "기준 결과 지문이 다릅니다.")
-        _validate(name, item["report"], private / name / "project.json")
+        _validate(name, item["report"], private / name / "project.json", version)
     return digest, cases
 
 
@@ -179,8 +180,11 @@ def _changes(a, b, path=()):
         yield dict(path=path, reason="변경", before=a, after=b)
 
 
-def _differences(expected, actual):
+def _differences(expected, actual, *, cross_version=False):
     changes = list(_changes(expected["report"], actual["report"]))
+    if cross_version:
+        # 등록판과 실행판의 최상위 버전은 이미 각각 검증했다. 중첩된 판본은 비교한다.
+        changes = [item for item in changes if item["path"] != ("version",)]
     if expected["files"].keys() != actual["files"].keys():
         changes.append(dict(path=["files"], reason="산출물 목록 변경"))
     for key, fingerprint in expected["files"].items():
@@ -189,9 +193,10 @@ def _differences(expected, actual):
     return changes
 
 
-def check(private, output, *, case=None):
+def check(private, output, *, case=None, from_version=None):
     """두 번 모두 독립 실행하고 실패한 회차와 예상된 보류를 구별한다."""
-    digest, expected = _baseline(private)
+    version = __version__ if from_version is None else from_version
+    digest, expected = _baseline(private, version)
     cases = _CASES if case is None else (case,)
     _require(case is None or case in _CASES, "허용되지 않은 사례입니다.")
     _require(not output.is_symlink(), "실행 출력에 링크를 사용할 수 없습니다.")
@@ -207,7 +212,8 @@ def check(private, output, *, case=None):
             try:
                 actual = _one(private, name, output / f"{name}-{attempt}")
                 row.update(files=actual["files"], report_sha256=actual["report_sha256"],
-                           status=actual["report"]["status"], differences=_differences(expected[name], actual))
+                           status=actual["report"]["status"],
+                           differences=_differences(expected[name], actual, cross_version=version != __version__))
                 if attempt == 1:
                     first[name] = actual
                 elif name in first:
@@ -217,12 +223,12 @@ def check(private, output, *, case=None):
                 # 비공개 실행 폴더에만 원인을 남기고 다음 독립 검산도 시도한다.
                 row.update(error=type(exc).__name__, detail=str(exc))
     try:
-        unchanged = _baseline(private)[0] == digest
+        unchanged = _baseline(private, version)[0] == digest
     except (OSError, ValueError, TypeError, LookupError):
         unchanged = False
     matched = sum(row["state"] == "matched" for row in attempts)
     passed = unchanged and matched == len(attempts) == 2 * len(cases)
-    summary = dict(format="KPG-design-regression/1", version=__version__, baseline_sha256=digest,
+    summary = dict(format="KPG-design-regression/1", version=__version__, from_version=version, baseline_sha256=digest,
                    unchanged=unchanged, passed=passed, matched=matched, attempts=attempts)
     (output / "check.json").write_bytes(json.dumps(summary, ensure_ascii=False, allow_nan=False, indent=2).encode())
     _require(passed, "입력 변경, 실행 실패 또는 결과 차이가 있습니다. check.json을 확인하세요.")
@@ -237,12 +243,15 @@ def main(argv=None):
         cmd.add_argument("--private", default=os.environ.get("KPG_DESIGN_PRIVATE", ""))
         if name == "check":
             cmd.add_argument("--output", required=True, type=Path)
+            cmd.add_argument("--from-version", default=os.environ.get("KPG_DESIGN_FROM_VERSION"),
+                             help="이전 결과와 대조할 때 등록한 프로그램 버전을 지정합니다.")
     args = parser.parse_args(argv)
     try:
         _require(args.private.strip(), "--private 또는 KPG_DESIGN_PRIVATE에 등록 폴더를 지정하세요.")
         private = Path(args.private).absolute()
         if args.command == "check":
-            summary = check(private, args.output)
+            summary = check(private, args.output, from_version=args.from_version)
+            print(f"등록판 {summary['from_version']} / 실행판 {summary['version']}")
             for row in summary["attempts"]:
                 print(f"{row['case']} {row['attempt']}회 일치 ({row['status']})")
             print("추가 검산 2건의 반복 실행 일치. 기존 10건과 Windows 종료 판정은 별도입니다.")

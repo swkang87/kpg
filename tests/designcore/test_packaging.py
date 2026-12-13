@@ -1,12 +1,15 @@
 """배포 원본 제한, 중첩 모듈 경로와 압축 해제 후 설계 결과 대조를 합성 자료로 확인한다."""
 import json
 import os
+from hashlib import sha256
 from pathlib import Path
 from zipfile import ZipFile
 
 import pytest
 
 from tools.windows_portable import build, design_smoke
+
+pytestmark = pytest.mark.unit
 
 
 def tracked(name, mode="100644"):
@@ -38,6 +41,7 @@ def repo(tmp_path, monkeypatch):
             "examples/design/road_detail.json", "examples/design/road_edit.json",
             "examples/design/road_edit_alignment.json", "examples/design/road_edit_points.csv",
             "examples/design/site.json", "examples/design/site_points.csv",
+            "examples/design/ledger.json", "examples/design/ledger_next.json",
             "examples/design/pipe.json", "examples/design/coverage.json", "examples/design/coverage_points.csv",
             "examples/design/reconcile.json", "examples/design/audit_road.csv", "examples/design/ground.json", "examples/design/ground_survey.csv"}
         assert {s for s in args if s.startswith("designcore/schema/")} == {
@@ -65,7 +69,8 @@ def test_portable_contents_and_resources(repo, tmp_path, monkeypatch):
     root = unpack / "KPG"
     monkeypatch.setattr(design_smoke, "files", lambda module: root / "runtime" / module)
     design_smoke.check_assets(project, root)
-    for name in (*build.EXAMPLES, *build.SCHEMAS, "designcore/resources/rules.json"):
+    for name in (*build.EXAMPLES, *build.SCHEMAS, "designcore/resources/rules.json",
+                 "designcore/resources/workbook.json", "designcore/resources/ledger.json"):
         path = root / name if name.startswith("examples/") else root / "runtime" / name
         original = path.read_bytes()
         path.write_bytes(b"{}")
@@ -78,7 +83,8 @@ def test_portable_contents_and_resources(repo, tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("name", [*build.EXAMPLES, *build.SCHEMAS,
-                                  "designcore/resources/rules.json", "designcore/resources/workbook.json"])
+                                  "designcore/resources/rules.json", "designcore/resources/workbook.json",
+                                  "designcore/resources/ledger.json"])
 def test_missing_tracked_asset(repo, name):
     _, items, _ = repo
     items.remove(tracked(name))
@@ -210,6 +216,32 @@ def test_site_output_rejected(tmp_path, fault, error):
         design_smoke.site_result(folder)
 
 
+def write_ledger(folder, project, previous, fault):
+    openpyxl = pytest.importorskip("openpyxl")
+    folder.mkdir(parents=True)
+    project.parent.mkdir(parents=True, exist_ok=True)
+    revision = "R01" if previous is None else "R02"
+    project.write_bytes(json.dumps({"revision": revision}).encode())
+    titles = ["총괄표", "토적표", "터파기 및 되메우기", "토공유동표", "철거 수량표", "검산표", "설계조건"]
+    report = {"format": "KPG-ledger-result/1", "project": {"revision": revision},
+              "input_sha256": sha256(project.read_bytes()).hexdigest(), "status": "calculated",
+              "previous_sha256": None, "changes": None, "rows": [{"station_id": "A"}],
+              "totals": {"cut_m3": 248.5 if previous is None else 244.5, "fill_m3": 132}}
+    if previous is not None:
+        report["previous_sha256"] = "0" * 64 if fault == "ledger-hash" else sha256(previous.read_bytes()).hexdigest()
+        report["changes"] = {"rows": [{"status": "changed"}], "totals": {"cut_m3": 4 if fault == "ledger-delta" else -4}}
+        if fault != "ledger-sheet":
+            titles.append("변경 비교")
+    if fault == "ledger-fill":
+        report["totals"]["fill_m3"] = 0
+    (folder / "ledger.json").write_text(json.dumps(report), encoding="utf-8")
+    book = openpyxl.Workbook(write_only=True)
+    for title in titles:
+        sheet = book.create_sheet(title)
+        sheet.append([title, 1 if fault == "ledger-cell" else 0])
+    book.save(folder / "ledger.xlsx")
+
+
 @pytest.mark.parametrize(("change", "error"), [
     (None, None),
     ("v1-warning", "design-run .*다릅니다"),
@@ -229,6 +261,11 @@ def test_site_output_rejected(tmp_path, fault, error):
     ("detail-change", "공종별 수량표 .*다릅니다"),
     ("edit-change", "편집용 도로 .*다릅니다"),
     ("site-change", "design-site .*다릅니다"),
+    ("ledger-hash", "이전 결과 지문"),
+    ("ledger-delta", "변경 수량"),
+    ("ledger-sheet", "필수 시트가 없습니다. 변경 비교"),
+    ("ledger-fill", "합성 수량 또는 입력 지문"),
+    ("ledger-cell", "수량표 또는 변경 비교가 다릅니다"),
 ])
 def test_compare_checks_full_result_and_formulas(tmp_path, monkeypatch, change, error):
     openpyxl = pytest.importorskip("openpyxl")
@@ -239,8 +276,13 @@ def test_compare_checks_full_result_and_formulas(tmp_path, monkeypatch, change, 
                 ("design-road", "examples/design/road.json"), ("design-road", "examples/design/road_detail.json"),
                 ("design-road", "examples/design/road_edit.json"), ("design-site", "examples/design/site.json")]
     calls = []
+    prior_files = {}
 
     def run(args, *, cwd, env, check):
+        previous = None
+        if "--previous" in args:
+            assert args[-2] == "--previous"
+            previous, args = args[-1], args[:-2]
         command, project = args[-5], args[-3]
         calls.append((cwd, command, project))
         assert check and args[-6:-1] == ["kpg", command, "--project", project, "--output"]
@@ -252,6 +294,14 @@ def test_compare_checks_full_result_and_formulas(tmp_path, monkeypatch, change, 
             assert cwd == root and args[0] == "portable" and "-I" in args and "PYTHONPATH" not in env
         fault = change if cwd == root else None
         folder = args[-1] / f"{command}-0001"
+        if command == "design-ledger":
+            if project == "examples/design/ledger_next.json":
+                assert previous == prior_files[cwd]
+            else:
+                assert previous is None
+                prior_files[cwd] = folder / "ledger.json"
+            write_ledger(folder, cwd / project, previous, fault)
+            return
         if project == "examples/design/road_detail.json":
             folder.mkdir(parents=True)
             data = {"quantity_complete": fault != "detail-incomplete"}
@@ -300,4 +350,6 @@ def test_compare_checks_full_result_and_formulas(tmp_path, monkeypatch, change, 
             design_smoke.compare(repo, root, tmp_path, "source", "portable")
     else:
         design_smoke.compare(repo, root, tmp_path, "source", "portable")
-        assert calls == [(cwd, command, project) for command, project in projects for cwd in (repo, root)]
+        ledger = [(cwd, "design-ledger", project) for cwd in (repo, root)
+                  for project in ("examples/design/ledger.json", "examples/design/ledger_next.json")]
+        assert calls == [(cwd, command, project) for command, project in projects for cwd in (repo, root)] + ledger

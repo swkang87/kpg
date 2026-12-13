@@ -12,6 +12,7 @@ def add_operations(commands):
                         help="이번 실행의 전환점 정책. 원본 측점을 변경하지 않습니다")
     design.set_defaults(operation=_design)
     for name, help_text, action in (
+        ("design-ledger", "관보 표준 토적표와 재료별 수급 및 판별 증감 발행", _design_ledger),
         ("design-preflight", "납품 전 토적표·횡단 검수", _design_preflight),
         ("design-pipe", "관로·구조물 공제 및 재료별 토공 수급 검산", _design_pipe),
         ("design-coverage", "측점별 지형 피복과 보완측량 구간 검사", _design_coverage),
@@ -26,6 +27,8 @@ def add_operations(commands):
         task.add_argument("--project", type=Path, required=True, help="입력 JSON 파일")
         task.add_argument("--output", type=Path, required=True, help="결과를 둘 상위 폴더")
         task.set_defaults(operation=action)
+        if name == "design-ledger":
+            task.add_argument("--previous", type=Path, help="이전 판의 ledger.json 결과")
         if name == "design-reconcile":
             task.add_argument("--previous", type=Path, help="이전 판의 station_map.json")
             task.add_argument("--ledger", type=Path, help="원표와 대응시킬 design-preflight의 report.json")
@@ -80,6 +83,11 @@ def _design_comparison(args):
 
 def _design_ground(args):
     from .design_ground import command
+    return command(args)
+
+
+def _design_ledger(args):
+    from .design_ledger import command
     return command(args)
 
 
