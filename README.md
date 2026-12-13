@@ -10,7 +10,7 @@ KPG 데스크톱에서 드론 사진을 정렬하고 ODX로 밀집 점군(LAZ)�
 
 **지면 분류 점군이 있으면** 현장 작업 → 지형 모델과 등고선에서 예상 절점 수를 확인합니다. 결과 창의 **이 결과로 삼각망 만들기 → 이 삼각망으로 설계 시작**을 차례로 누르면 지형 파일이 이어집니다. 표고 기준과 측량 시점을 확인하고 현황 DXF를 선택하세요. [격자 간격과 작업 시간 기록](docs/start53.md)
 
-[0.53.0 단지 안내 1쪽](docs/reviews/KPG54-v1.0/office.pdf) · [점군·DTM과 ㄱ자 경계 입력](docs/reviews/KPG54-v1.0/office.md) · [내장 예제 안내](docs/reviews/KPG53-v1.0/staff.pdf) · [현황 DXF로 시작하기 · 사용 범위와 결과 파일](docs/start53.md) · [Windows 실행 방법](docs/windows_portable.md)
+[0.53.1 직원용 안내 한 장](docs/reviews/KPG54-2-v1.0/staff.pdf) · [0.53.0의 ㄱ자 경계 입력 예시](docs/reviews/KPG54-v1.0/office.md) · [내장 예제 안내](docs/reviews/KPG53-v1.0/staff.pdf) · [현황 DXF로 시작하기 · 사용 범위와 결과 파일](docs/start53.md) · [Windows 실행 방법](docs/windows_portable.md)
 
 ## 52차 단지 원표 재현과 신규 도로 검산
 
