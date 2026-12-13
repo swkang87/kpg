@@ -6,7 +6,9 @@ from .config import InputError
 
 def add_operations(commands):
     from .trial_cli import add_trial
+    from .office_kit import add_office
     add_trial(commands)
+    add_office(commands)
     link = commands.add_parser("design-terrain", help="선택한 제약 삼각망을 도로·단지 설계 사본에 연결")
     link.add_argument("--source", type=Path, required=True, help="TIN 결과 폴더 또는 terrain.kpgtin")
     link.add_argument("--project", type=Path, required=True, help="도로 또는 단지 입력 JSON")

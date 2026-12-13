@@ -114,6 +114,20 @@ def start_smoke(app, window):
     print("53차 단지 시작 화면, 절토 1200 m3, 종횡단과 엑셀 저장 및 한글 경로 이동 확인", flush=True)
 
 
+def office_smoke():
+    from kpg.office_kit import run
+    root = Path("사무실 시험")
+    _, inventory = run("inventory", root)
+    _, benchmark = run("benchmark", root, sizes=[2000])
+    folder, demo = run("demo", root)
+    _, replay = run("compare", root, config=folder/"inputs"/"compare.json")
+    if (len(inventory["steps"]) != 15 or benchmark["runs"][0]["faces"] != 3762
+            or not benchmark["runs"][0]["peak_mib"] or demo != replay or replay["holds"]
+            or abs(replay["terrain"][4]["net_m3"]-6.) > 1e-6):
+        raise RuntimeError("작업 대응표·점군 성능·정밀도 대조 실패")
+    print("0.57.0 한글 경로에서 작업 15개, 2000점 시험, 횡단 비교 6판 재계산 확인", flush=True)
+
+
 def smoke():
     if rasterio.crs.CRS.from_epsg(5187).to_epsg() != 5187 or not laspy.LazBackend.detect_available():
         raise RuntimeError("좌표계 또는 LAZ 처리 구성 확인 실패")
@@ -125,6 +139,7 @@ def smoke():
     if not window.isVisible() or window.grab().isNull():
         raise RuntimeError("KPG 데스크톱 표시 실패")
     start_smoke(app, window)
+    office_smoke()
     window.close()
     app.processEvents()
     demo = Path(__file__).resolve().parents[2] / "examples/quality_demo.py"

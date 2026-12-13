@@ -538,6 +538,7 @@ class Window(QMainWindow):
         self.measure.add_menu(self.menuBar().addMenu("측량(&M)"))
         self.field_menu = self.menuBar().addMenu("현장 작업(&T)")
         self.a_start_design = self.field_menu.addAction("단지·도로 설계 시작...", self._start_design)
+        self.a_office = self.field_menu.addAction("Matic·RP 작업과 정밀도 비교...", self._office)
         self.field_menu.addSeparator()
         self.a_edit_cloud = self.field_menu.addAction("점군 편집 및 분류...", self._edit_cloud)
         self.field_actions = {}
@@ -636,6 +637,17 @@ class Window(QMainWindow):
         if not self.job:
             from .site_intake_dialog import SiteIntakeDialog
             dialog = SiteIntakeDialog(self)
+            try:
+                dialog.exec()
+            finally:
+                if dialog.job:
+                    dialog.job.wait()
+                dialog.deleteLater()
+
+    def _office(self):
+        if not self.job:
+            from .office_dialog import OfficeDialog
+            dialog = OfficeDialog(self)
             try:
                 dialog.exec()
             finally:
