@@ -2,7 +2,7 @@
 
 직원이 혼자 첫 단지나 짧은 도로를 작업할 때 쓰는 순서입니다. 파일을 직접 작성할 필요가 없습니다. 이번 범위는 [53차 회신](https://github.com/swkang87/kpg/issues/5#issuecomment-7669709638)을 반영했습니다.
 
-[0.53.1 직원용 안내 한 장](reviews/KPG54-2-v1.0/staff.pdf) · [내장 예제 안내](reviews/KPG53-v1.0/staff.pdf) · [실제 첫 과업에서 기록할 내용](reviews/KPG54-2-v1.0/README.md)
+[0.53.2 직원용 안내 한 장](reviews/KPG54-2-v1.1/staff.pdf) · [관찰자 기록지](reviews/KPG54-2-v1.1/observer.pdf) · [내장 예제 안내](reviews/KPG53-v1.0/staff.pdf) · [실제 첫 과업에서 기록할 내용](reviews/KPG54-2-v1.1/README.md)
 
 ## 0.53.2에서 지면 분류 점군으로 시작할 때
 

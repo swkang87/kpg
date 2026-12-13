@@ -10,7 +10,7 @@ KPG 데스크톱에서 드론 사진을 정렬하고 ODX로 밀집 점군(LAZ)�
 
 **넓게 촬영한 점군은** 현장 작업 → 지형 모델과 등고선에서 지면 격자를 만듭니다. **이 결과로 삼각망 만들기 → 현황 DXF에서 가져오기**를 누른 뒤 사방 여유를 입력합니다. 도면이 없으면 동·북의 최소·최대 좌표를 직접 입력합니다. 5만 절점 이내인지 확인하고 실행하세요. **이 삼각망으로 설계 시작**을 누르면 선택한 현황도와 지형이 이어집니다. [작업 범위와 첫 과업 안내](docs/start53.md)
 
-[0.53.1 직원용 안내 한 장](docs/reviews/KPG54-2-v1.0/staff.pdf) · [0.53.0의 ㄱ자 경계 입력 예시](docs/reviews/KPG54-v1.0/office.md) · [내장 예제 안내](docs/reviews/KPG53-v1.0/staff.pdf) · [현황 DXF로 시작하기 · 사용 범위와 결과 파일](docs/start53.md) · [Windows 실행 방법](docs/windows_portable.md)
+[0.53.2 직원용 안내 한 장](docs/reviews/KPG54-2-v1.1/staff.pdf) · [관찰자 기록지](docs/reviews/KPG54-2-v1.1/observer.pdf) · [0.53.0의 ㄱ자 경계 입력 예시](docs/reviews/KPG54-v1.0/office.md) · [내장 예제 안내](docs/reviews/KPG53-v1.0/staff.pdf) · [현황 DXF로 시작하기 · 사용 범위와 결과 파일](docs/start53.md) · [Windows 실행 방법](docs/windows_portable.md)
 
 ## 52차 단지 원표 재현과 신규 도로 검산
 

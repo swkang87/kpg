@@ -1,6 +1,8 @@
 # KPG 공동 검토
 
-[현재 안건 한 파일로 보기](CURRENT.md) · [54-2 계획서](KPG54-2-v1.0/plan.pdf) · [0.53.1 직원용 한 장 안내](KPG54-2-v1.0/staff.pdf) · [54-2 공유 이슈 #7](https://github.com/swkang87/kpg/issues/7) · [54-2 의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG54-2-v1.0)
+[현재 안건 한 파일로 보기](CURRENT.md) · [54-2 수정계획](KPG54-2-v1.1/plan.pdf) · [직원용 안내](KPG54-2-v1.1/staff.pdf) · [관찰 기록지](KPG54-2-v1.1/observer.pdf) · [54-2 수정안 #8](https://github.com/swkang87/kpg/issues/8) · [수정안 의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG54-2-v1.1)
+
+[54-2 첫 계획서](KPG54-2-v1.0/plan.pdf) · [0.53.1 직원용 한 장 안내](KPG54-2-v1.0/staff.pdf) · [54-2 공유 이슈 #7](https://github.com/swkang87/kpg/issues/7) · [54-2 의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG54-2-v1.0)
 
 [54-1 반영 결과](https://github.com/swkang87/kpg/issues/6#issuecomment-7670898115) · [0.53.0 첫 과업 안내](KPG54-v1.0/office.md) · [54차 작업계획](KPG54-v1.0/plan.pdf) · [54차 공유 이슈 #6](https://github.com/swkang87/kpg/issues/6) · [54차 의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG54-v1.0)
 
