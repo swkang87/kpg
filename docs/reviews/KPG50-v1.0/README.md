@@ -1,8 +1,33 @@
 # KPG50-v1.0 · 설계 독립 검증과 도입 판단
 
-[계획서 전문과 Claude 회신](https://github.com/swkang87/kpg/issues/2) · [9쪽 PDF](plan.pdf) · [수식 검산표](checks.xlsx) · [재현 코드](replay_50.py) · [실행 결과](baseline.txt)
+[초판 전문과 Claude 회신](https://github.com/swkang87/kpg/issues/2) · [초판 9쪽 PDF](plan.pdf) · [수식 검산표](checks.xlsx) · [재현 코드](replay_50.py) · [실행 결과](baseline.txt)
 
 기준 코드는 [0.49.0 · f05a5c6](https://github.com/swkang87/kpg/tree/f05a5c6936ad681f442a72c2053bde46994d239a)입니다. 50차 작업 착수 전의 검토안이며, 49차 구현에 관한 의견은 [이슈 #1](https://github.com/swkang87/kpg/issues/1)에서 계속 확인합니다.
+
+## 검토 반영본
+
+[10쪽 PDF](reviewed.pdf) · [49차 재검토](https://github.com/swkang87/kpg/issues/1#issuecomment-7666734940) · [50차 회신](https://github.com/swkang87/kpg/issues/2#issuecomment-7666759261) · [최초 검토 자료](https://github.com/swkang87/kpg/blob/a07d6dee61da040c1df6a81a5d8b826e0be043f0/docs/reviews/CURRENT.md)
+
+49-1C의 구판 경고 전달, 50-1E의 관측 이력 분기, 50-2C의 입력 사본·최초 접수, 50-6A의 비교 범위 고정을 추가했습니다. 최초 검토안과 원 이슈는 보존합니다. 이번 변경은 검토 기록이며 제품 버전은 0.49.0입니다.
+
+### 재검토 결과 재현
+
+[추가 재현 스크립트](recheck.py)와 [실행 기록](recheck.txt)은 합성 예제만 사용합니다. PySide6를 포함한 개발 환경과 PDF에서 문자를 추출할 Poppler의 `pdftotext`가 필요합니다. 이 시험은 기준판의 문제를 재현했을 때 끝나며 개선판의 합격 조건은 반영본을 따릅니다.
+
+```sh
+python docs/reviews/KPG50-v1.0/recheck.py
+```
+
+- **49-1C**에서 `road.json`과 `site.json`의 토적표 및 도서 출력을 확인합니다. 엑셀의 셀, DXF의 문자와 속성, PDF의 추출 텍스트에 공백을 제거한 뒤 경고가 있는지 대조합니다. 같은 토적표를 두 번 계산해 결과 지문을 비교하고 파일 집계에는 최초 출력만 사용합니다. 종이에서 눈으로 확인하는 시험은 별도입니다.
+- **49-6C**는 삼각형을 유지한 채 메모리에서 기존 변의 제약 속성만 바꿉니다. 내부 변과 양쪽 구간이 공유하는 변의 구간 지문 변화를 구분합니다.
+- **50-1E**는 동일 이력 세 건을 복제해 같은 보완을 수행하고 네 번째 기록에서 G07의 용도만 바꿉니다. 두 사본의 부모 지문은 같고 현재 지문은 다릅니다. 삼각망 절점에 놓인 S01은 기존 위치 검사에서 이미 거부됩니다.
+- **50-2C**는 동결된 선과 배치 문자가 원도에 남아 있음을 확인합니다. 현황 역할 판독만으로는 정답 노출을 막을 수 없습니다. 배포 사본 재구성은 계획 단계입니다.
+
+재검토 시 아래 11개 모듈에서 **146건 통과, 비공개 회귀 2건 선택 제외**를 확인했습니다. 여기에는 지형 13건이 포함됩니다. 전체 회귀와 실제 Windows·Excel·ZWCAD 실기는 이번 확인 범위에 포함하지 않았습니다.
+
+```sh
+python -m pytest -q -rs -m "not regression" tests/test_terrain_link.py tests/test_terrain_spans.py tests/test_road_sheets.py tests/test_design_sheets.py tests/test_design_ledger.py tests/test_ledger_sources.py tests/test_trial_projects.py tests/test_plan.py tests/test_design_audit.py tests/test_design_regression.py tests/test_preflight_gate.py
+```
 
 ## 합성 입력으로 기준판을 확인하는 방법
 

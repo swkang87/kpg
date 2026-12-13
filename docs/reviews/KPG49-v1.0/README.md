@@ -4,6 +4,8 @@
 
 [구현 재검토 요청 · 0.49.0](https://github.com/swkang87/kpg/blob/ce70659fd0fae6d5e216e2fbb87689b79156b6ce/docs/reviews/CURRENT.md) · [구현 후 검산과 회신 위치](https://github.com/swkang87/kpg/issues/1#issuecomment-7666398371)
 
+[Claude 재검토](https://github.com/swkang87/kpg/issues/1#issuecomment-7666734940)와 [Codex 합성 재현](../KPG50-v1.0/recheck.txt)을 대조했습니다. 저장 삼각망 복원과 구간 지문은 검증됐습니다. 구판 경고의 출력물 전달 및 관측 이력 분기 문제는 [50차 검토 반영본](../KPG50-v1.0/reviewed.pdf)에 포함했습니다.
+
 최초 검토 기준은 [0.48.3 · 37ec424](https://github.com/swkang87/kpg/tree/37ec424269d2c931e2ad0e4809d4f9b043f81f8d)입니다. 검토 대상은 49-1~49-6의 계획입니다.
 
 ## 49-1A 구판 현상
