@@ -1,0 +1,465 @@
+"""같은 도로 설계판에서 작성한 평면·종단·횡단을 측점별로 찾아본다."""
+from pathlib import Path
+
+from PySide6.QtCore import QRectF, QSignalBlocker, Qt, QUrl
+from PySide6.QtGui import QColor, QDesktopServices, QImage, QPainter, QPen, QPixmap
+from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QFileDialog, QFormLayout,
+                               QHBoxLayout, QHeaderView, QLineEdit, QPlainTextEdit, QProgressBar,
+                               QPushButton, QStackedWidget, QTabBar, QTableView, QVBoxLayout)
+
+from .design_road_dialog import _example
+from .design_tools_dialog import _Results
+from .desktop_widgets import button, label, panel, rule
+from .imagery import ImageView
+
+_FILTERS = ("측점 대조", "이전 판과의 차이", "검토 사항")
+_FOLDERS = ("plan", "profile", "sections")
+_COLUMNS = (dict(sheet_label="측점", ground_z_m="지반고 (m)", design_z_m="계획고 (m)"),
+            dict(sheet_label="측점", status="구분", reason="변경 사유"), dict(issue="검토 사항"))
+
+
+def _run(*paths):
+    from .road_sheets import run
+    return run(*paths)
+
+
+class _Drawing(ImageView):
+    """원본 그림을 보존하고 화면에만 선택 표시를 겹친다."""
+
+    def __init__(self):
+        super().__init__()
+        self.target = self.source = None
+        self.highlights = True
+        self.view_changed.connect(self._smooth)
+
+    def display(self, image):
+        self.source = self.target = None
+        super().display(image)
+        if image is not None and not image.isNull():
+            self.source = image
+            self._smooth()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._smooth()
+
+    def _smooth(self):
+        # 가는 선이 축소할 때 끊기지 않도록 한 화면의 화소 수에 맞춰 원본에서 다시 축소한다.
+        if self.source is None:
+            return
+        width = self.source.width()
+        desired = max(1, min(width, round(width*self.transform().m11()*self.devicePixelRatioF())))
+        paper = self.scene().items()[0]
+        if paper.pixmap().width() != desired:
+            paper.setPixmap(QPixmap.fromImage(self.source.scaledToWidth(desired, Qt.SmoothTransformation)))
+            paper.setScale(width/desired)
+
+    def locate(self):
+        if self.target:
+            x, y, w, h = self.target
+            zoom = max(1., .93/max(w, h)) if w and h else 3.5
+            self.restore_view(dict(zoom=min(zoom, 100.), x=x+w/2, y=y+h/2))
+            self._smooth()
+
+    def drawForeground(self, painter, rect):
+        if not self.highlights or not self.target:
+            return
+        x, y, w, h = self.target
+        page = self.sceneRect()
+        box = QRectF(x*page.width(), y*page.height(), w*page.width(), h*page.height())
+        box = self.viewportTransform().mapRect(box)
+        painter.save()
+        painter.resetTransform()
+        painter.setRenderHint(QPainter.Antialiasing)
+        for color, size in (("#ffffff", 4.5), ("#e75a12", 2.5)):
+            painter.setPen(QPen(QColor(color), size))
+            if w and h:
+                painter.drawRoundedRect(box, 3., 3.)
+            else:
+                painter.drawEllipse(box.center(), 10., 10.)
+        painter.restore()
+
+
+class RoadSheetsDialog(QDialog):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.job = self.report = self.folder = None
+        self.setWindowTitle("KPG   |   도로 설계도서")
+        self.resize(1190, 780)
+        box = QHBoxLayout(self)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(0)
+        left, side = panel("left", margin=16)
+        left.setMinimumWidth(335)
+        self.inputs, body = panel("left", margin=0)
+        side.addWidget(self.inputs)
+        title = QHBoxLayout()
+        title.addWidget(label("도로 설계도서", "hero"))
+        title.addStretch()
+        self.example = button("도로 예제", "file-document-outline", self._example)
+        title.addWidget(self.example)
+        body.addLayout(title)
+        self.form = QFormLayout()
+        self.form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+        body.addLayout(self.form)
+        self.source = self._field("도로 설계", "설계 JSON 또는 history.json")
+        self.output = self._field("저장 위치", "결과 상위 폴더", True)
+        self.previous = self._field("이전 판", "선택 · road_sheets.json")
+        self.template = self._field("평면·종단", "선택 · 도면 서식 JSON")
+        self.section_template = self._field("횡단", "선택 · 횡단 서식 JSON")
+        row = QHBoxLayout()
+        self.advanced = button("서식 지정", "tune-variant", self._templates, "tab")
+        self.advanced.setCheckable(True)
+        self._templates()
+        row.addWidget(self.advanced)
+        self.generate = button("도면 일괄 작성", "play", self.start, "primary")
+        row.addWidget(self.generate, 1)
+        body.addLayout(row)
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 0)
+        self.progress.setFixedHeight(4)
+        self.progress.hide()
+        side.addWidget(self.progress)
+        side.addWidget(rule())
+        self.status = label("", "value")
+        self.status.setWordWrap(True)
+        self.status.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        side.addWidget(self.status)
+        self.filter = QComboBox()
+        self.filter.setAccessibleName("표 종류")
+        self.filter.addItems(_FILTERS)
+        self.filter.currentIndexChanged.connect(self._refresh)
+        side.addWidget(self.filter)
+        self.table = QTableView()
+        self.model = _Results(self.table)
+        self.table.setModel(self.model)
+        self.table.setAlternatingRowColors(True)
+        self.table.verticalHeader().hide()
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.table.setStyleSheet("QTableView {background:#172128; alternate-background-color:#1d2932;"
+                                 "gridline-color:#31424e; selection-background-color:#196359;"
+                                 "selection-color:white;} QHeaderView::section {background:#2a3944; padding:5px;}")
+        self.table.selectionModel().currentRowChanged.connect(self._select)
+        side.addWidget(self.table, 1)
+        self.detail = QPlainTextEdit()
+        self.detail.setReadOnly(True)
+        self.detail.setFixedHeight(74)
+        self.detail.setAccessibleName("선택한 행의 상세 정보")
+        side.addWidget(self.detail)
+        box.addWidget(left, 1)
+
+        right, main = panel("work", margin=16, gap=10)
+        box.addWidget(right, 2)
+        bar = QHBoxLayout()
+        self.tabs = QTabBar()
+        self.tabs.setUsesScrollButtons(False)
+        self.tabs.setDrawBase(False)
+        self.tabs.setStyleSheet("QTabBar::tab {padding:9px 14px; background:#192229; color:#afc1cd;}"
+                                "QTabBar::tab:selected {background:#234640; color:#77edda;"
+                                "border-bottom:2px solid #58dfc8; font-weight:bold;}")
+        for text in ("계획평면도", "종단면도", "횡단면도"):
+            self.tabs.addTab(text)
+        self.tabs.currentChanged.connect(self._pages)
+        bar.addWidget(self.tabs)
+        bar.addStretch()
+        self.page = QComboBox()
+        self.page.setAccessibleName("미리보기 도면 번호")
+        self.page.setMinimumWidth(98)
+        self.page.currentIndexChanged.connect(self._choose)
+        bar.addWidget(self.page)
+        self.preview = _Drawing()
+        self.highlight = button("측점 표시", "", self._toggle, "tab", "선택 표시를 화면에만 겹쳐 봅니다.")
+        self.highlight.setCheckable(True)
+        self.highlight.setChecked(True)
+        bar.addWidget(self.highlight)
+        self.locate = button("", "crosshairs-gps", self.preview.locate, "tool", "선택한 측점 확대")
+        bar.addWidget(self.locate)
+        self.table.selectionModel().selectionChanged.connect(self._mark)
+        self.preview.setToolTip("휠로 확대·축소하고 끌어서 이동합니다. 두 번 클릭하면 전체가 보입니다.")
+        for name, caption, action in (("magnify-minus-outline", "축소", lambda: self.preview.zoom(.8)),
+                                      ("magnify-plus-outline", "확대", lambda: self.preview.zoom(1.25)),
+                                      ("fit-to-screen-outline", "전체 보기", self.preview.fit)):
+            bar.addWidget(button("", name, action, "tool", caption))
+        main.addLayout(bar)
+        self.viewer = QStackedWidget()
+        welcome, info = panel("home", margin=34, gap=14)
+        info.addStretch()
+        info.addWidget(label("평면·종단·횡단을 한 번에 작성합니다.", "hero"))
+        info.addWidget(label("1    도로 설계 파일이나 편집기에서 저장한 판을 선택하세요."))
+        info.addWidget(label("2    저장 위치를 선택하고 도면 일괄 작성을 누르세요."))
+        info.addWidget(label("3    측점을 고른 뒤 도면 종류를 바꿔 해당 장을 대조하세요."))
+        info.addWidget(label("이전 판의 road_sheets.json을 함께 지정하면 변경 내역도 표시됩니다.", "muted"))
+        info.addStretch()
+        self.viewer.addWidget(welcome)
+        self.viewer.addWidget(self.preview)
+        main.addWidget(self.viewer, 1)
+        self.location = label("", "muted")
+        self.location.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.location.setWordWrap(True)
+        main.addWidget(self.location)
+        footer = QHBoxLayout()
+        self.files = {}
+        for name, caption, icon in (("pdf", "PDF", "file-document-outline"), ("dxf", "DXF", "vector-polyline"),
+                                    ("plan_world.dxf", "실좌표 평면 DXF", "map-outline"),
+                                    ("stations.csv", "측점표", "table-large"),
+                                    ("", "저장 폴더", "folder-open-outline")):
+            self.files[name] = button(caption, icon, lambda checked=False, key=name: self._open(key))
+            footer.addWidget(self.files[name])
+        footer.addStretch()
+        self.close_button = button("닫기", "", self.reject)
+        footer.addWidget(self.close_button)
+        main.addLayout(footer)
+        for item in self.findChildren(QPushButton):
+            item.setAutoDefault(False)
+        self._clear()
+
+    def _templates(self):
+        for n in (3, 4):
+            self.form.setRowVisible(n, self.advanced.isChecked())
+
+    def _field(self, title, hint, directory=False):
+        field = QLineEdit()
+        field.setObjectName("fieldValue")
+        field.setAccessibleName(title)
+        field.setClearButtonEnabled(True)
+        field.setPlaceholderText(hint)
+        field.textChanged.connect(field.setToolTip)
+        field.textChanged.connect(self._clear)
+
+        def choose():
+            path = (QFileDialog.getExistingDirectory(self, title, field.text()) if directory else
+                    QFileDialog.getOpenFileName(self, title, field.text(), "JSON (*.json)")[0])
+            if path:
+                field.setText(path)
+
+        row = QHBoxLayout()
+        row.addWidget(field, 1)
+        row.addWidget(button("", "folder-open-outline", choose, "tool", title + " 선택"))
+        self.form.addRow(label(title), row)
+        return field
+
+    def _example(self):
+        self.source.setText(str(_example().with_name("trial_road.json")))
+        for field in (self.previous, self.template, self.section_template):
+            field.clear()
+
+    def _message(self, text, warning=False):
+        self.status.setStyleSheet("color:#ffc58a" if warning else "color:#65e1ce")
+        self.status.setText(text)
+
+    def _clear(self):
+        self.advanced.setText("서식 지정됨" if self.template.text() or self.section_template.text() else "서식 지정")
+        self.display(None, None)
+        self._message("도면은 실행마다 새 폴더에 저장됩니다.")
+
+    def display(self, folder, report):
+        self.folder, self.report = folder, report
+        self.by_id = {row["sheet_id"]: row for row in report["stations"]} if report else {}
+        self.viewer.setCurrentIndex(int(bool(report)))
+        self.location.setText(str(folder) if report else "")
+        self.preview.display(None)
+        self.page.setEnabled(bool(report))
+        self.filter.setEnabled(bool(report))
+        for item in self.files.values():
+            item.setEnabled(bool(report))
+        with QSignalBlocker(self.filter):
+            self.filter.setCurrentIndex(0)
+        counts = [len(report[name]) for name in ("stations", "changes", "issues")] if report else []
+        for n, name in enumerate(_FILTERS):
+            self.filter.setItemText(n, f"{name}   ·   {counts[n]}건" if report else name)
+        if report:
+            self._message(f'평면 {len(report["plan_pages"])}장   ·   종단 {len(report["profile_pages"])}장'
+                          f'   ·   횡단 {len(report["section_pages"])}장\n검토 사항 {counts[2]}건', bool(counts[2]))
+        self._pages()
+        self._refresh()
+
+    def _toggle(self, checked):
+        self.preview.highlights = checked
+        self.preview.viewport().update()
+
+    def _mark(self):
+        target = None
+        rows = self.table.selectionModel().selectedRows()
+        if rows and self.preview.source is not None:
+            row = self.model.rows[rows[0].row()]
+            if self.page.currentData() in self._matches(row):
+                station = self.by_id[row["sheet_id"]]
+                group = self.tabs.currentIndex()
+                if group == 2:
+                    if box := station.get("section_box"):
+                        x, y, right, bottom = box
+                        target = x, y, right-x, bottom-y
+                else:
+                    page = self.report[_FOLDERS[group]+"_pages"][self.page.currentIndex()]
+                    for anchor in page.get("anchors", []):
+                        if anchor["station"] == station["sheet_id"]:
+                            target = (anchor["paper_x_mm"]/page["width_mm"],
+                                      1-anchor["paper_y_mm"]/page["height_mm"], 0., 0.)
+                            break
+        self.preview.target = target
+        self.preview.viewport().update()
+        self.locate.setEnabled(bool(target))
+        self.highlight.setEnabled(bool(target))
+
+    def _refresh(self):
+        n = self.filter.currentIndex()
+        rows = []
+        if self.report:
+            if n == 0:
+                rows = [dict(row, ground_z_m="미산정") if row["ground_z_m"] is None else row
+                        for row in self.report["stations"]]
+            elif n == 1:
+                rows = self.report["changes"]
+            else:
+                rows = [dict(issue=text) for text in self.report["issues"]]
+        self.files["stations.csv"].setText("변경표" if self._show_changes() else "측점표")
+        self.model.reset(_COLUMNS[n], rows)
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.Stretch)
+        if n != 2:
+            header.setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        if n == 1:
+            header.setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        self.detail.hide()
+        if rows:
+            self.table.selectRow(0)
+        elif n:
+            message = ("이전 판을 지정하지 않았습니다." if n == 1 and not self.previous.text().strip()
+                       else "표시할 항목이 없습니다.")
+            self.detail.setPlainText(message)
+            self.detail.show()
+        self._mark()
+
+    def _matches(self, row):
+        station = self.by_id.get(row.get("sheet_id"))
+        if not station:
+            return []
+        pages = (station["plan_pages"], station["profile_pages"], [station["section_page"]])
+        return [Path(p).stem for p in pages[self.tabs.currentIndex()]]
+
+    def _select(self, index):
+        if not index.isValid():
+            return
+        row = self.model.rows[index.row()]
+        text = row.get("issue") or ""
+        if "reason" in row:
+            changes = []
+            for field, label in (("cut_m2", "절토"), ("fill_m2", "성토"),
+                                 ("cut_m3", "구간 절토"), ("fill_m3", "구간 성토")):
+                delta = row.get("delta_"+field)
+                if delta is not None and abs(delta) >= 1e-6:
+                    unit = "㎡" if field.endswith("m2") else "㎥"
+                    changes.append(f"{label} {delta:+.3f} {unit}" if abs(delta) >= .001
+                                   else f"{label} {delta:+.6f} {unit}")
+            text = "\n".join(filter(None, (row["reason"], "    ".join(changes), row["pages"])))
+        self.detail.setPlainText(text)
+        self.detail.setVisible(bool(text))
+        matches = self._matches(row)
+        if matches and self.page.currentData() not in matches:
+            with QSignalBlocker(self.page):
+                self.page.setCurrentIndex(self.page.findData(matches[0]))
+            self._preview()
+
+    def _pages(self):
+        with QSignalBlocker(self.page):
+            self.page.clear()
+            if not self.report:
+                return
+            group = self.tabs.currentIndex()
+            pages = self.report[("plan_pages", "profile_pages", "section_pages")[group]]
+            for i, page in enumerate(pages, 1):
+                path = page if group == 2 else page["preview"]
+                self.page.addItem(f"{i} / {len(pages)}장", Path(path).stem)
+            index = self.table.currentIndex()
+            if index.isValid() and (match := self._matches(self.model.rows[index.row()])):
+                self.page.setCurrentIndex(self.page.findData(match[0]))
+        self._preview()
+
+    def _choose(self):
+        for i, row in enumerate(self.model.rows):
+            if self.page.currentData() in self._matches(row):
+                self.table.selectRow(i)
+                break
+        else:
+            self.table.setCurrentIndex(self.model.index(-1, -1))
+            self.detail.hide()
+        self._preview()
+
+    def _preview(self):
+        group = _FOLDERS[self.tabs.currentIndex()]
+        path = self.folder / group / f"{self.page.currentData()}.png"
+        image = None if path.is_symlink() or path.parent.is_symlink() else QImage(str(path))
+        self.preview.display(image)
+        self._mark()
+        if not image or image.isNull():
+            self._message("미리보기 파일을 확인하세요.", True)
+
+    def _show_changes(self):
+        return self.report and self.filter.currentIndex() == 1 and self.report.get("previous_sha256")
+
+    def _open(self, key):
+        if not self.folder:
+            return
+        if key == "stations.csv" and self._show_changes():
+            key = "changes.csv"
+        if key in ("pdf", "dxf"):
+            group = _FOLDERS[self.tabs.currentIndex()]
+            key = f"{group}/{'sheets' if group == 'sections' else group}.{key}"
+        path = self.folder / key
+        if (self.folder.is_symlink() or path.parent.is_symlink() or path.is_symlink()
+                or not (path.is_file() if key else path.is_dir())
+                or not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.absolute())))):
+            self._message("결과 파일과 연결 프로그램을 확인하세요.", True)
+
+    def _busy(self, busy):
+        self.inputs.setEnabled(not busy)
+        self.close_button.setEnabled(not busy)
+        self.progress.setVisible(busy)
+
+    def start(self):
+        from .desktop import Job
+        if self.job:
+            return
+        self._clear()
+        fields = (self.source, self.output, self.template, self.previous, self.section_template)
+        paths = [Path(f.text().strip()) if f.text().strip() else None for f in fields]
+        for field, path in zip(fields, paths):
+            if field is self.output:
+                if not path or path.exists() and not path.is_dir():
+                    self._message("저장 위치를 지정하세요.", True)
+                    return
+            elif (field is self.source or path) and (not path or path.suffix.lower() != ".json" or not path.is_file()):
+                self._message(f"{field.accessibleName()} JSON 파일을 확인하세요.", True)
+                return
+        self._busy(True)
+        self._message("세 종류의 도면을 작성하고 있습니다.")
+        self.job = Job(lambda _: _run(*paths), self)
+        self.job.finished.connect(self._finished)
+        self.job.start()
+
+    def _finished(self):
+        job, self.job = self.job, None
+        job.deleteLater()
+        self._busy(False)
+        if job.error:
+            self._message(str(job.error), True)
+        else:
+            self.display(*job.result)
+
+    def done(self, result):
+        if self.job:
+            self._message("작업이 끝난 뒤 창을 닫을 수 있습니다.", True)
+        else:
+            super().done(result)
+
+
+def launch(window):
+    dialog = RoadSheetsDialog(window)
+    try:
+        dialog.exec()
+    finally:
+        if dialog.job:
+            dialog.job.wait()
+        dialog.deleteLater()

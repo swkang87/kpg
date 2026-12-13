@@ -73,7 +73,7 @@ def test_portable_contents_and_resources(repo, tmp_path, monkeypatch):
     design_smoke.check_assets(project, root)
     for name in (*build.EXAMPLES, *build.SCHEMAS, "designcore/resources/rules.json",
                  "designcore/resources/workbook.json", "designcore/resources/ledger.json",
-                 "designcore/resources/section_sheet.json"):
+                 "designcore/resources/section_sheet.json", "designcore/resources/road_sheets.json"):
         path = root / name if name.startswith("examples/") else root / "runtime" / name
         original = path.read_bytes()
         path.write_bytes(b"{}")
@@ -87,7 +87,8 @@ def test_portable_contents_and_resources(repo, tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("name", [*build.EXAMPLES, *build.SCHEMAS,
                                   "designcore/resources/rules.json", "designcore/resources/workbook.json",
-                                  "designcore/resources/ledger.json", "designcore/resources/section_sheet.json"])
+                                  "designcore/resources/ledger.json", "designcore/resources/section_sheet.json",
+                                  "designcore/resources/road_sheets.json"])
 def test_missing_tracked_asset(repo, name):
     _, items, _ = repo
     items.remove(tracked(name))
@@ -129,6 +130,24 @@ def test_sheet_trial_reintegrates_areas_read_from_dxf(tmp_path, trial_files):
     path.write_bytes(json.dumps(data).encode())
     with pytest.raises(RuntimeError, match="단면적이 다릅니다"):
         design_smoke._trial_sheet_result(path.parent, sections)
+
+
+def test_road_sheet_trial_checks_curved_axis_and_shared_profile(tmp_path, trial_files):
+    pytest.importorskip("PySide6.QtGui")
+    root, files = trial_files
+    design_smoke.check_road_sheets(root, tmp_path)
+    assert all(path.read_bytes() == data for path, data in files.items())
+    manifest, = tmp_path.rglob("road_sheets.json")
+    report = json.loads(manifest.read_bytes())
+    sections = json.loads((manifest.parent / "sections" / "sheets.json").read_bytes())
+    middle = report["stations"][5]
+    middle["e_m"], middle["n_m"] = middle["n_m"], middle["e_m"]
+    with pytest.raises(RuntimeError, match="원곡선 중앙"):
+        design_smoke._trial_road_stations(report, sections)
+    middle["e_m"], middle["n_m"] = middle["n_m"], middle["e_m"]
+    middle["design_z_m"] -= .4  # 포장 두께를 계획고에서 잘못 뺀 경우
+    with pytest.raises(RuntimeError, match="높이"):
+        design_smoke._trial_road_stations(report, sections)
 
 
 def test_editor_trials_use_packaged_examples_and_detect_ledger_drift(tmp_path, trial_files):

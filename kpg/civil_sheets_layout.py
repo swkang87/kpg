@@ -54,7 +54,7 @@ class Page:
     def kind(self):
         return self.name.split("_")[0]
 
-    def finish(self, index, total, cfg, crs):
+    def finish(self, index, total, cfg, crs, *, revision=None):
         """도곽·표제란을 배치한다. y=48부터 용지 높이 - 23까지가 도면 본문이다."""
         w, h = self.width, self.height
         title = TITLES[self.kind]
@@ -69,7 +69,8 @@ class Page:
         self.line("FRAME", (10, h-23), (w-10, h-23))
         self.text(47, h-16.5, f"{index:02} / {total:02}     {title}", "TITLE", 4.2)
         self.text(w/2, h-16.5, f"{crs}     |     표고 기준   {cfg['datum'] or '미확인'}     |     단위  m")
-        self.text(w-55, h-16.5, "KPG     검토용 가변 서식", "NOTE", 3)
+        stamp = f"KPG   검토용   |   {revision}" if revision else "KPG     검토용 가변 서식"
+        self.text(w-55, h-16.5, stamp, "NOTE", 2.45 if revision else 3)
         # 최소 A3에서도 회사 20자, 공사명 30자, 도면번호 10자와 서명 6자가 들어간다.
         x = 10
         for label, value, size in (("회사명", cfg["company"], 76), ("공사명", cfg["project"], w-316),

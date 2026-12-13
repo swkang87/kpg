@@ -12,6 +12,7 @@ def add_operations(commands):
                         help="이번 실행의 전환점 정책. 원본 측점을 변경하지 않습니다")
     design.set_defaults(operation=_design)
     for name, help_text, action in (
+        ("design-drawings", "도로 평면·종단·횡단 도면과 측점 대조표 일괄 발행", _drawings),
         ("design-sheets", "설계 입력 또는 판 이력에서 검토용 횡단 DXF, PDF와 PNG 작성", _design_sheets),
         ("design-ledger", "관보 표준 토적표와 재료별 수급 및 판별 증감 발행", _design_ledger),
         ("design-preflight", "납품 전 토적표·횡단 검수", _design_preflight),
@@ -28,6 +29,10 @@ def add_operations(commands):
         task.add_argument("--project", type=Path, required=True, help="입력 JSON 파일")
         task.add_argument("--output", type=Path, required=True, help="결과를 둘 상위 폴더")
         task.set_defaults(operation=action)
+        if name == "design-drawings":
+            task.add_argument("--template", type=Path, help="평면·종단 출력 서식 JSON")
+            task.add_argument("--section-template", type=Path, help="횡단면도 출력 서식 JSON")
+            task.add_argument("--previous", type=Path, help="이전 발행판의 road_sheets.json")
         if name == "design-sheets":
             task.add_argument("--template", type=Path, help="횡단면도 출력 서식 JSON")
         if name == "design-ledger":
@@ -91,6 +96,11 @@ def _design_comparison(args):
 
 def _design_ground(args):
     from .design_ground import command
+    return command(args)
+
+
+def _drawings(args):
+    from .road_sheets import command
     return command(args)
 
 

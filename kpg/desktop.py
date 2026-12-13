@@ -552,6 +552,7 @@ class Window(QMainWindow):
                 process.insertAction(self.a_pair if command == "photo-quality" else self.a_batch, self.field_actions[command])
         self.a_design = self.field_menu.addAction("도로·단지 설계 편집...", self._design_editor)
         self.a_ledger = self.field_menu.addAction("관보 표준 토적표...", self._ledger)
+        self.a_road_sheets = self.field_menu.addAction("도로 설계도서 (평면·종단·횡단)...", self._road_sheets)
         self.a_sheets = self.field_menu.addAction("횡단면도 작성 및 DXF 검산...", self._sheets)
         self.a_design_tools = self.field_menu.addAction("원표 비교 및 지형 검증...", self._design_tools)
         self.a_preflight = self.field_menu.addAction("납품 전 토적표·횡단 검수...", self._preflight)
@@ -600,6 +601,11 @@ class Window(QMainWindow):
     def _ledger(self):
         if not self.job:
             from .ledger_dialog import launch
+            launch(self)
+
+    def _road_sheets(self):
+        if not self.job:
+            from .road_sheets_dialog import launch
             launch(self)
 
     def _sheets(self):

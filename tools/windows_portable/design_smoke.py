@@ -32,7 +32,7 @@ def check_assets(repo, root):
     design = files("designcore")
     for name in ("schema/design-v1.schema.json", "schema/design-v2.schema.json", "schema/preflight-v1.schema.json",
                  "resources/rules.json", "resources/workbook.json", "resources/ledger.json",
-                 "resources/section_sheet.json"):
+                 "resources/section_sheet.json", "resources/road_sheets.json"):
         data = design.joinpath(name).read_bytes()
         if not json.loads(data) or data != (repo / "designcore" / name).read_bytes():
             raise RuntimeError(f"설계 자료가 비었거나 원본과 다릅니다. {name}")
@@ -331,9 +331,19 @@ def check_editor_trials(root, work):
         print(f"{project} 편집, 토적표와 이력 복원 확인")
 
 
+def _trial_prints(folder, stem, previews):
+    from PIL import Image
+
+    pdf = (folder / f"{stem}.pdf").read_bytes()
+    if not previews or not pdf.startswith(b"%PDF-") or not pdf.rstrip().endswith(b"%%EOF"):
+        raise RuntimeError(f"실행판 {stem} 도면의 미리보기 또는 PDF가 불완전합니다.")
+    for name in previews:
+        with Image.open(folder / name, formats=["PNG"]) as image:
+            image.verify()
+
+
 def check_section_sheets(root, work):
     """실행판의 기본 서식과 도로 예제로 도면을 만들고 DXF에서 읽은 면적을 다시 적산한다."""
-    from PIL import Image
     from kpg.design_sheets import check, run
 
     folder, _ = run(root / TRIAL_PROJECTS[0], work / "실행판 횡단 작도")
@@ -344,12 +354,7 @@ def check_section_sheets(root, work):
             or template != sheets["template"] or template["format"] != "KPG-section-template/1"
             or [s["station_m"] for s in sheets["sections"]] != list(range(0, 101, 10))):
         raise RuntimeError("실행판 횡단 도면의 서식 또는 측점 구성을 확인하세요.")
-    pdf = (folder / "sheets.pdf").read_bytes()
-    if not pdf.startswith(b"%PDF-") or not pdf.rstrip().endswith(b"%%EOF"):
-        raise RuntimeError("실행판 횡단 도면 PDF가 불완전합니다.")
-    for page in range(1, sheets["pages"] + 1):
-        with Image.open(folder / f"sheet-{page:03d}.png", formats=["PNG"]) as image:
-            image.verify()
+    _trial_prints(folder, "sheets", [f"sheet-{page:03d}.png" for page in range(1, sheets["pages"] + 1)])
 
     drawing = folder / "sheets.dxf"
     digest = sha256(drawing.read_bytes()).digest()
@@ -376,6 +381,55 @@ def _trial_sheet_result(result, sections):
     if any(not math.isclose(row[key], section[key], abs_tol=1e-8)
            for row, section in zip(rows, sections, strict=True) for key in ("cut_m2", "fill_m2")):
         raise RuntimeError("실행판에서 만든 원본 DXF의 절토 또는 성토 단면적이 다릅니다.")
+
+
+def _trial_road_stations(report, sections):
+    rows = report["stations"]
+    if (report["format"] != "KPG-road-drawings/1" or report["revision"] != sections["revision"]
+            or report["source_sha256"] != sections["source_sha256"]
+            or [row["station_m"] for row in rows] != list(range(0, 101, 10))
+            or report["section_pages"] != [f"sheet-{p:03d}.png" for p in range(1, sections["pages"] + 1)]
+            or len(rows) != len(sections["sections"])):
+        raise RuntimeError("실행판 도로 설계도서의 판본 또는 측점 구성이 다릅니다.")
+    for data in (report, sections):
+        _trial_totals(data, (199, 247.5), "도로 설계도서")
+    for row, section in zip(rows, sections["sections"], strict=True):
+        if (row["sheet_id"] != section["id"] or row["section_page"] != f'sheet-{section["sheet"]:03d}.png'
+                or any(row[key] != section[key] for key in ("station_id", "station_m", "face", "length_m",
+                                                            "cut_m2", "fill_m2", "cut_m3", "fill_m3"))
+                or not math.isclose(row["ground_z_m"], 30, abs_tol=1e-8)
+                or not math.isclose(row["design_z_m"], 29.5 + row["station_m"] * .02, abs_tol=1e-8)):
+            raise RuntimeError("실행판 도로 설계도서의 측점별 단면, 높이 또는 구간량이 다릅니다.")
+    # 40 m 원호의 중앙점. 동쪽으로 30 m 진행한 뒤 좌회전하는 90도 원곡선이다.
+    r = 80 / math.pi
+    center = (30 + r / math.sqrt(2), r - r / math.sqrt(2))
+    error = math.dist((rows[5]["e_m"], rows[5]["n_m"]), center)
+    if not math.isfinite(error) or error > 1e-7:
+        raise RuntimeError("실행판 도로 평면의 원곡선 중앙 좌표가 다릅니다.")
+
+
+def check_road_sheets(root, work):
+    """한 설계판에서 만든 세 도면의 측점 대응과 원위치 평면의 CAD 단위를 대조한다."""
+    import ezdxf
+    from kpg.road_sheets import run
+
+    folder, _ = run(root / TRIAL_PROJECTS[0], work / "실행판 도로 설계도서")
+    report = json.loads((folder / "road_sheets.json").read_bytes())
+    sections = json.loads((folder / "sections" / "sheets.json").read_bytes())
+    _trial_road_stations(report, sections)
+    _trial_prints(folder / "sections", "sheets", report["section_pages"])
+    for kind in ("plan", "profile"):
+        key = kind + "_pages"
+        names = {page["page"] for page in report[key]}
+        if any(not row[key] or not names.issuperset(row[key]) for row in report["stations"]):
+            raise RuntimeError(f"실행판 {kind} 도면과 측점의 연결을 확인하세요.")
+        _trial_prints(folder / kind, kind, [page["preview"] for page in report[key]])
+    for name in ("plan_world.dxf", "plan/plan.dxf", "profile/profile.dxf", "sections/sheets.dxf"):
+        doc = ezdxf.readfile(folder / name)
+        expected = ezdxf.units.M if name == "plan_world.dxf" else ezdxf.units.MM
+        if doc.units != expected or not len(doc.modelspace()) or doc.audit().has_errors:
+            raise RuntimeError(f"실행판 DXF의 단위 또는 도형을 확인하세요. {name}")
+    print("합성 도로 11단면의 평면, 종단, 횡단 및 실좌표 DXF 단위 확인")
 
 
 def check_review_examples(root, work, python):
@@ -423,3 +477,4 @@ if __name__ == "__main__":
     check_review_examples(root, Path.cwd(), Path(sys.executable))
     check_editor_trials(root, Path.cwd())
     check_section_sheets(root, Path.cwd())
+    check_road_sheets(root, Path.cwd())

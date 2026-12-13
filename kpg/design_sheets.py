@@ -24,9 +24,9 @@ def _input(source):
     if source.name.lower() == "history.json":
         from .design_history import restore_history
         doc, state, record, _, report = restore_history(source)
-        return doc, state.project, record, report["revision"]
+        return doc, state, record, report["revision"]
     doc = Document(source)
-    return doc, doc.initial.project, doc.baseline, doc.initial.project["revision"]
+    return doc, doc.initial, doc.baseline, doc.initial.project["revision"]
 
 
 def _quantity_check(result, entries):
@@ -76,39 +76,45 @@ def _verify_roundtrip(manifest, drawing):
 
 
 def run(source: Path, output: Path, template: Path | None = None):
-    from .sheet_preview import render
-
     source = _file(Path(source))
     inputs = {source: sha256(source)}
     if template is not None:
         template = _file(Path(template))
         inputs[template] = sha256(template)
     cfg = sheet_template.load(template)
-    doc, project, record, revision = _input(source)
+    doc, state, record, revision = _input(source)
 
     def build(folder):
-        manifest = dict(format=_FORMAT, id=uuid4().hex, version=__version__, template=cfg,
-                        name=project["name"], revision=revision, kind="site" if doc.site else "road",
-                        source_sha256=inputs[source], input_sha256=sorted(doc.tracked.values()),
-                        status="calculated", issues=[], cut_m3=record["cut_m3"], fill_m3=record["fill_m3"])
-        _save(folder / "template.json", cfg)
-        drawing = folder / "sheets.dxf"
-        draw(drawing, rows_of(record), manifest)
-        _verify_roundtrip(manifest, drawing)
-        render(folder, manifest)
-        if manifest["issues"]:
-            manifest["status"] = "review"
-        manifest["drawing_sha256"] = sha256(drawing)
-        path = folder / "sheets.json"
-        _save(path, manifest)
-        if path.stat().st_size > _MAX_BYTES:
-            raise ValueError("검산용 도면 기록이 64 MiB를 넘습니다. 범위를 나눠 주세요")
-        (folder / "sheets.sha256").write_text(sha256(path)+"\n", encoding="ascii", newline="\n")
-        _verify_inputs(doc.tracked)
+        manifest = write(folder, doc, state.project, record, revision, cfg, inputs[source])
         _verify_inputs(inputs)
         return manifest
 
     return _publish(output, "design-sheets", build)
+
+
+def write(folder, doc, project, record, revision, cfg, source_sha256):
+    """단독 발행과 도로 설계도서 일괄 발행에서 같은 계산판과 검산 절차를 쓴다."""
+    from .sheet_preview import render
+
+    manifest = dict(format=_FORMAT, id=uuid4().hex, version=__version__, template=cfg,
+                    name=project["name"], revision=revision, kind="site" if doc.site else "road",
+                    source_sha256=source_sha256, input_sha256=sorted(doc.tracked.values()),
+                    status="calculated", issues=[], cut_m3=record["cut_m3"], fill_m3=record["fill_m3"])
+    _save(folder / "template.json", cfg)
+    drawing = folder / "sheets.dxf"
+    draw(drawing, rows_of(record), manifest)
+    _verify_roundtrip(manifest, drawing)
+    render(folder, manifest)
+    if manifest["issues"]:
+        manifest["status"] = "review"
+    manifest["drawing_sha256"] = sha256(drawing)
+    path = folder / "sheets.json"
+    _save(path, manifest)
+    if path.stat().st_size > _MAX_BYTES:
+        raise ValueError("검산용 도면 기록이 64 MiB를 넘습니다. 범위를 나눠 주세요")
+    (folder / "sheets.sha256").write_text(sha256(path)+"\n", encoding="ascii", newline="\n")
+    _verify_inputs(doc.tracked)
+    return manifest
 
 
 def _numeric(value):

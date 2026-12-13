@@ -1,0 +1,13 @@
+{
+  "format": "KPG-road-sheets/1",
+  "plan_paper": "A3",
+  "profile_paper": "A3",
+  "plan_scale": 500,
+  "profile_scale_x": 500,
+  "profile_scale_y": 100,
+  "company": "관보",
+  "number": "RD",
+  "project": "",
+  "author": "",
+  "reviewer": ""
+}

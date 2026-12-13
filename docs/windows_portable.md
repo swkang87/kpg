@@ -4,7 +4,7 @@
 
 ## 처음 실행
 
-1. KPG-0.48.0-Windows-x64.zip을 직접 받은 경우 2단계로 이동한다. GitHub Actions에서 원하는 커밋의 **Windows portable** 실행이 성공했는지 확인하고 **KPG-Windows-x64** 아티팩트를 받는다. GitHub가 한 번 더 압축하므로 안쪽의 `KPG-Windows-x64.zip`까지 풀어야 한다. Actions 마지막 검사 단계에서 표시한 SHA-256은 안쪽 ZIP 기준이다.
+1. KPG-0.48.1-Windows-x64.zip을 직접 받은 경우 2단계로 이동한다. GitHub Actions에서 원하는 커밋의 **Windows portable** 실행이 성공했는지 확인하고 **KPG-Windows-x64** 아티팩트를 받는다. GitHub가 한 번 더 압축하므로 안쪽의 `KPG-Windows-x64.zip`까지 풀어야 한다. Actions 마지막 검사 단계에서 표시한 SHA-256은 안쪽 ZIP 기준이다.
 2. 폴더 전체를 짧은 로컬 경로에 푼다. 예를 들어 `C:\KPG` 아래에 `KPG.cmd`, `KPG-CLI.cmd`, `runtime` 폴더가 나란히 있어야 한다. 압축 탐색기 안에서 바로 실행하거나 실행 파일만 꺼내면 시작할 수 없다.
 3. **KPG.cmd**를 두 번 클릭하면 주 화면이 열린다. 프로젝트 파일을 이 실행 파일로 끌어다 놓아도 된다. 오류가 나면 콘솔 창에 표시된 내용을 확인한다.
 4. 명령행에서는 기존 문서의 `python -m kpg` 부분을 `.\KPG-CLI.cmd`로 바꾼다. 상대 경로는 명령을 실행한 폴더 기준이다.
@@ -22,6 +22,21 @@
 .\KPG-CLI.cmd design-hatch --output "..\설계 결과"
 .\KPG.cmd "D:\실습 자료\점군과 정사사진.kpg"
 ```
+
+## 도로 설계도서 일괄 작성
+
+**현장 작업 → 도로 설계도서**에서 `examples\design\trial_road.json`을 선택한다. PowerShell에서는 실행판의 KPG 폴더에서 다음 명령을 실행한다.
+
+```powershell
+$study = Join-Path $env:TEMP ("KPG-도로-" + [guid]::NewGuid().ToString("N"))
+.\KPG-CLI.cmd design-drawings --project examples\design\trial_road.json --output "$study"
+if ($LASTEXITCODE -notin @(0, 3)) { throw "도로 도면 작성에 실패했습니다." }
+explorer.exe $study
+```
+
+1. 실행별 폴더의 `stations.csv`에서 0~100 m 구간에 10 m 간격으로 11개 단면이 있는지 확인한다. 종단과 횡단의 50 m 측점에서 지반고는 30.00 m, 계획고는 30.50 m다. 종료 코드 3이면 `road_sheets.json`의 `issues` 항목을 먼저 확인한다.
+2. ZWCAD에서 `plan_world.dxf` 사본을 열어 원곡선 중앙의 동·북 좌표를 확인한다. 합성 예제에서는 각각 약 48.006 m, 7.458 m다. 이 파일은 원위치의 m 단위다. `plan\plan.dxf`, `profile\profile.dxf`, `sections\sheets.dxf`는 인쇄용 도곽을 포함한 mm 단위다.
+3. 각 폴더에서 같은 이름의 PDF를 열어 한글 글꼴과 표 배치를 확인한다. 기본 서식은 종단면도의 가로와 세로 축척이 다르므로 용지 맞춤을 끄고 100%로 인쇄한 뒤 각 축척을 따로 재 본다. 검산을 위해 `road_sheets.json`과 하위 폴더를 모두 보관한다.
 
 ## 횡단면도 작성과 수정 도면 역검산
 
@@ -144,6 +159,8 @@ $road = Get-ChildItem "..\도로 검산" -Directory -Filter "design-road-*" | So
 수량표 서식 `designcore/resources/ledger.json`과 실습 입력 `examples/design/ledger.json`, `ledger_next.json`도 포함한다. 소스와 실행판에서 각각 두 판을 순서대로 계산해 입력 및 이전 결과의 SHA-256, 합성 수량과 변경량을 검증한다. 두 환경의 전체 결과 JSON과 Excel 필수 시트별 셀 내용도 대조한다. 압축을 푼 실행판에서 도로와 단지의 계획고를 수정해 한글 경로에 저장하고 표준 토적표 8개 시트, 기준판과 편집판의 수량, 이력 복원 후 재계산 결과를 확인한다.
 
 횡단면도 서식 `designcore/resources/section_sheet.json`은 압축 해제 후 소스와 대조한다. 합성 도로 11단면을 그려 PDF와 장별 PNG를 확인하고, 수정하지 않은 DXF의 역검산 절차를 자동 검사한다. 10 m 간격의 단면적으로 다시 계산한 절토 199 ㎥와 성토 247.5 ㎥, 각 단면의 절토·성토 면적을 대조한다. 실제 ZWCAD에서의 편집과 종이 출력 축척은 사무실에서 확인한다.
+
+도로 설계도서 서식 `designcore/resources/road_sheets.json`도 소스와 대조한다. 같은 도로에서 평면·종단·횡단을 한 번에 작성해 원곡선 중앙의 좌표, 지반고·계획고, 구간별 토량, 페이지 연결, PDF와 장별 PNG를 확인한다. 원위치 평면과 인쇄용 도면의 DXF를 다시 열어 m와 mm 단위를 구분해 검사한다.
 
 ## 외부 구성 요소
 
