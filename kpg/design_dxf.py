@@ -98,9 +98,13 @@ def _read(path, layer):
         doc = ezdxf.readfile(path)
     except (OSError, ezdxf.DXFError, ValueError, IndexError, TypeError, ArithmeticError) as exc:
         raise ValueError("중심선 DXF를 읽을 수 없습니다. 파일 형식과 손상 여부를 확인하세요") from exc
+    return _collect(doc.modelspace(), layer)
+
+
+def _collect(entities, layer):
     edges = []
     anchor = None
-    for entity in doc.modelspace():
+    for entity in entities:
         if entity.dxf.layer.casefold() != layer.casefold():
             continue
         if entity.dxftype() in ("TEXT", "MTEXT", "POINT"):

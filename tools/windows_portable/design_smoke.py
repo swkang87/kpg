@@ -432,6 +432,30 @@ def check_road_sheets(root, work):
     print("합성 도로 11단면의 평면, 종단, 횡단 및 실좌표 DXF 단위 확인")
 
 
+def check_plan(root, work):
+    """합성 DXF를 발행하고 독립 사본의 지형·단면·간섭 위치를 다시 계산한다."""
+    import ezdxf
+    from kpg.plan_base import BaseMap
+    from kpg.plan_sample import sample, sample_section
+    from kpg.plan_task import publish, run
+    from kpg.report import sha256
+
+    example = work / "현황도 합성 실습"
+    example.mkdir(parents=True)
+    spec = sample(example)
+    spec["section"] = sample_section()
+    base = BaseMap(example / "base.dxf")
+    folder, report = publish(base, spec, work)
+    _, replay = run(folder / "plan.json", work)
+    combined = ezdxf.readfile(folder / "combined.dxf")
+    if (report != replay or report["object_count"] != 3 or len(report["stations"]) != 11
+            or not math.isclose(report["cut_m3"], 114.91305948, abs_tol=1e-7)
+            or not (folder / "road.json").is_file() or sha256(folder / "base.dxf") != base.digest
+            or combined.units != ezdxf.units.M or combined.audit().has_errors):
+        raise RuntimeError("현황도 위 도로 계획과 발행판 재계산을 확인하세요.")
+    print("합성 현황도 11측점의 계획선, 간섭 후보, 토공량과 도면 재개방 확인")
+
+
 def check_review_examples(root, work, python):
     """미확인 자료를 포함한 지형 예제는 결과가 발행되고 검토 코드 3이 반환돼야 한다."""
     from openpyxl import load_workbook
@@ -478,3 +502,4 @@ if __name__ == "__main__":
     check_editor_trials(root, Path.cwd())
     check_section_sheets(root, Path.cwd())
     check_road_sheets(root, Path.cwd())
+    check_plan(root, Path.cwd())

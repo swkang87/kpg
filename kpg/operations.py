@@ -5,6 +5,12 @@ from .config import InputError
 
 
 def add_operations(commands):
+    plan = commands.add_parser("design-plan", help="현황 DXF에 도로 계획선과 간섭 후보를 표시한 사본 작성")
+    source = plan.add_mutually_exclusive_group(required=True)
+    source.add_argument("--project", type=Path, help="현황도 설계 설정 plan.json")
+    source.add_argument("--example", action="store_true", help="합성 마을안길 확장 예제 발행")
+    plan.add_argument("--output", type=Path, required=True, help="실행마다 새 폴더를 둘 상위 폴더")
+    plan.set_defaults(operation=_plan)
     design = commands.add_parser("design-run", help="설계 야장과 토공선으로 양단면 토적표 계산")
     design.add_argument("--project", type=Path, required=True, help="설계 원본 design.json")
     design.add_argument("--output", type=Path, required=True, help="실행별 새 폴더를 만들 상위 폴더")
@@ -96,6 +102,11 @@ def _design_comparison(args):
 
 def _design_ground(args):
     from .design_ground import command
+    return command(args)
+
+
+def _plan(args):
+    from .plan_task import command
     return command(args)
 
 

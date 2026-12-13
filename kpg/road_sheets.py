@@ -118,6 +118,17 @@ def _finish(folder, manifest, previous, inputs):
     return manifest
 
 
+def road_input(source):
+    doc, state, record, revision = design_sheets._input(source)
+    if doc.site:
+        raise ValueError("도로 설계도서에는 도로 입력이 필요합니다. 단지 횡단은 design-sheets를 이용하세요")
+    project = state.project
+    line = doc.line
+    if state.alignment != doc.initial.alignment:
+        line = build_alignment(state.alignment["ips"], state.alignment["start_sta_m"])
+    return doc, project, record, revision, line
+
+
 def run(source: Path, output: Path, template: Path | None = None, previous: Path | None = None,
         section_template: Path | None = None):
     source, template, previous, section_template = (
@@ -129,13 +140,7 @@ def run(source: Path, output: Path, template: Path | None = None, previous: Path
     cfg, cross = load(template), sheet_template.load(section_template)
     if section_template is None:
         cross["company"] = cfg["company"]
-    doc, state, record, revision = design_sheets._input(source)
-    if doc.site:
-        raise ValueError("도로 설계도서에는 도로 입력이 필요합니다. 단지 횡단은 design-sheets를 이용하세요")
-    project = state.project
-    line = doc.line
-    if state.alignment != doc.initial.alignment:
-        line = build_alignment(state.alignment["ips"], state.alignment["start_sta_m"])
+    doc, project, record, revision, line = road_input(source)
     identity = {k: project[k] for k in ("name", "alignment_id", "horizontal_crs", "vertical_datum")}
 
     def build(folder):

@@ -24,6 +24,7 @@ KPG-46-*-private*/
 KPG-46-*-private*.zip
 design-ledger-*/
 # 도로·단지 원본에서 발행한 설계 도면과 검산 자료
+design-plan-*/
 design-drawings-*/
 design-sheets-*/
 design-sheet-check-*/
