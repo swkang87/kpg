@@ -63,6 +63,10 @@ def review(base, spec, root, terrain_cache=None):
 
 def inspect_layout(base, roles, data):
     issues = base.warnings(roles) + data.plan["issues"]
+    for row in data.rows:
+        span = row.get("terrain_span")
+        if span and span["blocked"]:
+            issues.append(f'{span["start_m"]:g}~{span["end_m"]:g} m 지형 보류 · {span["reason"]}')
     if not base.doc.units:
         issues.append("현황도 삽입 단위 미지정. 사용자가 확인한 모형 1단위 = 1 m 적용")
     objects, shapes = _objects(base, roles, issues)

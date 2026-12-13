@@ -31,6 +31,9 @@ def reopen(path, parent):
     spec = _read(path, 16)
     if spec.get("format") != "KPG-widen/1" or not isinstance(spec.get("base"), str):
         raise ValueError("확장 비교 설정을 확인하세요")
+    from .terrain_select import resolve_input
+
+    spec = resolve_input(spec, path.parent)
     base = BaseMap(path.parent / spec["base"])
     previous = path.with_name("comparison.json")
     if previous.exists():
@@ -71,7 +74,9 @@ class WidenDialog(QDialog):
         form.addWidget(label("01   현황 포장과 계획 폭", "accent"))
         self.layer = QComboBox()
         self.layer.addItem("기존 포장 레이어 확인", None)
-        for n in sorted({f.layer for f in base.features if f.kind in ("LINE", "POLYLINE", "LWPOLYLINE", "ARC")}):
+        for n in sorted(
+            {f.layer for f in base.features if f.kind in ("LINE", "POLYLINE", "LWPOLYLINE", "ARC")}
+        ):
             flag = "   ·  후보" if "existing_observed" in suggestions(n) else ""
             self.layer.addItem(n + flag, n)
         self.layer.setCurrentIndex(max(0, self.layer.findData(spec.get("observed", {}).get("layer"))))
@@ -109,6 +114,11 @@ class WidenDialog(QDialog):
         self.lowered.setChecked(
             any(o.get("removal", {}).get("ground_stage") == "after" for o in options.values())
         )
+        if spec.get("terrain"):
+            item = spec["terrain"]
+            self.lowered.setChecked(item["stage"] == "post_demo")
+            self.lowered.setEnabled(False)
+            form.addWidget(label("검토 삼각망  " + item["sha256"][:12] + "  ·  빨강은 결측", "muted"))
         self.original_depth = self.depth.text(), self.lowered.isChecked()
         form.addLayout(_line(label("두께 (m)"), self.depth, self.lowered))
         self.taper = _field("D안  측점, 좌측 비율   예) 20,0 ; 50,1")
@@ -162,7 +172,9 @@ class WidenDialog(QDialog):
         self.canvas.picked.connect(self._add)
         work.addWidget(self.canvas, 1)
         work.addWidget(
-            label("대안 행을 선택하면 도면에 표시됩니다.   ·   E안 선택 시 시점부터 차례로 지정하세요.", "muted")
+            label(
+                "대안 행을 선택하면 도면에 표시됩니다.   ·   E안 선택 시 시점부터 차례로 지정하세요.", "muted"
+            )
         )
         self.table = _table(
             ["안", "계획 ㎡", "철거 ㎥", "건물 ㎡", "담장 m", "필지 ㎡", "절토 ㎥", "성토 ㎥", "상태"]
@@ -434,18 +446,33 @@ class WidenDialog(QDialog):
         self.canvas.points = _points(self.points.text()) if k == "E" else []
         self.canvas.update()
         self.hint.setText(
-            k + "안   ·   " + TITLES[k] + "    |    " + str(len(a["widths"])) + "개 측선    |    " + a["state"]
+            k
+            + "안   ·   "
+            + TITLES[k]
+            + "    |    "
+            + str(len(a["widths"]))
+            + "개 측선    |    "
+            + a["state"]
         )
         notes = (
             "   /   ".join(a["blockers"] + a["notes"])
             or "확인된 범위의 검토값입니다. 실제 편입과 법령 기준은 미검토입니다."
         )
+        if "coverage" in a:
+            c = a["coverage"]
+            if c["missing_m2"] is not None:
+                self.hint.setText(
+                    self.hint.text()
+                    + f"    |    결측 {c['missing_m2']:.3f} ㎡ · 보류 {c['missing_length_m']:g} m"
+                )
         self.status.setToolTip(notes)
         self.status.setText(notes[:150])
         self.add_station.setEnabled(bool(a["widths"]))
         self.adopt.setEnabled(bool(a["transitions_m"] or a.get("missing_stations_m")))
         self.correct.setEnabled(any("source_sha256" in w for w in a["widths"]))
-        self.issue.setEnabled(bool(self.saved and not a["blockers"] and a["totals"].get("cut_m3") is not None))
+        self.issue.setEnabled(
+            bool(self.saved and not a["blockers"] and a["totals"].get("cut_m3") is not None)
+        )
 
     def _open(self):
         if self.saved:

@@ -471,6 +471,19 @@ def check_widen(root, work):
                 or not math.isclose(option["totals"]["removal_plan_m3"], 35, abs_tol=1e-6)):
             raise RuntimeError(f"{key}안의 철거량 또는 판별 재계산을 확인하세요")
     print("한글 경로 확장 대안 5건 재계산 및 도면 지문 확인")
+    from kpg.widen_sample import sample_terrain
+    linked = work / "지형 전달 연습"
+    linked.mkdir()
+    sample_terrain(linked)
+    folder, _ = run(linked / "widen.json", work)
+    first = verify(folder / "comparison.json")
+    _, second = run(folder / "widen.json", work, previous=folder / "comparison.json")
+    for key, missing in zip("ABCDE", (2, 4, 0, 3.95, 2)):
+        before, after = (v["options"][key] for v in (first, second))
+        if (before["digest"] != after["digest"] or not math.isclose(after["totals"]["missing_m2"], missing,
+                abs_tol=1e-6) or after["totals"]["cut_m3"] != (None if missing else 150)):
+            raise RuntimeError(f"{key}안의 지형 결측 검산에 실패했습니다")
+    print("한글 경로 설계 삼각망 5건 재개방과 구간 결측 확인")
 
 
 def check_review_examples(root, work, python):

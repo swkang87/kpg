@@ -198,6 +198,9 @@ class PlanCanvas(QWidget):
                         continue
                     color = "#ffe09b" if k == "axis" else "#52ead3" if k.endswith("edge") else "#cc96ff"
                     line(pts, color, 1.8 if k == "axis" else 2.2, dashed=k == "axis")
+            from .terrain_span import outlines
+            for boundary in outlines(self.result.layout.rows):
+                line(boundary, "#ff4455", 2., "#95f13c51")
             # 진행 방향에 따라 편측 확장의 좌우가 바뀐다. 중심선 위에 진행 화살표를 놓는다.
             prev = None
             for seg in plan["segments"]:

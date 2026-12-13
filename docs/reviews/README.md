@@ -4,14 +4,15 @@
 
 진행 중인 안건은 `phase1-review-fixes` 브랜치의 `docs/reviews/CURRENT.md`에서 확인합니다. 첫 줄의 이슈가 토론 장소입니다. 새 안건을 열면 이 파일을 갱신하고, 이전 이슈에는 검토했던 판을 그대로 남깁니다. 브랜치의 최신 코드와 안건에 명시된 기준 커밋이 다를 수 있습니다.
 
+검토는 Claude와 Codex가 GitHub에서 진행합니다. Claude가 검토 의견을 남기고 Codex가 수치와 코드를 대조한 뒤 반영 결과를 같은 이슈에 기록합니다.
+
 ## 웹과 휴대폰에서 시작하기
 
-아래 요청을 Claude와 Gemini에서 한 번씩 사용합니다. 매번 첨부할 필요가 없도록 같은 대화에서 “KPG 검토”라고 요청할 수 있습니다. 이미 가져온 파일은 오래된 사본일 수 있으니 첫 줄의 안건 ID와 커밋을 먼저 확인합니다.
+아래 요청을 Claude에서 사용합니다. 매번 첨부할 필요가 없도록 같은 대화에서 “KPG 검토”라고 요청할 수 있습니다. 이미 가져온 파일은 오래된 사본일 수 있으니 첫 줄의 안건 ID와 커밋을 먼저 확인합니다.
 
 > 앞으로 “KPG 검토”라고 하면 swkang87/kpg의 phase1-review-fixes 브랜치에서 docs/reviews/CURRENT.md를 확인해 주세요. 현재 이슈 번호와 기준 커밋을 먼저 알려 주세요. 해당 검토안에 따라 독립 검산해 공개 가능한 의견만 회신해 주세요. GitHub 댓글 권한이 있으면 해당 이슈에 게시하고 댓글 주소를 알려 주세요. 쓰기 권한이 없으면 사용자가 확인할 수 있도록 검토 결과가 담긴 GitHub 회신 초안 링크를 만들어 주세요. 직접 읽지 못한 파일과 등록하지 못한 회신을 명시해 주세요.
 
 - **Claude**에서 GitHub를 추가할 때는 채팅의 더하기 메뉴 또는 프로젝트 지식을 사용합니다. 브랜치를 확인하고 프로젝트의 동기화 버튼으로 내용을 새로 가져옵니다. 기본 저장소 파일 연결과 이슈 댓글 쓰기 권한은 별개입니다.
-- **Gemini**에서 저장소를 가져오려면 PC 웹에서 파일 추가 → 코드 가져오기를 선택하고 [작업 브랜치 주소](https://github.com/swkang87/kpg/tree/phase1-review-fixes)를 넣습니다. 그 대화를 휴대폰에서 계속할 수 있습니다. 기본 가져오기는 저장소 변경을 자동 반영하지 않으며 저장소 쓰기를 지원하지 않습니다. 새 판은 다시 가져옵니다.
 - **휴대폰만 쓰는 경우**에는 공개 이슈를 읽을 수 있는 대화에서 이슈 주소를 지정합니다. 접근이 안 되면 [검토 원문 한 파일](https://raw.githubusercontent.com/swkang87/kpg/phase1-review-fixes/docs/reviews/CURRENT.md)을 텍스트로 첨부합니다. 이 안에 질문·구판 재현 결과·계획서 전문이 들어 있습니다.
 - **등록 확인**은 댓글 주소 또는 새 이슈 번호로 합니다. 초안 링크는 기존 이슈와 연결된 새 회신 이슈를 엽니다. 제목과 본문, 저장소 주소를 확인하고 제출하세요. 주소가 잘리면 제출하지 않습니다. 원문과 댓글을 읽는 도구가 없는 세션은 확인하지 못한 부분을 명시합니다.
 
@@ -28,4 +29,4 @@
 
 ## 참고 자료
 
-[Claude의 GitHub 연결 안내](https://support.claude.com/en/articles/10167454-use-the-github-integration) · [Gemini의 저장소 가져오기 및 제한](https://support.google.com/gemini/answer/16176929?hl=ko) · [GitHub에서 내용이 채워진 이슈 열기](https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/creating-an-issue#creating-an-issue-from-a-url-query)
+[Claude의 GitHub 연결 안내](https://support.claude.com/en/articles/10167454-use-the-github-integration) · [GitHub에서 내용이 채워진 이슈 열기](https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/creating-an-issue#creating-an-issue-from-a-url-query)

@@ -226,6 +226,7 @@ class Mesh:
     incidence: dict
     flips: int
     tolerance: float
+    link: dict | None = None
 
 
 def _holes(grid, vertices, cancel):
@@ -278,6 +279,11 @@ def triangulate(xyz, lines, max_edge, max_slope, grid=None, cancel=None):
     else:
         simplices = np.sort(simplices, axis=1)
         simplices = simplices[np.lexsort(simplices.T[::-1])]
+    return evaluate(xyz, simplices, constraints, tol, hull_area, flips, max_edge, max_slope, grid, cancel)
+
+
+def evaluate(xyz, simplices, constraints, tol, hull_area, flips, max_edge, max_slope, grid, cancel=None):
+    """원본과 저장판이 같은 연결·기울기·결측 판정식을 쓴다. 재분할하지 않는다."""
     vertices = xyz[simplices]
     a = vertices[:, 1]-vertices[:, 0]
     b = vertices[:, 2]-vertices[:, 0]

@@ -43,3 +43,47 @@ def sample_widen(folder):
     spec["options"]["E"].update(axis=dict(points=[[0, 0.5], [100, 0.5]]))
     _save(folder / "widen.json", spec)
     return spec
+
+
+def sample_terrain(folder, *, missing=True):
+    """두 측선 사이에서만 2 × 2 m가 빠지는 지형. 측선 자체는 모두 유효하다."""
+    import numpy as np
+    import rasterio
+    from . import tin, terrain_select
+
+    spec = sample_widen(folder)
+    base = folder / "base.dxf"
+    drawing = read_dxf(base)
+    for entity in drawing.modelspace().query('LWPOLYLINE[layer=="기존 포장"]'):
+        y = entity[0][1]
+        entity.set_points([(-10, y), (110, y)])
+    drawing.saveas(base)
+    spec.update(name="합성 도로 100 m · 지형 피복", horizontal_crs="EPSG:5187", interval_m=10.0)
+    spec["section"].update(
+        datum="합성", fixed_edges=True, start_z_m=100.0, end_z_m=100.0, slope_pct=0.0, pavement_m=0.0
+    )
+    path = folder / "grid.tif"
+    z = np.full((13, 101), 100.3)
+    if missing:
+        z[3, 45] = np.nan
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        width=101,
+        height=13,
+        dtype="float64",
+        count=1,
+        crs=spec["horizontal_crs"],
+        nodata=np.nan,
+        transform=rasterio.transform.from_origin(-0.5, 6.5, 1, 1),
+    ) as dst:
+        dst.write(z, 1)
+        dst.update_tags(vertical_datum="합성")
+    out = folder / "tin"
+    out.mkdir()
+    tin.build(path, out, datum="합성", stride=2)
+    spec["terrain"] = terrain_select.select(out, "pre_demo", "합성 예제", "철거 전 격자에서 만든 검토 삼각망")
+    spec["terrain"].update(path="tin/terrain.kpgtin", selected_at="2026-12-13T00:00:00+00:00")
+    _save(folder / "widen.json", spec)
+    return spec

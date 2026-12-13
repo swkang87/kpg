@@ -1,5 +1,4 @@
 """지형 TIN과 공종별 측선의 연속 교집합을 평가한다. 검증점은 지형에 넣지 않는다."""
-from collections import defaultdict
 from itertools import pairwise
 from math import fsum, hypot, isclose, ulp
 from pathlib import Path
@@ -11,7 +10,7 @@ import shapely
 
 from designcore.geometry import number
 from designcore.project import parse_json
-from . import __version__, tin
+from . import __version__, tin, terrain_link, terrain_span
 from .design_ground import _known
 from .design_road import _fields, _label, _positive
 from .design_task import _file, _publish, _save, _verify_inputs
@@ -30,12 +29,14 @@ def _numeric(x, title):
 
 
 def _validate(p):
-    _fields(p, "format alignment_id horizontal_crs vertical_datum points max_edges_m max_slope_deg stations",
-            "text_verified center_half_m block_m min_independent breaklines warn_edge_m review_m")
+    _fields(p, "format alignment_id horizontal_crs vertical_datum max_edges_m max_slope_deg stations",
+            "points terrain text_verified center_half_m block_m min_independent breaklines warn_edge_m review_m")
     if p["format"] != "KPG-coverage/1":
         raise ValueError("KPG-coverage/1 지형 피복 입력이 필요합니다")
     _label(p["alignment_id"], "노선")
-    if not isinstance(p["points"], str) or not p["points"].strip():
+    if ("points" in p) == ("terrain" in p) or "terrain" in p and "breaklines" in p:
+        raise ValueError("절점 CSV 또는 설계 삼각망 하나를 선택하세요. 제약선은 지형에 저장한 값을 사용합니다")
+    if "points" in p and (not isinstance(p["points"], str) or not p["points"].strip()):
         raise ValueError("지형 CSV 경로를 지정하세요")
     for field in ("horizontal_crs", "vertical_datum"):
         if not isinstance(p[field], str):
@@ -111,6 +112,7 @@ def _crossings(mesh, tree, station, left, right):
     a, b = e+u*right, n+v*right
     box = shapely.box(min(x, a)-tol, min(y, b)-tol, max(x, a)+tol, max(y, b)+tol)
     indices = tree.query(box)
+    indices = indices[mesh.accepted[indices]]
     ids, inverse = np.unique(mesh.triangles[indices], return_inverse=True)
     x, y, z = mesh.xyz[ids].T
     x, y = x-e, y-n
@@ -222,6 +224,22 @@ def _rate(p, station, row, checks, blocked):
                reason=" / ".join(stop+review))
 
 
+def _span(leg, a, b, index, allowed):
+    leg.update(missing_m2=None, missing_wkt=None)
+    if a["station_m"] == b["station_m"] or None in (a["left_m"], b["left_m"]):
+        return
+    def xy(row, key):
+        t = row[key]
+        return row["e_m"]+t*row["right_e"], row["n_m"]+t*row["right_n"]
+    poly = shapely.Polygon([xy(a, "left_m"), xy(b, "left_m"), xy(b, "right_m"), xy(a, "right_m")])
+    if a["required_m"] == b["required_m"] == 0:
+        return
+    result = index.inspect(poly, allowed=allowed)
+    leg.update(missing_m2=result["missing_m2"], missing_wkt=result["missing_wkt"])
+    if result["blocked"]:
+        leg.update(connected=False, blocked=True, reason=" / ".join(filter(None,[leg["reason"],result["reason"]])))
+
+
 def _evaluate(p, items, mesh):
     tree = shapely.STRtree(shapely.linestrings(mesh.xyz[mesh.triangles, :2]))
     half = p.get("center_half_m", 0)
@@ -242,7 +260,9 @@ def _evaluate(p, items, mesh):
                                      surface=s["surface"], center_z_m=center, e_m=s["e_m"], n_m=s["n_m"],
                                      right_e=s["right_e"], right_n=s["right_n"], **_coverage(selected, bounds, tol))
             batch.append((s, results, observed))
+    index = terrain_span.SurfaceIndex(mesh) if mesh.link else None
     for edge, batch in by_edge.items():
+        allowed = (mesh.longest <= edge+mesh.tolerance) & (mesh.slope <= p["max_slope_deg"]+1e-10)
         blocked = False
         for role in _ROLES:
             group = [c for _, _, observed in batch for c in observed if c["role"] == role]
@@ -276,6 +296,8 @@ def _evaluate(p, items, mesh):
                                  start_m=a["station_m"], end_m=b["station_m"], connected=a["covered"] and b["covered"],
                                  blocked=a["status"] != "covered" or b["status"] != "covered",
                                  reason=" / ".join(dict.fromkeys([x for x in [a["reason"], b["reason"]] if x]))))
+                if index:
+                    _span(legs[-1], a, b, index, allowed)
             intervals.extend(legs)
             good = sum(row["covered"] for row in applicable)
             summary.append(dict(max_edge_m=edge, work_item=item, covered=good, total=len(applicable),
@@ -306,15 +328,22 @@ def run(path: Path, output: Path):
     tracked = {path: sha256(path)}
     p = parse_json(path.read_text(encoding="utf-8-sig"))
     items = _validate(p)
-    points = _file(path.parent / p["points"])
-    tracked[points] = sha256(points)
-    nodes = tin._csv(points, tin.MAX_NODES, None)
-    xyz = np.asarray(list(nodes.values()), dtype=float)
-    tin._validate_mesh_points(None, xyz)
-    # 한 번 만든 동일한 TIN에서 최대변과 경사 조건만 따로 적용한다. 유효면 0개도 결과로 남긴다.
-    mesh = tin.triangulate(xyz, tin._index_lines(p.get("breaklines", []), nodes), 1e10, 90)
+    if "terrain" in p:
+        from .design_road import _source
+        points, _ = _source(path.parent, p["terrain"], tracked)
+        nodes, mesh, _ = terrain_link.read(points, p["terrain"], dict(p, length_unit="m"))
+    else:
+        points = _file(path.parent / p["points"])
+        tracked[points] = sha256(points)
+        nodes = tin._csv(points, tin.MAX_NODES, None)
+        xyz = np.asarray(list(nodes.values()), dtype=float)
+        tin._validate_mesh_points(None, xyz)
+        # 한 번 만든 동일한 TIN에서 최대변과 경사 조건만 따로 적용한다. 유효면 0개도 결과로 남긴다.
+        mesh = tin.triangulate(xyz, tin._index_lines(p.get("breaklines", []), nodes), 1e10, 90)
     _independence(p, mesh)
     result = _evaluate(p, items, mesh)
+    if any(leg.get("missing_m2") for leg in result["intervals"]):
+        result["messages"].append("측선 사이에 지형 결측이 있습니다. intervals.csv의 결측 경계를 확인하세요.")
     result.update(format="KPG-coverage-result/1", version=__version__, alignment_id=p["alignment_id"],
                   project_sha256=tracked[path], points_sha256=tracked[points], point_count=len(nodes),
                   horizontal_crs=p["horizontal_crs"], vertical_datum=p["vertical_datum"],

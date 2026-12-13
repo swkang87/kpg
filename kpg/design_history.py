@@ -88,6 +88,8 @@ def _names(original):
         source = original[key]["path"]
         _require(isinstance(source, str) and source.strip(), "원본 참조 파일명 오류")
         ext = ".dxf" if source.lower().endswith(".dxf") else ".json" if key == "alignment" else ".csv"
+        if key == "terrain" and original[key].get("kind") == "tin_link":
+            ext = ".kpgtin"
         names[key] = key + ext
     return ("site.json" if site else "road.json"), names
 

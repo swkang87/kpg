@@ -28,7 +28,8 @@ def read(path):
         if not isinstance(spec["road"], str) or not spec["road"]:
             raise ValueError("연결할 도로 설계 파일을 지정하세요")
         spec["road"] = str(_file(path.parent/spec["road"]))
-    return base, spec
+    from .terrain_select import resolve_input
+    return base, resolve_input(spec, path.parent)
 
 
 def _save_inputs(folder, base, config, data):
@@ -39,11 +40,12 @@ def _save_inputs(folder, base, config, data):
     saved = dict(config, base="base.dxf", base_sha256=base.digest)
     if "road" in saved:
         saved["road_sha256"] = data.road_digest
-    _save(folder/"plan.json", saved)
+    from .terrain_select import portable
+    _save(folder/"plan.json", portable(folder, saved))
     if data.axis:
         axis_document(data.axis).saveas(folder/"axis.dxf")
     if data.road:
-        project = data.road
+        project = portable(folder, data.road)
         for key in ("alignment", "terrain"):
             project[key]["sha256"] = sha256(folder/project[key]["path"])
         _save(folder/"road.json", project)
@@ -75,6 +77,8 @@ def publish(base, spec, output, *, inputs=None, expected=None):
                       mode="road" if data.revision else "plan", revision=data.revision or None,
                       review_layers=spec["roles"], layers=names, stations=rows, issues=result.issues,
                       conflicts=result.conflicts, object_count=unique, cut_m3=data.cut_m3, fill_m3=data.fill_m3)
+        from .terrain_span import write
+        write(folder, report, data.rows)
         _save(folder/"review.json", report)
         files = [f"{sha256(p)}  {p.name}\n" for p in sorted(folder.iterdir())]
         (folder/"plan.sha256").write_text("".join(files), encoding="ascii", newline="\n")

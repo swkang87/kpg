@@ -47,7 +47,7 @@ def _rows(record, sections):
 
 def _stations(rows, data, sections, profile):
     # 판본과 페이지가 바뀌어도 같은 단면을 찾는다. 앞 구간량을 단면 형상 지문에 섞지 않는다.
-    skip = {"sheet_id", "sheet_label", "length_m", "cut_m3", "fill_m3"}
+    skip = {"terrain_span", "sheet_id", "sheet_label", "length_m", "cut_m3", "fill_m3"}
     fields = ("sheet_id", "sheet_label", "station_id", "station_m", "face", "axis_station_m",
               "e_m", "n_m", "design_z_m", "ground_z_m", "length_m", "cut_m2", "fill_m2",
               "cut_m3", "fill_m3", "issue")
@@ -141,6 +141,8 @@ def run(source: Path, output: Path, template: Path | None = None, previous: Path
     if section_template is None:
         cross["company"] = cfg["company"]
     doc, project, record, revision, line = road_input(source)
+    if any(row.get("terrain_span", {}).get("blocked") for row in record["sections"]):
+        raise ValueError("측선 사이 지형 결측 검토 전 도서 발행을 보류합니다")
     identity = {k: project[k] for k in ("name", "alignment_id", "horizontal_crs", "vertical_datum")}
 
     def build(folder):

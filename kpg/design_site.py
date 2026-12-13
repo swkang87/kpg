@@ -10,6 +10,8 @@ from designcore.project import parse_json
 from designcore.site import calculate
 
 from . import __version__
+from .terrain_link import describe
+from . import terrain_span
 from .design_road import _label, _positive, _source, _terrain
 from .design_task import _digest, _file, _publish, _save, _verify_inputs
 from .report import write_csv
@@ -86,12 +88,13 @@ def _compute(path, data, tracked, terrain=None):
     positions, left, right = _stations(data["axis"], data["blocks"])
     terrain_path, digest = _source(path.parent, data["terrain"], tracked)
     if terrain is None:
-        terrain = _terrain(terrain_path, data["terrain"])
+        terrain = _terrain(terrain_path, data["terrain"], data)
     sections = [dict(station_m=p.station_m, e_m=p.e_m, n_m=p.n_m, right_e=p.right_e, right_n=p.right_n,
                      ground=terrain.section(p, left, right)) for p in positions]
     result = calculate(data["blocks"], sections)
+    terrain_span.site_spans(terrain, result)
     return dict(format="KPG-site-result/1", kpg_version=__version__, input=data,
-                source_sha256={"terrain": digest}, stations_m=[p.station_m for p in positions],
+                source_sha256={"terrain": digest}, terrain_review=describe(terrain), stations_m=[p.station_m for p in positions],
                 **result)
 
 
@@ -115,6 +118,7 @@ def run(project_path, output):
     def build(folder):
         record = _compute(path, data, inputs)
         record["source_sha256"]["site"] = inputs[path]
+        terrain_span.write(folder, record, record["rows"])
         _save(folder / "site.json", record)
         write_csv(folder / "site_blocks.csv", "block_id area_m2 cut_m3 fill_m3 quantity_complete".split(),
                   record["summaries"])
@@ -129,6 +133,7 @@ def run(project_path, output):
 def command(args):
     folder, record = run(args.project, args.output)
     print(f"단지 블록 {len(record['summaries'])}개 / 블록별 횡단 {len(record['rows'])}개  {folder}")
+    print(record["terrain_review"].get("status", "DXF 지형선"))
     if not record["quantity_complete"]:
         print("미산정 단면이 있어 전체 수량을 보류했습니다. site_sections.csv를 확인하세요.")
         return 3

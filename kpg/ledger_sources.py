@@ -87,6 +87,8 @@ def _convert(record):
         coordinates = record["input"]
 
     # 검산 명령과 같은 기준으로 구간 길이, 양단면 평균 구간량, 공종별 합계와 누락을 검사한다.
+    if any(r.get("terrain_span", {}).get("blocked") for r in record.get("sections", record.get("rows", []))):
+        raise ValueError("측선 사이 지형 결측·사면 검토 전 전체 토적표 발행을 보류합니다")
     groups, _, meta, complete = _groups(record)
     for (line, item), series in groups.items():
         if item == "cut" and not any(row["length_m"] for row in series):

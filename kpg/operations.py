@@ -5,10 +5,19 @@ from .config import InputError
 
 
 def add_operations(commands):
+    link = commands.add_parser("design-terrain", help="선택한 제약 삼각망을 도로·단지 설계 사본에 연결")
+    link.add_argument("--source", type=Path, required=True, help="TIN 결과 폴더 또는 terrain.kpgtin")
+    link.add_argument("--project", type=Path, required=True, help="도로 또는 단지 입력 JSON")
+    link.add_argument("--output", type=Path, required=True, help="비교판을 저장할 위치")
+    link.add_argument("--stage", required=True, choices=["pre_demo", "post_demo"], help="측량 시점 · 철거 전/후")
+    link.add_argument("--reviewer", required=True, help="선택 담당자")
+    link.add_argument("--reason", required=True, help="원본 선택 근거")
+    link.set_defaults(operation=_terrain_link)
     widen = commands.add_parser("design-widen", help="관측 포장 폭으로 확장 대안과 저촉량 비교")
     source = widen.add_mutually_exclusive_group(required=True)
     source.add_argument("--project", type=Path, help="확장 검토 설정 widen.json")
     source.add_argument("--example", action="store_true", help="합성 가변폭 도로")
+    source.add_argument("--terrain-example", action="store_true", help="두 측선 사이에 결측을 둔 합성 도로의 A~E안 비교")
     source.add_argument("--inspect", type=Path, help="현황 DXF 역할 후보와 지문")
     source.add_argument("--verify", type=Path, help="이전 결과 comparison.json과 파일 지문 검사")
     widen.add_argument("--output", type=Path, help="새 실행 폴더를 둘 위치")
@@ -217,3 +226,8 @@ def _batch(args):
     status = read_batch(path)["status"]
     print(f"일괄 작업 기록  {path / 'batch.json'}")
     return {"completed": 0, "cancelled": 130, "failed": 1}[status]
+
+
+def _terrain_link(args):
+    from .terrain_select import command
+    return command(args)

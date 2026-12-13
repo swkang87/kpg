@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 
 from designcore.project import parse_json
 from designcore.revisions import fingerprint
-from . import __version__
+from . import __version__, terrain_select, terrain_span
 from .design_document import Document
 from .design_road import _label
 from .design_task import _file, _publish, _save, _verify_inputs
@@ -37,7 +37,14 @@ def verify(path):
     manifest = _file(folder / "files.json")
     files = _read(manifest, 16)
     if (
-        not {"comparison.json", "comparison.xlsx", "comparison.png", "comparison.pdf", "base.dxf", "widen.json"}
+        not {
+            "comparison.json",
+            "comparison.xlsx",
+            "comparison.png",
+            "comparison.pdf",
+            "base.dxf",
+            "widen.json",
+        }
         <= files.keys()
     ):
         raise ValueError("발행 지문 필수 파일이 누락됐습니다")
@@ -70,7 +77,7 @@ def _draw(folder, base, spec, result):
         raise ValueError("현황도 사본 지문 불일치")
     axis_document(data.axis).saveas(folder / "axis.dxf")
     if data.road is not None:
-        road = deepcopy(data.road)
+        road = terrain_select.portable(folder, deepcopy(data.road))
         for key in ("alignment", "terrain"):
             road[key]["sha256"] = sha256(folder / road[key]["path"])
         _save(folder / "road.json", road)
@@ -78,6 +85,7 @@ def _draw(folder, base, spec, result):
         for row, other in zip(data.rows, recalc["sections"], strict=True):
             if any(other[k] != row[k] for k in other):
                 raise ValueError("확장 도로의 단면과 전체 재계산 결과가 다릅니다")
+    terrain_span.write(folder, {}, data.rows)
     names = combine(folder, result)
     tables(folder, result)
     render(folder / "preview.png", base, spec, result, names)
@@ -120,6 +128,11 @@ def _issue(folder, report, previous, label, reviewer):
         k: dict(reviewer=reviewer, revision=item["revision"], section_sha256=v["digest"])
         for k, v in item["sections"].items()
     }
+    if "coverage" in item:
+        item["edge_approvals"] = {
+            k: dict(reviewer=reviewer, revision=item["revision"], edge_sha256=v)
+            for k, v in item["edges"].items()
+        }
     report["selected"] = dict(
         option=label,
         reviewer=reviewer,
@@ -136,6 +149,9 @@ def publish(base, spec, output, *, previous=None, expected=None, issue=None, rev
     from .widen_report import summary, workbook
 
     tracked = dict(tracked or {})
+    spec = terrain_select.resolve_input(dict(spec), base.path.parent)
+    if "terrain" in spec:
+        tracked[Path(spec["terrain"]["path"])] = spec["terrain"]["sha256"]
     old = None
     if previous:
         previous = _file(Path(previous))
@@ -151,7 +167,7 @@ def publish(base, spec, output, *, previous=None, expected=None, issue=None, rev
         if sha256(folder / "base.dxf") != base.digest:
             raise ValueError("원도 복사 중 지문 불일치")
         saved = dict(spec, base="base.dxf", base_sha256=spec.get("base_sha256", base.digest))
-        _save(folder / "widen.json", saved)
+        _save(folder / "widen.json", terrain_select.portable(folder, saved))
         for k, result in views.items():
             _draw(folder / k, base, dict(spec, name=spec["name"] + " · " + k + "안"), result)
         if issue:
@@ -159,7 +175,9 @@ def publish(base, spec, output, *, previous=None, expected=None, issue=None, rev
         _save(folder / "comparison.json", report)
         workbook(folder / "comparison.xlsx", report)
         summary(folder, report)
-        files = {p.relative_to(folder).as_posix(): sha256(p) for p in sorted(folder.rglob("*")) if p.is_file()}
+        files = {
+            p.relative_to(folder).as_posix(): sha256(p) for p in sorted(folder.rglob("*")) if p.is_file()
+        }
         _save(folder / "files.json", files)
         (folder / "files.sha256").write_text(sha256(folder / "files.json") + "\n", encoding="ascii")
         verify(folder / "comparison.json")
@@ -178,6 +196,7 @@ def run(path, output, **kwargs):
     spec = _read(path, 16)
     if not isinstance(spec.get("base"), str):
         raise ValueError("base에 현황도 DXF 경로가 필요합니다")
+    spec = terrain_select.resolve_input(spec, path.parent)
     return publish(BaseMap(path.parent / spec["base"]), spec, output, tracked=tracked, **kwargs)
 
 
@@ -199,13 +218,13 @@ def command(args):
         folder, _ = _publish(args.output, "inspect-layers", inspect)
         print("현황 레이어 후보와 객체 근거", folder / "layers.json")
         return 0
-    if args.example:
-        from .widen_sample import sample_widen
+    if args.example or getattr(args, "terrain_example", False):
+        from .widen_sample import sample_widen, sample_terrain
 
         if args.issue or args.previous:
             raise ValueError("기존 검토 폴더의 widen.json을 --project에 지정하세요")
         with TemporaryDirectory() as root:
-            sample_widen(Path(root))
+            (sample_terrain if getattr(args, "terrain_example", False) else sample_widen)(Path(root))
             folder, report = run(Path(root) / "widen.json", args.output)
     else:
         folder, report = run(

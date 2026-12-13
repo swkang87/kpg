@@ -30,3 +30,8 @@ design-sheets-*/
 design-sheet-check-*/
 design-widen-*/
 inspect-layers-*/
+# 설계에 연결한 삼각망과 관측 이력은 현장별 비공개 자료
+*.kpgtin
+design-terrain-*/
+design-ground-*/
+관측이력/

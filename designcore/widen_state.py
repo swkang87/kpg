@@ -35,9 +35,13 @@ def index_sections(rows, widths, *, axis_sha, terrain_sha, context):
         if a["station_m"] == b["station_m"]:
             continue
         first, last = (r["station_id"] + "/" + r["face"] for r in (a, b))
-        edges[first + " -> " + last] = fingerprint(
-            [sections[first]["digest"], sections[last]["digest"], b["station_m"] - a["station_m"]]
-        )
+        parts = [sections[first]["digest"], sections[last]["digest"], b["station_m"] - a["station_m"]]
+        if "terrain_span" in b:
+            span = b["terrain_span"]
+            if not span["terrain_sha256"]:
+                raise ValueError("해당 구간의 지형 근거를 확인할 수 없습니다")
+            parts.extend([span["terrain_sha256"], span["blocked"]])
+        edges[first + " -> " + last] = fingerprint(parts)
     return sections, edges
 
 

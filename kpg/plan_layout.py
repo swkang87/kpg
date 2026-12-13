@@ -120,12 +120,15 @@ def draw_axis(base, spec):
 
 def _road(spec, line, left, right):
     section = spec["section"]
-    _fields(section, "layer max_gap_m datum start_z_m end_z_m slope_pct pavement_m removal_m "
-            "cut_hv fill_hv max_width_m")
+    linked = "terrain" in spec
+    _fields(section, "datum start_z_m end_z_m slope_pct pavement_m removal_m cut_hv fill_hv max_width_m" +
+            ("" if linked else " layer max_gap_m"), "fixed_edges layer max_gap_m")
+    if type(section.get("fixed_edges", False)) is not bool:
+        raise ValueError("고정 단부는 참·거짓으로 입력하세요")
     slope = dict(slope={k: section[k] for k in ("cut_hv", "fill_hv", "max_width_m")})
     template = dict(left=dict(width_m=left, slope_pct=section["slope_pct"]),
                     right=dict(width_m=right, slope_pct=section["slope_pct"]),
-                    pavement_m=section["pavement_m"], edges=dict(left=slope, right=slope))
+                    pavement_m=section["pavement_m"], edges={} if section.get("fixed_edges") else dict(left=slope, right=slope))
     removal = number(section["removal_m"], "기존 포장 철거 두께")
     if removal < 0:
         raise ValueError("기존 포장 철거 두께를 확인하세요")
@@ -138,7 +141,7 @@ def _road(spec, line, left, right):
                 length_unit="m", horizontal_crs=spec["horizontal_crs"], vertical_datum=_label(section["datum"], "표고 기준"),
                 alignment=dict(path="axis.dxf", layer="AXIS", start_sta_m=line.start_sta_m,
                                station_interval_m=spec["interval_m"], reverse=spec.get("reverse", False)),
-                terrain=dict(kind="lines", path="base.dxf", layer=_label(section["layer"], "지형선 레이어"),
+                terrain=spec["terrain"] if linked else dict(kind="lines", path="base.dxf", layer=_label(section["layer"], "지형선 레이어"),
                              max_gap_m=section["max_gap_m"]),
                 profile=[dict(station_m=line.start_sta_m, elevation_m=section["start_z_m"]),
                          dict(station_m=line.end_sta_m, elevation_m=section["end_z_m"])],
@@ -161,7 +164,7 @@ def layout(base, spec, root, terrain_cache=None):
     if "road" in spec:
         _fields(spec, shared+" road", "base_sha256 road_sha256")
     else:
-        _fields(spec, shared+" axis start_m interval_m width", "reverse section base_sha256")
+        _fields(spec, shared+" axis start_m interval_m width", "reverse section base_sha256 terrain")
     if spec.get("base_sha256", base.digest) != base.digest:
         raise ValueError("현황도 지문이 다릅니다")
     if spec["unit_m"] is not True:
@@ -188,18 +191,25 @@ def layout(base, spec, root, terrain_cache=None):
             raise ValueError("연결한 도로 설계 지문이 다릅니다")
         return _layout(record["sections"], line, project["templates"], tracked, revision=revision, road_digest=digest,
                        cut_m3=record["cut_m3"], fill_m3=record["fill_m3"])
+    from .terrain_select import resolve_input
+    spec = resolve_input(dict(spec), root)
     left, right = widths(spec["width"])
     interval = _positive(spec["interval_m"], "측점 간격")
     vertices, line = draw_axis(base, spec)
     if "section" in spec:
         road = _road(spec, line, left, right)
         cache = terrain_cache if terrain_cache is not None else {}
-        key = base.digest, road["terrain"]["layer"], road["terrain"]["max_gap_m"]
-        _positive(key[2], "지형선 최대 간격")
-        if key not in cache:
-            cache.clear()
-            cache[key] = LineTerrain(base.path, *key[1:])
-        record = _road_preview(road, line, interval, cache[key], None)
+        if "terrain" in spec:
+            from .terrain_select import load_cached
+            surface = load_cached(road, tracked, cache)
+        else:
+            key = base.digest, road["terrain"]["layer"], road["terrain"]["max_gap_m"]
+            _positive(key[2], "지형선 최대 간격")
+            if key not in cache:
+                cache.clear()
+                cache[key] = LineTerrain(base.path, *key[1:])
+            surface = cache[key]
+        record = _road_preview(road, line, interval, surface, None)
         return _layout(record["sections"], line, road["templates"], tracked, axis=vertices, road=road,
                        revision=road["revision"], cut_m3=record["cut_m3"], fill_m3=record["fill_m3"])
     rows = [dict(r, station_id="S"+str(r["station_m"]), axis_station_m=r["station_m"], face="single",

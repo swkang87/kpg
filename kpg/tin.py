@@ -283,6 +283,8 @@ def build(source, folder, *, datum, epsg=5187, plan=None, checks=None, max_edge=
         raise InputError("비어 있는 결과 폴더가 필요합니다")
     name = _options(epsg, datum, max_edge, max_slope, stride)
     datum = datum.strip()
+    from .terrain_link import export, origin
+    original_files = origin(source, plan, cancel)
     nodes, grid = _initial(source, name, datum, stride, cancel)
     original = np.asarray(list(nodes.values()), dtype=float).reshape(-1, 3)
     logs, names = _plan(plan, grid, nodes, cancel)
@@ -295,6 +297,9 @@ def build(source, folder, *, datum, epsg=5187, plan=None, checks=None, max_edge=
     if grid:
         stats["grid"] = grid.identity()
     write(folder, list(nodes), logs, mesh, residuals, stats, cancel)
+    if original_files != origin(source, plan, cancel):
+        raise InputError("삼각망 생성 중 원본 또는 편집 지시가 변경됐습니다")
+    export(folder, mesh, list(nodes), names, stats, original_files, grid, stride, logs)
     if grid:
         grid.check()
     check(cancel)

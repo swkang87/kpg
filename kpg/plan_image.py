@@ -79,6 +79,21 @@ def render(path, base, spec, review, layers):
             pts = list(map(xy, f.shape.coords))
             if len(pts) > 1:
                 pen.line(pts, warn, width=5)
+    from .terrain_span import outlines
+    gaps = list(outlines(data.rows))
+    for boundary in gaps:
+        pen.line(list(map(xy, boundary)), "#bd1646", width=5)
+    if gaps:
+        x, y = xy(gaps[0][0])
+        sx = min(max(175, x+115), 1650)
+        sy = max(76, y-115)
+        if y < 150:
+            sy = y+115
+        pen.line([(x,y),(sx,sy)], "#bd1646", width=3)
+        pen.rounded_rectangle((sx-149,sy-31,sx+149,sy+31),radius=10,fill="#a10f3c")
+        total = sum(r.get("terrain_span", {}).get("missing_m2") or 0. for r in data.rows)
+        pen.text((sx,sy), f"지형 결측   {total:,.3f} ㎡" if src else f"Gap   {total:,.3f} m2",
+                 font=face(23), fill="white", anchor="mm")
     last = None
     for row, st in zip(data.rows, data.plan["stations"], strict=True):
         x, y = xy(st["center"])

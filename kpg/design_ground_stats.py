@@ -25,14 +25,16 @@ def survey_points(path):
     points, names = {}, set()
     pairs = defaultdict(list)
     try:
-        if tuple(next(rows, ())) != COLUMNS:
+        header = tuple(next(rows, ()))
+        if header not in (COLUMNS, COLUMNS+("observation_id",)):
             raise ValueError("실측 CSV 머리글은 " + ",".join(COLUMNS) + " 순서입니다.")
         for line in rows:
             if not line:
                 continue
-            if len(points) >= tin.MAX_CHECKS or len(line) != len(COLUMNS):
+            if len(points) >= tin.MAX_CHECKS or len(line) != len(header):
                 raise ValueError("실측 CSV는 2만 점 이하로, 각 행의 열 개수를 확인하세요.")
-            name, e, n, z, role, zone, surface, target, step = line
+            name, e, n, z, role, zone, surface, target, step = line[:len(COLUMNS)]
+            uid = tin._identifier(line[-1]) if header != COLUMNS else None
             tin._identifier(name)
             tin._identifier(zone)
             if name.casefold() in names:
@@ -49,7 +51,7 @@ def survey_points(path):
                     raise ValueError("단차 쌍은 독립 횡단 실측점으로만 지정하세요.")
                 pairs[tin._identifier(step)].append((zone, surface))
             e, n, z = tin._xyz([e, n, z])
-            points[name] = dict(id=name, e_m=e, n_m=n, z_m=z, role=role, zone=zone,
+            points[name] = dict(id=name, observation_id=uid, source_line=rows.line_num, e_m=e, n_m=n, z_m=z, role=role, zone=zone,
                                 surface=surface, target_id=target, step_id=step)
     except csv.Error as exc:
         raise ValueError("실측 CSV의 따옴표와 열 순서를 확인하세요.") from exc
@@ -90,11 +92,15 @@ def samples(mesh, nodes, points, stage):
     index = shapely.STRtree(shapely.polygons(vertices[:, :, :2]))
     result = []
     for row, point, distance in zip(points.values(), xy, near):
-        if row["role"] in INDEPENDENT and distance <= mesh.tolerance:
+        if row["role"] in INDEPENDENT and distance <= mesh.tolerance and not row.get("pending"):
             raise ValueError(f"{row['id']} 독립 검증점의 위치가 지형 절점과 같습니다.")
         obs = dict(stage=stage, **row, nearest_m=float(distance), status="결측",
                    face=None, max_edge_m=None, slope_deg=None, terrain_m=None,
                    delta_m=None, step_error_m=None)
+        if row.get("pending"):
+            obs.update(purpose="사용 보류", status="재관측 확인 전")
+            result.append(obs)
+            continue
         faces = index.query(shapely.Point(point), predicate="intersects")
         if len(faces):
             i = int(faces.min())

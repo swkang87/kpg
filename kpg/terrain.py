@@ -278,6 +278,9 @@ def build(source: Path, folder: Path, *, resolution=0.5, interval=1.0, gap=0., g
     for name, data in (("dsm", dsm), ("dtm", dtm)):
         _check(cancel)
         observed = int(np.isfinite(data).sum())
+        if name == "dtm":
+            from .terrain_link import encode_mask
+            original_mask = encode_mask(np.isfinite(data))
         filled = _fill(data, gap / resolution, cancel)
         stats[name + "_observed_cells"] = observed
         stats[name + "_filled_cells"] = filled
@@ -304,6 +307,9 @@ def build(source: Path, folder: Path, *, resolution=0.5, interval=1.0, gap=0., g
         basis = name if name in ("dsm", "dtm") else "dtm"
         tags = dict(ground_class=int(ground_class), gap_m=gap, observed_cells=stats[basis + "_observed_cells"],
                     interpolated_cells=stats[basis + "_filled_cells"])
+        if name == "dtm":
+            from .report import sha256
+            tags.update(kpg_observed=original_mask, kpg_cloud_sha256=sha256(source))
         _raster(folder, name, data, crs, transform, unit, tags)
     x = transform.c + (np.arange(dtm.shape[1]) + .5) * resolution
     y = transform.f - (np.arange(dtm.shape[0]) + .5) * resolution

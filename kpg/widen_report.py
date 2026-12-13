@@ -27,6 +27,18 @@ METRICS = {
 }
 
 
+def _metrics(opts):
+    if not any("coverage" in a for a in opts.values()):
+        return METRICS
+    return dict(
+        METRICS,
+        missing_m2="지형 결측 (㎡)",
+        missing_length_m="보류 연장 (m)",
+        subtotal_cut_m3="산정 구간 절토 (㎥)",
+        subtotal_fill_m3="산정 구간 성토 (㎥)",
+    )
+
+
 def workbook(path, report):
     with xlsxwriter.Workbook(path, {"strings_to_formulas": False, "strings_to_urls": False}) as book:
         title = book.add_format(
@@ -84,9 +96,44 @@ def workbook(path, report):
             [
                 ["판", *[a["revision"] for a in opts.values()]],
                 ["상태", *[a["state"] for a in opts.values()]],
-                *[[text, *(a["totals"].get(key) for a in opts.values())] for key, text in METRICS.items()],
+                *[
+                    [text, *(a["totals"].get(key) for a in opts.values())]
+                    for key, text in _metrics(opts).items()
+                ],
             ],
         )
+        if any("coverage" in a for a in opts.values()):
+            sheet(
+                "지형 검토",
+                [
+                    "안",
+                    "측량 시점",
+                    "지형 지문",
+                    "시점 (m)",
+                    "종점 (m)",
+                    "필요 면적 (㎡)",
+                    "결측 (㎡)",
+                    "확인 사항",
+                    "지형 적분 변화 (㎥)",
+                    "구간 지문",
+                ],
+                (
+                    [
+                        key,
+                        "철거 전" if item["terrain"]["stage"] == "pre_demo" else "철거 후",
+                        item["terrain"]["sha256"],
+                        row["start_m"],
+                        row["end_m"],
+                        row.get("required_m2"),
+                        row["missing_m2"],
+                        row["reason"] or ("경계 접촉" if row.get("boundary_contact") else ""),
+                        row.get("terrain_delta_m3"),
+                        row["terrain_sha256"],
+                    ]
+                    for key, item in opts.items()
+                    for row in item.get("coverage", {}).get("intervals", [])
+                ),
+            )
         sheet(
             "폭과 철거",
             [
@@ -152,7 +199,13 @@ def workbook(path, report):
             "객체별 저촉",
             ["안", "역할", "핸들", "중첩 (㎡)", "추가 중첩 (㎡)", "내부 (m)", "경계 공선 (m)", "접촉"],
             (
-                [k, *[d.get(v) for v in ("role", "handle", "area_m2", "added_m2", "inside_m", "edge_m", "touch")]]
+                [
+                    k,
+                    *[
+                        d.get(v)
+                        for v in ("role", "handle", "area_m2", "added_m2", "inside_m", "edge_m", "touch")
+                    ],
+                ]
                 for k, a in opts.items()
                 for d in a["details"]
             ),
@@ -199,7 +252,8 @@ def summary(folder: Path, report):
         return ImageFont.truetype(src[0], size, index=src[1]) if src else ImageFont.load_default(size)
 
     ink, teal = "#17364B", "#076A61"
-    image = Image.new("RGB", (1660, 1700), "white")
+    extra = 76 * (len(_metrics(report["options"])) - len(METRICS))
+    image = Image.new("RGB", (1660, 1700 + extra), "white")
     draw = ImageDraw.Draw(image)
 
     def text(x, y, value, size=30, fill=ink, anchor="lm", bold=False):
@@ -227,7 +281,7 @@ def summary(folder: Path, report):
     text(80, 300, "계산 항목" if src else "Quantity", 29, "white", bold=True)
     for j, k in enumerate(opts):
         text(center(j), 300, k + "  " + TITLES[k] if src else k, 29, "white", "mm", True)
-    for i, (key, title) in enumerate(METRICS.items()):
+    for i, (key, title) in enumerate(_metrics(opts).items()):
         y = 386 + 76 * i
         if not i % 2:
             draw.rectangle((56, y - 38, 1604, y + 38), "#EDF5F7")
@@ -245,27 +299,32 @@ def summary(folder: Path, report):
     for j, a in enumerate(opts.values()):
         text(
             center(j),
-            1464,
+            1464 + extra,
             a["state"] if src else ("HOLD" if a["blockers"] else "REVIEW"),
             29,
             "#AB4723" if a["blockers"] else teal,
             "mm",
             True,
         )
-    text(80, 1464, "확인 상태" if src else "Status", 30, bold=True)
-    draw.line((56, 1514, 1604, 1514), "#93B9BE", 2)
+    text(80, 1464 + extra, "확인 상태" if src else "Status", 30, bold=True)
+    draw.line((56, 1514 + extra, 1604, 1514 + extra), "#93B9BE", 2)
     if src:
-        text(64, 1560, "철거 측점 적산은 입력 측선만 사용합니다. 분할 적산은 철거 경계 교차점을 반영합니다.", 27)
         text(
             64,
-            1616,
+            1560 + extra,
+            "철거 측점 적산은 입력 측선만 사용합니다. 분할 적산은 철거 경계 교차점을 반영합니다.",
+            27,
+        )
+        text(
+            64,
+            1616 + extra,
             "빈칸은 미산정 또는 미지정입니다. 필지 중첩은 예상 면적이며 보상·편입은 별도 검토합니다.",
             27,
         )
     else:
         text(
             64,
-            1570,
+            1570 + extra,
             "XY only for parcel overlaps. A dash indicates no result. See comparison.xlsx for details.",
             26,
         )

@@ -8,7 +8,7 @@ import numpy as np
 import shapely
 
 from designcore.project import parse_json
-from . import __version__, tin
+from . import __version__, tin, observation_history, terrain_link
 from .design_document import Document, rows_of
 from .design_ground_stats import camera_checks, height_checks, samples, surface_checks, survey_points
 from .design_road import _fields, _label, _positive, _source
@@ -98,7 +98,9 @@ def _patches(edits, points, nodes, mesh, spec, policy):
         return nodes, mesh, []
     polygons = []
     for edit in edits:
-        _fields(edit, "id boundary reviewer samples")
+        _fields(edit, "id boundary reviewer samples", "reason")
+        if mesh.link:
+            _label(edit.get("reason"), "보완 근거")
         _label(edit["id"], "보완 구역")
         _label(edit["reviewer"], "보완 승인자")
         if not _known(edit["reviewer"]):
@@ -111,6 +113,7 @@ def _patches(edits, points, nodes, mesh, spec, policy):
     regions = shapely.STRtree(polygons)
     faces = shapely.polygons(mesh.xyz[mesh.triangles, :2])
     face_index = shapely.STRtree(faces)
+    eligible = terrain_link.original_only(mesh)
     adjacency = defaultdict(list)
     for face, triangle in enumerate(mesh.triangles):
         for index in triangle:
@@ -127,7 +130,7 @@ def _patches(edits, points, nodes, mesh, spec, policy):
         if any(polygon.relate_pattern(lines[j], "T********") for j in line_index.query(polygon)):
             raise ValueError("보완 다각형이 브레이크라인을 포함하거나 가로지릅니다. 면별로 분리하세요.")
         near = face_index.query(polygon, predicate="intersects")
-        if not shapely.union_all(faces[near[mesh.accepted[near]]]).covers(polygon):
+        if not shapely.union_all(faces[near[eligible[near]]]).covers(polygon):
             raise ValueError("보완 다각형이 지형 밖 또는 결측 구역까지 이어집니다.")
         for name in edit["samples"]:
             if not isinstance(name, str) or name not in allowed:
@@ -143,19 +146,19 @@ def _patches(edits, points, nodes, mesh, spec, policy):
             if not polygon.contains(shapely.Point(*nodes[tag][:2])):
                 raise ValueError(f"보완점 {name}은 다각형 내부에 있어야 합니다.")
             ids = adjacency[idx]
-            if not mesh.accepted[ids].all() or not shapely.covers(polygon, faces[ids]).all():
+            if not eligible[ids].all() or not shapely.covers(polygon, faces[ids]).all():
                 raise ValueError(f"절점 {tag}의 영향 삼각형이 다각형 밖 또는 결측 면까지 이어집니다.")
             e, n, before = nodes[tag]
             after = pt["z_m"]
             if abs(after-before) >= policy["block_m"]:
                 raise ValueError(f"보완점 {name}의 표고차가 차단값 이상입니다. 높이 기준을 확인하세요.")
             revised[tag] = e, n, after
-            logs.append(dict(patch=edit["id"], reviewer=edit["reviewer"], id=name, target_id=tag,
+            logs.append(dict(patch=edit["id"], reason=edit.get("reason"), reviewer=edit["reviewer"], id=name, target_id=tag,
                              surface=pt["surface"], e_m=e, n_m=n, before_m=before, after_m=after,
                              delta_m=after-before, faces=[v+1 for v in ids]))
     if allowed:
         raise ValueError("보완점마다 승인자와 적용 다각형을 지정하세요.")
-    after = _mesh(revised, spec)
+    after = terrain_link.revise(mesh, revised, logs) if mesh.link else _mesh(revised, spec)
     if not (np.array_equal(mesh.triangles, after.triangles) and np.array_equal(mesh.accepted, after.accepted)):
         raise ValueError("보완으로 삼각망 연결이나 유효 범위가 바뀝니다. 대상과 경사를 검토하세요.")
     return revised, after, logs
@@ -179,7 +182,7 @@ def _section_changes(before, after, folder):
     return rows
 
 
-def _transfer(path, nodes, logs, folder, tracked, hold):
+def _transfer(path, nodes, logs, folder, tracked, hold, updated):
     """사본에서 동일 설계로 단면을 다시 자른다. 결측이면 전달용 사본을 남기지 않는다."""
     doc = Document(path)
     _verify_inputs(tracked)
@@ -187,8 +190,11 @@ def _transfer(path, nodes, logs, folder, tracked, hold):
         draft, data = doc._write_sources(Path(root) / "input", doc.initial, doc.baseline)
         terrain = draft.parent / data["terrain"]["path"]
         if logs:
-            write_csv(terrain, ("id", "e_m", "n_m", "z_m"),
-                      (dict(id=tag, e_m=e, n_m=n, z_m=z) for tag, (e, n, z) in nodes.items()))
+            if updated.link:
+                terrain_link._save(terrain, updated.link)
+            else:
+                write_csv(terrain, ("id", "e_m", "n_m", "z_m"),
+                          (dict(id=tag, e_m=e, n_m=n, z_m=z) for tag, (e, n, z) in nodes.items()))
             data["terrain"]["sha256"] = sha256(terrain)
             data["revision"] = "GROUND-" + uuid4().hex[:10]
             _save(draft, data)
@@ -207,7 +213,7 @@ def _transfer(path, nodes, logs, folder, tracked, hold):
 
 def _run(project, spec, tracked, folder):
     _fields(spec, "schema_version design survey", "policy terrain_height survey_height patches raw_terrain "
-            "camera_checks engine minutes")
+            "camera_checks engine minutes observation_history")
     if spec["schema_version"] != "KPG-ground/1":
         raise ValueError("표고 검증은 KPG-ground/1 설정을 선택하세요.")
     policy = _policy(spec)
@@ -217,14 +223,18 @@ def _run(project, spec, tracked, folder):
     if not isinstance(design, dict) or design.get("schema_version") not in ("KPG-road/1", "KPG-site/1"):
         raise ValueError("도로나 단지의 설계 입력 JSON을 지정하세요.")
     terrain = design.get("terrain")
-    if not isinstance(terrain, dict) or terrain.get("kind") != "tin":
-        raise ValueError("설계 입력의 terrain.kind에 tin이 필요합니다.")
+    if not isinstance(terrain, dict) or terrain.get("kind") not in ("tin", "tin_link"):
+        raise ValueError("설계 입력의 terrain.kind에 tin_link 또는 tin이 필요합니다.")
     hold = _conditions(spec, design)
     obs_path, _ = _source(project.parent, spec["survey"], tracked)
     src_path, _ = _source(path.parent, terrain, tracked)
     points = survey_points(obs_path)
-    nodes = tin._csv(src_path, tin.MAX_NODES, None)
-    mesh = _mesh(nodes, terrain)
+    if terrain["kind"] == "tin_link":
+        nodes, mesh, _ = terrain_link.read(src_path, terrain, design)
+    else:
+        nodes = tin._csv(src_path, tin.MAX_NODES, None)
+        mesh = _mesh(nodes, terrain)
+    history = observation_history.prepare(project.parent, spec, points, tracked[obs_path], design, mesh, hold)
     source = samples(mesh, nodes, points, "지면 분류 후")
     checks, blocked, warnings = height_checks(source, policy)
     hold.extend(warnings)
@@ -234,8 +244,12 @@ def _run(project, spec, tracked, folder):
         raw_path, _ = _source(project.parent, raw, tracked)
         if tracked[raw_path] == tracked[src_path]:
             raise ValueError("원자료와 지면 분류 후 지형은 다른 파일을 지정하세요.")
-        raw_nodes = tin._csv(raw_path, tin.MAX_NODES, None)
-        records.append(samples(_mesh(raw_nodes, raw), raw_nodes, points, "원자료"))
+        if raw.get("kind") == "tin_link":
+            raw_nodes, raw_mesh, _ = terrain_link.read(raw_path, raw, design)
+        else:
+            raw_nodes = tin._csv(raw_path, tin.MAX_NODES, None)
+            raw_mesh = _mesh(raw_nodes, raw)
+        records.append(samples(raw_mesh, raw_nodes, points, "원자료"))
     records.append(source)
     logs, sections = [], []
     result = None
@@ -271,7 +285,9 @@ def _run(project, spec, tracked, folder):
             if type(value) not in (int, float) or value < 0:
                 raise ValueError("작업시간에는 0 이상인 숫자(분)를 입력하세요.")
     if not blocked and not hold:
-        result, sections = _transfer(path, revised, logs, folder, tracked, hold)
+        if logs and updated.link:
+            updated.link["revisions"][-1]["observations"] = history[-1]["sha256"]
+        result, sections = _transfer(path, revised, logs, folder, tracked, hold, updated)
 
     observations = [point for stage in records for point in stage]
     for row in observations:
@@ -297,8 +313,12 @@ def _run(project, spec, tracked, folder):
     draw(folder, report, mesh, records[-1], sections)
     report["output_sha256"] = {p.relative_to(folder).as_posix(): sha256(p)
                                for p in sorted(folder.rglob("*")) if p.is_file()}
+    if history:
+        report["observation_sha256"] = history[-1]["sha256"]
     _save(folder / "ground.json", report)
     _verify_inputs(tracked)
+    if history:
+        observation_history.append(history)
     return report
 
 

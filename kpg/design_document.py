@@ -42,9 +42,10 @@ def _road_preview(data, line, interval, terrain, boundary, previous=None, *, sec
     fields = ("length_m", "cut_m2", "fill_m2", "cut_m3", "fill_m3", "issue")
     road._assign_quantities(rows, ({k: getattr(r, k) for k in fields} for r in result.rows))
     last = result.rows[-1]
+    complete = last.cumulative_cut_m3 is not None and not any(map(road.terrain_span.blocked, rows))
     return dict(sections=rows, plan_xy=_plan(line), reviews=design_checks.review_rows(data, line, rows, previous),
-                quantity_complete=last.cumulative_cut_m3 is not None,
-                cut_m3=last.cumulative_cut_m3, fill_m3=last.cumulative_fill_m3)
+                quantity_complete=complete,
+                cut_m3=last.cumulative_cut_m3 if complete else None, fill_m3=last.cumulative_fill_m3 if complete else None)
 
 
 def _key(row):
@@ -106,7 +107,7 @@ class Document:
         if self.site:
             spec = data.get("terrain")
             path, _ = road._source(self.source.parent, spec, self.tracked)
-            self.terrain = road._terrain(path, spec)
+            self.terrain = road._terrain(path, spec, data)
         else:
             road._validate(data)
             (self.line, self.interval, self.terrain, self.boundary,
@@ -171,6 +172,8 @@ class Document:
                 _save(path, state.alignment)
             else:
                 suffix = ".dxf" if source.suffix.lower() == ".dxf" else ".csv"
+                if key == "terrain" and data[key]["kind"] == "tin_link":
+                    suffix = ".kpgtin"
                 path = folder / (key+suffix)
                 shutil.copyfile(source, path)
                 if sha256(path) != self.tracked[source]:

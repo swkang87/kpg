@@ -80,6 +80,7 @@ class Terrain:
     _max_sections = 8_192
 
     def __init__(self, mesh: Mesh):
+        self.mesh = mesh
         self._xyz = np.array(mesh.xyz, dtype=float, copy=True)
         self._triangles = mesh.triangles[mesh.accepted]
         # STRtree.query는 외접 사각형만 본다. 세 꼭짓점을 연결한 선의

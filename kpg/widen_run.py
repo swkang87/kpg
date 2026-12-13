@@ -10,6 +10,7 @@ from designcore.widen_state import compare, index_sections
 from .design_alignment import _stations
 from .design_document import _road_preview
 from .design_lines import LineTerrain
+from . import terrain_select, terrain_span
 from .design_road import _fields, _label, _positive
 from .design_width import WidthBoundary
 from .plan_base import ROLES
@@ -109,7 +110,9 @@ def _measure(line, label, option, spec, boundary, layer):
                 plan_left_m=a,
                 plan_right_m=b,
                 ranges=spans,
-                removal_sha256=fingerprint([label, pos, source, spans, depth, lowered, option.get("removal")]),
+                removal_sha256=fingerprint(
+                    [label, pos, source, spans, depth, lowered, option.get("removal")]
+                ),
             )
         except ValueError as exc:
             w["issue"] = str(exc)
@@ -117,7 +120,7 @@ def _measure(line, label, option, spec, boundary, layer):
     return rows, problems
 
 
-def _cross_sections(base, spec, label, option, line, widths, cache, revision):
+def _cross_sections(base, spec, label, option, line, widths, cache, revision, tracked):
     section = spec["section"]
     if not isinstance(section, dict) or section.get("removal_m") != 0:
         raise ValueError("공통 단면의 removal_m은 0으로 두고 대안별 철거만 사용하세요")
@@ -142,12 +145,18 @@ def _cross_sections(base, spec, label, option, line, widths, cache, revision):
                     depth_m=depth,
                 )
             )
-    layer, gap = section["layer"], _positive(section["max_gap_m"], "최대 간격")
-    key = (base.digest, layer, gap)
-    if key not in cache:
-        cache[key] = LineTerrain(base.path, layer, gap)
+    if "terrain" in spec:
+        surface = terrain_select.load_cached(road, tracked, cache)
+        if lowered != (spec["terrain"]["stage"] == "post_demo"):
+            raise ValueError("지형 측량 시점과 대안의 철거 전후가 다릅니다. 두께 이중 공제를 확인하세요")
+    else:
+        layer, gap = section["layer"], _positive(section["max_gap_m"], "최대 간격")
+        key = (base.digest, layer, gap)
+        if key not in cache:
+            cache[key] = LineTerrain(base.path, layer, gap)
+        surface = cache[key]
     preview = _road_preview(
-        road, line, spec["interval_m"], cache[key], None, section_cache=cache.setdefault("sections", {})
+        road, line, spec["interval_m"], surface, None, section_cache=cache.setdefault("sections", {})
     )
     return road, preview
 
@@ -187,7 +196,7 @@ def _check_inputs(base, spec):
     _fields(
         spec,
         "format name base unit_m horizontal_crs axis start_m interval_m roles observed target_m options",
-        "reverse section holes include_slopes base_sha256 controls",
+        "reverse section holes include_slopes base_sha256 controls terrain",
     )
     if spec["format"] != "KPG-widen/1" or spec["unit_m"] is not True:
         raise ValueError("확장 설정 형식과 모형 1단위 = 1 m 확인이 필요합니다")
@@ -201,7 +210,7 @@ def _check_inputs(base, spec):
         and "section" not in spec
     ):
         raise ValueError("사면 포함에는 지형과 단면이 필요합니다")
-    if "section" in spec:
+    if "section" in spec and "terrain" not in spec:
         section = spec["section"]
         if (
             not isinstance(section, dict)
@@ -304,8 +313,25 @@ def _geometry(base, spec, label, option, layers, boundary, cache, out):
                     record[key] = None
         problems.append("기존 포장 철거 또는 존치 여부 미입력")
     if "section" in spec and "removal" in option:
-        terrain_sha = layers[_label(spec["section"]["layer"], "지형선")]["sha256"]
-        road, profile = _cross_sections(base, active, label, option, line, widths, cache, out["revision"])
+        road, profile = _cross_sections(
+            base, active, label, option, line, widths, cache, out["revision"], tracked
+        )
+        if "terrain" in spec:
+            item = spec["terrain"]
+            out["terrain"] = {k: v for k, v in item.items() if k != "path"}
+            out["coverage"] = terrain_span.summary(profile["sections"])
+            # 실제 측선의 표고·단부·토공선은 단면 지문에, 면과 제약선은 구간 지문에 둔다.
+            terrain_sha = fingerprint([item["stage"], road["horizontal_crs"], road["vertical_datum"]])
+            for k, v in out["coverage"].items():
+                if k != "intervals":
+                    out["totals"][k] = v
+            for interval in out["coverage"]["intervals"]:
+                if interval.get("boundary_contact"):
+                    out["notes"].append(
+                        f"{interval['start_m']:g}~{interval['end_m']:g} m 제외면 경계 접촉 검토"
+                    )
+        else:
+            terrain_sha = layers[_label(spec["section"]["layer"], "지형선")]["sha256"]
         data = _layout(
             profile["sections"],
             line,
@@ -318,7 +344,11 @@ def _geometry(base, spec, label, option, layers, boundary, cache, out):
             fill_m3=profile["fill_m3"],
         )
         if not profile["quantity_complete"]:
-            problems.append("미산정 단면 · 사면 교점 또는 지형 범위 확인")
+            held = [s for s in out.get("coverage", {}).get("intervals", []) if s["blocked"]]
+            if held:
+                problems.extend(f"{s['start_m']:g}~{s['end_m']:g} m 지형 보류 · {s['reason']}" for s in held)
+            else:
+                problems.append("미산정 단면 · 사면 교점 또는 지형 범위 확인")
     else:
         data = _layout(_old_rows(line, widths, True), line, {"계획": {}}, tracked, axis=vertices)
         out["notes"].append("평면 검토 · 토공량 미산정")
@@ -331,7 +361,7 @@ def _geometry(base, spec, label, option, layers, boundary, cache, out):
     )
     result = inspect_layout(base, spec["roles"], data)
     problems.extend(data.plan["issues"])
-    out["notes"].extend(result.issues)
+    out["notes"].extend(r for r in result.issues if r not in problems)
     if any("중심선 일부" in note for note in result.issues):
         problems.append("검사 범위 밖 노선 · 해당 수량 확인 필요")
     out["objects"] = len({r["handle"] for r in result.conflicts})
@@ -384,10 +414,25 @@ def calculate(base, spec, previous=None, *, cache=None):
     base.verify()
     previous = previous or {}
     cache = {} if cache is None else cache
+    spec = terrain_select.resolve_input(dict(spec), base.path.parent)
     boundary = _check_inputs(base, spec)
+    if "terrain" in spec:
+        terrain_select.load_cached(
+            dict(
+                terrain=spec["terrain"],
+                length_unit="m",
+                horizontal_crs=spec["horizontal_crs"],
+                vertical_datum=spec["section"]["datum"],
+            ),
+            {},
+            cache,
+        )
     layers = inventory(base)
     changes = match_sources(previous.get("layers", {}), layers)
-    digest = fingerprint([base.digest, {k: v for k, v in spec.items() if k not in ("base", "base_sha256")}])
+    inputs = {k: v for k, v in spec.items() if k not in ("base", "base_sha256")}
+    if "terrain" in inputs:
+        inputs["terrain"] = {k: v for k, v in spec["terrain"].items() if k != "path"}
+    digest = fingerprint([base.digest, inputs])
     report = dict(
         format="KPG-widen-result/1",
         source_sha256=base.digest,
@@ -439,7 +484,28 @@ def calculate(base, spec, previous=None, *, cache=None):
                 item["approvals"][key] = proof
             else:
                 item["prior_approvals"][key] = proof
-        item["state"] = "보류" if item["blockers"] else "재검토 필요" if item["changes"]["stale"] else "검토용"
+        if "coverage" in item:
+            item["edge_approvals"] = {}
+            item["prior_edge_approvals"] = dict(prior.get("prior_edge_approvals", {}))
+            for key, proof in prior.get("edge_approvals", {}).items():
+                same = (
+                    key in item["changes"]["edges"]["unchanged"]
+                    and proof["edge_sha256"] == item["edges"][key]
+                )
+                target = "edge_approvals" if same and not changed and not changes else "prior_edge_approvals"
+                item[target][key] = proof
+            before = {(s["start_id"], s["end_id"]): s for s in prior.get("coverage", {}).get("intervals", [])}
+            for s in item["coverage"]["intervals"]:
+                old = before.get((s["start_id"], s["end_id"]))
+                same = old and old["footprint_sha256"] == s["footprint_sha256"]
+                s["terrain_delta_m3"] = (
+                    s["z_integral_m3"] - old["z_integral_m3"]
+                    if same and None not in (s["z_integral_m3"], old["z_integral_m3"])
+                    else None
+                )
+        item["state"] = (
+            "보류" if item["blockers"] else "재검토 필요" if item["changes"]["stale"] else "검토용"
+        )
         report["options"][label] = item
     report["removed_options"] = sorted(previous.get("options", {}).keys() - report["options"].keys())
     report["comparison_stale"] = bool(previous and digest != previous["input_sha256"])

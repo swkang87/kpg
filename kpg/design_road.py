@@ -15,7 +15,7 @@ from designcore.road import build_profile, make_template
 from designcore.road_edges import build_edges
 from designcore.road_items import build_items
 
-from . import __version__, design_alignment
+from . import __version__, design_alignment, terrain_span
 from .design_section import edited_template, index_edits
 from .design_task import _digest, _file, _inputs, _publish, _render, _save, _verify_inputs
 from .report import sha256, write_csv
@@ -63,14 +63,18 @@ def _alignment(path, spec):
     return build_alignment(data["ips"], data["start_sta_m"]), data["station_interval_m"]
 
 
-def _terrain(path, spec):
+def _terrain(path, spec, project=None):
+    if spec.get("kind") == "tin_link":
+        from .terrain_link import read
+        from .design_terrain import Terrain
+        return Terrain(read(path, spec, project)[1])
     if spec.get("kind") == "lines":
         from .design_lines import LineTerrain
 
         _fields(spec, "kind path layer max_gap_m", "sha256")
         return LineTerrain(path, _label(spec["layer"], "지형선 레이어"), spec["max_gap_m"])
     if spec.get("kind") != "tin":
-        raise ValueError("terrain.kind에 tin 또는 lines를 지정하세요")
+        raise ValueError("terrain.kind에 tin_link, tin 또는 lines를 지정하세요")
     import numpy as np
     from . import tin
     from .design_terrain import Terrain
@@ -234,6 +238,9 @@ def _generate(data, line, interval, terrain, boundary, items, *, section_cache=N
             if ranges is None or slot in removals or slot[1] not in ("single", "before", "after"):
                 raise ValueError("철거 구간과 전후 측점 중복을 확인하세요")
             removals[slot] = (ranges, _positive(item["depth_m"], "철거 깊이"), item["position"])
+    if data["terrain"].get("stage") == "post_demo" and (
+            removals or any("removal" in v for v in data["templates"].values())):
+        raise ValueError("철거 후 측량한 지형에 철거 두께를 다시 적용할 수 없습니다")
     schedule = _schedule(data, line, interval, templates, features)
     for s, axis_m, kind, face, key in schedule:
         template, edges = templates[key]
@@ -299,6 +306,7 @@ def _generate(data, line, interval, terrain, boundary, items, *, section_cache=N
     if individual:
         station, face = next(iter(individual))
         raise ValueError(f"개별 편집한 {station} m ({face}) 단면이 없습니다. 측점과 전후 구분을 확인하세요")
+    terrain_span.road_spans(terrain, rows, line)
     return sections, rows
 
 
@@ -333,7 +341,7 @@ def _design(data):
 
 
 def _output(folder, sections, rows, project):
-    if all(s.ground for s in sections):
+    if all(s.ground for s in sections) and not any(map(terrain_span.blocked, rows)):
         # 이후 design-run에서 같은 계산을 재현할 수 있도록 저장한 야장을 다시 읽어 계산한다.
         write_csv(folder / "fieldbook.csv", COLUMNS, _fieldbook(sections))
         project["sources"][0]["sha256"] = sha256(folder / "fieldbook.csv")
@@ -354,6 +362,8 @@ def _output(folder, sections, rows, project):
 def _assign_quantities(rows, calculated):
     for row, item in zip(rows, calculated, strict=True):
         row.update({k: item[k] for k in ("length_m", "cut_m2", "fill_m2", "cut_m3", "fill_m3", "issue")})
+        if terrain_span.blocked(row):
+            row.update(cut_m3=None, fill_m3=None)
         if not row["ground"]:
             row["issue"] = "지반 미산정 - 단면 폭, 지형 범위와 허용 간격을 확인하세요"
         elif not row["stripped"]:
@@ -376,7 +386,7 @@ def _read_sources(path, data, inputs):
     alignment_path, ah = _source(path.parent, data["alignment"], inputs)
     terrain_path, th = _source(path.parent, data["terrain"], inputs)
     line, interval = _alignment(alignment_path, data["alignment"])
-    terrain = _terrain(terrain_path, data["terrain"])
+    terrain = _terrain(terrain_path, data["terrain"], data)
 
     hashes = {"road": inputs[path], "alignment": ah, "terrain": th}
     boundary = reference = None
@@ -424,6 +434,9 @@ def run(project_path, output):
             "input": data, "source_sha256": hashes,
             "sections": rows, "reviews": reviews, "summaries": totals, "quantity_complete": bool(totals),
         }
+        from .terrain_link import describe
+        record["terrain_review"] = describe(terrain)
+        terrain_span.write(folder, record, rows)
         if boundary and "purpose" not in data["pavement_boundary"]:
             record["boundary_migration"] = {"from": "KPG-road/1", "purpose": "planned_target",
                                              "original_sha256": hashes["road"]}
@@ -455,6 +468,7 @@ def run(project_path, output):
 def command(args):
     folder, record = run(args.project, args.output)
     print(f"도로 단면 {len(record['sections'])}개 / 종단표, DXF와 검토 그림  {folder}")
+    print(record["terrain_review"].get("status", "DXF 지형선"))
     if record.get("review_notice"):
         print(record["review_notice"])
     if not record["quantity_complete"]:

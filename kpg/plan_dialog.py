@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QCheckBox, QComboBox, QDialog, QFileDialog,
-                               QFormLayout, QHBoxLayout, QHeaderView, QLineEdit, QScrollArea, QTabWidget,
+                               QFormLayout, QHBoxLayout, QInputDialog, QHeaderView, QLineEdit, QScrollArea, QTabWidget,
                                QTableWidget, QTableWidgetItem, QWidget)
 
 from .desktop_widgets import button, label, panel, rule
@@ -123,7 +123,7 @@ class PlanDialog(QDialog):
         self._workspace(main)
         for field in self.findChildren(QLineEdit):
             field.textChanged.connect(self.changed)
-        for field in (self.unit, self.reverse, self.section):
+        for field in (self.unit, self.reverse, self.section, self.fixed_edges):
             field.toggled.connect(self.changed)
         self.layer.currentIndexChanged.connect(self._layer)
         self.side.currentIndexChanged.connect(self.changed)
@@ -178,8 +178,16 @@ class PlanDialog(QDialog):
 
     def _section_tab(self):
         body = self._page("종횡단")
-        self.section = QCheckBox("표고가 있는 지형선으로 종횡단 계산")
+        self.section = QCheckBox("지형을 선택해 종횡단 계산")
+        self.terrain_spec = None
+        self.terrain_info = label("현황 DXF 지형선", "muted")
+        self.terrain_info.setWordWrap(True)
+        self.fixed_edges = QCheckBox("고정 단부 · 사면 없음")
         body.addWidget(self.section)
+        body.addLayout(_line(button("삼각망 선택", None, self._select_terrain),
+                             button("DXF 지형선", None, lambda: self._terrain(None))))
+        body.addWidget(self.terrain_info)
+        body.addWidget(self.fixed_edges)
         hint = label("단일 종단경사와 좌우 동일 횡단경사로 시작합니다. 세부 설계는 저장 후 편집할 수 있습니다.", "muted")
         hint.setWordWrap(True)
         body.addWidget(hint)
@@ -192,6 +200,38 @@ class PlanDialog(QDialog):
             form.addRow(title, field)
         body.addWidget(self.details)
         body.addStretch()
+
+    def _terrain(self, item):
+        self.terrain_spec = item
+        for key in ("layer", "max_gap_m"):
+            self.section_fields[key].setEnabled(not item)
+        if item:
+            when = "철거 전" if item["stage"] == "pre_demo" else "철거 후"
+            self.terrain_info.setText(f'{when} · {Path(item["path"]).name} · {item["sha256"][:12]}')
+        else:
+            self.terrain_info.setText("현황 DXF 지형선")
+        self.changed()
+
+    def _select_terrain(self):
+        from .terrain_select import select
+        path, _ = QFileDialog.getOpenFileName(self, "설계 삼각망", "", "KPG 삼각망 (*.kpgtin)")
+        if not path:
+            return
+        stage, ok = QInputDialog.getItem(self, "철거 전후", "지형 측량 시점", ["철거 전", "철거 후"], 0, False)
+        if not ok:
+            return
+        reviewer, ok = QInputDialog.getText(self, "지형 확인", "선택 담당자")
+        if not ok:
+            return
+        reason, ok = QInputDialog.getText(self, "지형 확인", "원본 선택 근거")
+        if ok:
+            try:
+                item = select(path, "pre_demo" if stage == "철거 전" else "post_demo", reviewer, reason)
+            except (OSError, ValueError) as exc:
+                self._message(str(exc), True)
+                return
+            self._terrain(item)
+            self.section.setChecked(True)
 
     def _workspace(self, main):
         right, work = panel("home", margin=0, gap=0)
@@ -330,6 +370,8 @@ class PlanDialog(QDialog):
         self.side.setCurrentIndex(self.side.findData(width.get("side")) if "side" in width else 3)
         for key, field in (("left_m", self.left), ("right_m", self.right), ("target_m", self.target)):
             field.setText(str(width.get(key, "")))
+        self._terrain(spec.get("terrain"))
+        self.fixed_edges.setChecked(spec.get("section", {}).get("fixed_edges", False))
         self.section.setChecked("section" in spec)
         section = spec.get("section", sample_section() if demo else {})
         for key, field in self.section_fields.items():
@@ -499,12 +541,17 @@ class PlanDialog(QDialog):
                 raise ValueError("화면에서 중심선을 선택하거나 중심 레이어를 지정하세요.")
             if self.canvas.handles:
                 axis["handles"] = self.canvas.handles.copy()
+        if self.section.isChecked():
+            if self.terrain_spec:
+                spec["terrain"] = dict(self.terrain_spec)
+            spec["section"] = {k: f.text() if k in ("layer", "datum") else _number(f, _SECTION[k])
+                               for k, f in self.section_fields.items()
+                               if not self.terrain_spec or k not in ("layer", "max_gap_m")}
+            if self.fixed_edges.isChecked():
+                spec["section"]["fixed_edges"] = True
         if observing:
             spec.update(axis=axis, start_m=_number(self.start, "시점"), interval_m=_number(self.interval, "간격"),
                         reverse=self.reverse.isChecked(), target_m=self.target.text())
-            if self.section.isChecked():
-                spec["section"] = {k: f.text() if k in ("layer","datum") else _number(f, _SECTION[k])
-                                   for k,f in self.section_fields.items()}
             return spec
         width = dict(left_m=_number(self.left, "좌측 폭"), right_m=_number(self.right, "우측 폭"))
         if self.side.currentData():
@@ -513,9 +560,6 @@ class PlanDialog(QDialog):
         self.total.setText(f"좌 {a:g}    +    우 {b:g}    =    {a+b:g} m")
         spec.update(axis=axis, width=width, start_m=_number(self.start, "시점"),
                     interval_m=_number(self.interval, "측점 간격"), reverse=self.reverse.isChecked())
-        if self.section.isChecked():
-            spec["section"] = {k: f.text() if k in ("layer", "datum") else _number(f, _SECTION[k])
-                               for k, f in self.section_fields.items()}
         return spec
 
     def refresh(self):
