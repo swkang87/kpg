@@ -4,7 +4,27 @@
 
 기준 코드는 [0.49.0 · f05a5c6](https://github.com/swkang87/kpg/tree/f05a5c6936ad681f442a72c2053bde46994d239a)입니다. 50차 작업 착수 전의 검토안이며, 49차 구현에 관한 의견은 [이슈 #1](https://github.com/swkang87/kpg/issues/1)에서 계속 확인합니다.
 
-## 검토 반영본
+## 두 번째 검토 반영본
+
+[12쪽 PDF](reviewed-2.pdf) · [49차 확인 의견](https://github.com/swkang87/kpg/issues/1#issuecomment-7667074112) · [50차 재검토 의견](https://github.com/swkang87/kpg/issues/2#issuecomment-7667073974) · [재현 코드](recheck2.py) · [실행 결과](recheck2.txt)
+
+- **50-1F**는 같은 원지형에 새 점명과 ID, 뒤집은 행 순서 및 반올림한 좌표를 넣어 확인했습니다. 기존 이력이라도 동쪽 좌표가 1 mm 달라지면 검사점을 다시 집계했습니다. CSV를 다시 작성한 시험이며 Excel을 실행하지 않았습니다.
+- **50-5D**는 공개 예제의 검사점과 보완한 면의 겹침을 대조했습니다. 초지 3점은 모두 보완 면에 있습니다. 한 점이 두 면에 걸쳐도 한 번만 셉니다. 보완 후의 오차 감소를 보완 전 지형의 실측 생략 근거로 사용할 수 없습니다.
+- **50-6B**는 합성 예제의 산식 검산입니다. 연장 95%를 비교해도 원표 절토량은 60%만 대조하는 경우입니다. 공종별 수량 비율의 분모가 0이면 비율을 내지 않습니다.
+- **50-2**에서 원도 역할 확정은 보관자 또는 입력과 분리된 제3자에게 맡깁니다. 독립 시험 입력자는 검수한 사본을 사용합니다.
+
+![초지 검사점과 보완 범위](influence.png)
+
+저장소 루트에서 실행할 수 있습니다. 첫 명령은 0.49.0의 현재 동작과 합성 산식을 재현합니다. 두 번째 명령은 관련 모듈의 기존 시험입니다.
+
+```sh
+python docs/reviews/KPG50-v1.0/recheck2.py
+python -m pytest -q -rs -m 'not regression' tests/test_terrain_link.py tests/test_terrain_spans.py tests/test_road_sheets.py tests/test_design_sheets.py tests/test_design_ledger.py tests/test_ledger_sources.py tests/test_trial_projects.py tests/test_plan.py tests/test_design_audit.py tests/test_design_regression.py tests/test_preflight_gate.py tests/designcore/test_design_ground.py tests/designcore/test_ground_features.py tests/test_design_coverage.py
+```
+
+**219건 통과, 비공개 회귀 2건 제외.** 직전 검토의 시험도 포함한 수입니다. 전체 회귀와 실제 Windows·Excel·ZWCAD 실기는 이번 검증 범위에 포함하지 않았습니다. 50차 인수시험은 계획 단계입니다.
+
+## 첫 번째 검토 반영본
 
 [10쪽 PDF](reviewed.pdf) · [49차 재검토](https://github.com/swkang87/kpg/issues/1#issuecomment-7666734940) · [50차 회신](https://github.com/swkang87/kpg/issues/2#issuecomment-7666759261) · [최초 검토 자료](https://github.com/swkang87/kpg/blob/a07d6dee61da040c1df6a81a5d8b826e0be043f0/docs/reviews/CURRENT.md)
 
