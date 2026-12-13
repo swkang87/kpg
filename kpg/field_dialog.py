@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QFileDialog, QFormLayout, QHB
 from .config import InputError
 from .desktop_widgets import button, label, panel, rule
 from .field_tasks import TASKS, execute, read_preset
+from .tin_window import FIELDS as AREA_FIELDS
 
 
 def _choose(parent, caption, pattern):
@@ -52,6 +53,7 @@ class Settings(QDialog):
             body.addWidget(button("점군과 중심선으로 현장 YAML 만들기", "file-plus-outline", self._setup_route))
         elif command == "civil-sheets":
             body.addWidget(button("도곽·표제란과 축척 설정", "file-edit-outline", self._template))
+        area_index = body.count()
         if task.options:
             body.addWidget(rule())
             row = QHBoxLayout()
@@ -82,14 +84,23 @@ class Settings(QDialog):
                     control.setText(str(option.default))
                 if option.kind is not str:
                     control.setToolTip(f"{option.minimum} ~ {option.maximum}")
-            form.addRow(option.label, control)
+            if command != "tin" or key not in AREA_FIELDS:
+                form.addRow(option.label, control)
             self.values[key] = control
+        self.area = None
+        if command == "tin":
+            from .field_area import AreaInputs
+            self.area = AreaInputs(self)
+            body.insertWidget(area_index, self.area)
         body.addStretch()
         if command in ("terrain", "tin"):
             from .field_grid import GridGuide
-            self.grid_guide = GridGuide(command, self.paths["source"], self.values)
+            self.grid_guide = GridGuide(command, self.paths["source"], self.values, self.area)
             box.addWidget(self.grid_guide)
-            self.resize(640, 650)
+            if self.area:
+                self.resize(745, 770)
+            else:
+                self.resize(640, 650)
         self.notice = label("결과는 매번 새 폴더에 저장됩니다.", "muted")
         self.notice.setWordWrap(True)
         box.addWidget(self.notice)
@@ -183,7 +194,13 @@ class Settings(QDialog):
                 except ValueError:
                     raise InputError(f"{opt.label} 숫자를 확인하세요") from None
             settings[key] = opt.validate(value)
+        if self.area:
+            self.grid_guide.validate_area()
         return dict(inputs=inputs, output=Path(output), options=settings)
+
+    def reject(self):
+        if not self.area or not self.area.job:
+            super().reject()
 
     def accept(self):
         try:
@@ -222,12 +239,13 @@ def summary_line(folder):
 
 class Results(QDialog):
     """방금 계산한 실제 산출물 목록과 미리보기. 실행 파일은 열지 않는다."""
-    def __init__(self, parent, title, folder):
+    def __init__(self, parent, title, folder, *, base=None):
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setWindowTitle("KPG  |  " + title)
         self.resize(920, 620)
         self.folder = folder
+        self.base = base
         self.job = None
         record = json.loads((folder / "task.json").read_text(encoding="utf-8"))
         self.command = record["command"]
@@ -261,9 +279,12 @@ class Results(QDialog):
                 if n is not None:
                     text = f"DTM 유효 {n:,}칸   /   " + text
                 if n is not None and n > MAX_NODES:
-                    text += "   표본 간격을 확인하세요."
+                    text += "   작업 범위를 지정하세요."
             else:
-                text = "현황 DXF를 고르고 측량 시점과 지형 선택 근거를 확인하세요."
+                text = ("현황 DXF가 연결됩니다. " if self.base else "현황 DXF를 고르세요. ")
+                text += "측량 시점과 지형 선택 근거를 확인하세요."
+                if self.summary.get("clipped"):
+                    text += "  원본 밖의 범위는 제외했습니다."
             line.addWidget(label(text, "muted"))
             line.addStretch()
             box.addLayout(line)
@@ -328,7 +349,7 @@ class Results(QDialog):
         from .design_start_dialog import launch
         if not self.job:
             folder = launch(self, terrain=self.folder / "terrain.kpgtin",
-                            expected=self.hashes["terrain.kpgtin"])
+                            expected=self.hashes["terrain.kpgtin"], base=self.base)
             if folder:
                 self.message.setText(f"설계 저장 완료   {folder}")
 
@@ -356,6 +377,7 @@ class Results(QDialog):
         if not accepted:
             return
         request = dialog.request
+        self.next_base = dialog.area.base if dialog.area else None
         self.next_title = TASKS[command].title
         self.message.setText(self.next_title + " 작업 중")
         for item in self.actions:
@@ -385,7 +407,7 @@ class Results(QDialog):
             self.message.setText(f"작업 오류   {job.error}")
         else:
             self.message.setText(self.next_title + " 완료")
-            Results(self, self.next_title, job.result).open()
+            Results(self, self.next_title, job.result, base=self.next_base).open()
 
     def reject(self):
         if self.job:
@@ -459,12 +481,13 @@ def run_dialog(window, command):
     if not result:
         return
     options = dialog.request
+    base = dialog.area.base if dialog.area else None
     title = TASKS[command].title
 
     def done(folder):
         window.status.setText(f"{title} 완료   {folder}")
         window.console.appendPlainText(f"{title}   {folder}")
-        Results(window, title, folder).open()
+        Results(window, title, folder, base=base).open()
 
     window._run(f"{title} 작업 중", lambda job: execute(command, cancel=job.cancel, **options), done, field=True)
 

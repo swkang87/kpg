@@ -71,15 +71,10 @@ def open_result(folder: Path, cancel=None) -> Session:
     if record["command"] != "tin" or not required <= record.get("artifacts", {}).keys():
         raise InputError("검증 가능한 TIN 결과 폴더를 선택하세요")
     options = record["options"]
-    expected = field_tasks.TASKS["tin"].options
-    if options.keys() != expected.keys():
-        raise InputError("원래 TIN의 계산 조건이 없습니다")
-    for key, option in expected.items():
-        option.validate(options[key])
+    crs, area = tin.recorded_options(options)
     paths = _inputs(record, cancel)
     source = paths["source"]
-    crs = tin._options(**options)
-    nodes, grid = tin._initial(source, crs, options["datum"], options["stride"], cancel)
+    nodes, grid = tin._initial(source, crs, options["datum"], options["stride"], cancel, area)
     summary = record["summary"]
     if grid and grid.identity() != summary.get("grid"):
         raise InputError("지형의 격자 또는 보조 파일이 변경되었습니다")

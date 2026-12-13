@@ -151,6 +151,11 @@ TASKS = {
             "max_edge": Option("최대 수평 변 길이 (m)", 10., .001, 100000),
             "max_slope": Option("최대 경사각 (도)", 85., .001, 90),
             "stride": Option("격자 표본 간격 (칸)", 1, 1, 1000),
+            "min_e": Option("동 최소 (m)", None, -1e8, 1e8, local=True),
+            "min_n": Option("북 최소 (m)", None, -1e8, 1e8, local=True),
+            "max_e": Option("동 최대 (m)", None, -1e8, 1e8, local=True),
+            "max_n": Option("북 최대 (m)", None, -1e8, 1e8, local=True),
+            "margin": Option("작업 범위 여유 (m)", None, 0, 1e8, local=True),
         }),
     "landform": Task(
         "지형 경사와 배수 분석", "표고 격자의 경사·방향·음영과 원지형 D8 배수 방향, 누적 면적, 함몰 깊이를 봅니다. "
@@ -276,6 +281,8 @@ def execute(command, output, *, inputs, options, cancel=None):
     if set(options) - task.options.keys() or set(inputs) - {s.key for s in task.sources}:
         raise InputError("작업에 없는 입력 또는 설정입니다")
     params = {key: spec.validate(options.get(key, spec.default)) for key, spec in task.options.items()}
+    # 새 선택 항목을 쓰지 않으면 기존 결과와 같은 형식으로 보관한다.
+    params = {k: v for k, v in params.items() if v is not None or not task.options[k].local}
     if not output:
         raise InputError("결과 폴더를 지정하세요")
     parent = Path(output).resolve()
@@ -327,7 +334,7 @@ def add_commands(commands):
         cmd.add_argument("--preset", type=Path, help="이 작업에서 저장한 settings.json")
         for key, spec in task.options.items():
             cmd.add_argument("--" + key.replace("_", "-"), type=spec.kind, default=None,
-                             choices=list(dict(spec.choices)) or None, required=spec.local,
+                             choices=list(dict(spec.choices)) or None, required=spec.local and spec.default is not None,
                              help=spec.label.replace("%", "%%"))
 
 

@@ -64,11 +64,9 @@ def test_guide_requires_click_and_accounts_for_last_row(app, tmp_path):
     resolution.setText("0.25")
     guide.refresh()
     assert "134,400" in guide.info.text() and resolution.text() == "0.25"
-    assert guide.suggestion == "0.42"
-    guide.use.click()
-    assert resolution.text() == "0.42"
-    guide.refresh()
-    assert guide.use.isHidden()
+    assert guide.suggestion is None and guide.use.isHidden()
+    assert "작업 범위" in guide.info.text() and "삼각망" in guide.info.text()
+    assert resolution.text() == "0.25"
     resolution.setText("nan")
     guide.refresh()
     assert guide.suggestion is None and "134,400" not in guide.info.text()

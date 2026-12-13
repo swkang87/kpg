@@ -54,7 +54,7 @@ def _tables(folder, labels, logs, mesh, residuals, stats, cancel):
         write_csv(folder / "check_residuals.csv", ("id", "e_m", "n_m", "measured_m", "tin_m",
                                                    "residual_m", "face", "status"), residuals)
     # 납품표는 자유 입력(점명·표고 기준명)과 측점별 위치·표고를 포함하지 않는다.
-    safe = {k: v for k, v in stats.items() if k not in ("grid", "datum", "assessment", "preview")}
+    safe = {k: v for k, v in stats.items() if k not in ("grid", "datum", "assessment", "preview", "work_area")}
     write_csv(folder / "tin_checks.csv", tuple(safe), [safe])
 
 

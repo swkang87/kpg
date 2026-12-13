@@ -10,7 +10,7 @@ import numpy as np
 from scipy.spatial import cKDTree, ConvexHull, QhullError
 import shapely
 
-from . import evidence, tin_mesh
+from . import evidence, tin_mesh, tin_window
 from .cloud_index import hash_file
 from .config import InputError
 from .report import sha256
@@ -62,6 +62,15 @@ def _grid_record(grid):
     return info
 
 
+def _area(data):
+    if "work_area" not in data:
+        return None
+    coords = data["work_area"]
+    if not isinstance(coords, list) or len(coords) != 4 or any(v is None for v in coords):
+        raise InputError("설계 삼각망 작업 범위를 확인하세요.")
+    return tin_window.bounds(dict(zip(tin_window.COORDS, coords)))
+
+
 def _grid(data):
     g = data["grid"]
     if g is None:
@@ -93,9 +102,12 @@ def _grid(data):
         raise InputError("DSM·파생 격자나 미터 단위가 아닌 격자는 설계 지면으로 쓸 수 없습니다")
     valid = _mask(g["valid"], (h, w))
     cell = -a.a * a.e
+    # 결측 검사와 원본 지문은 전체 격자에 유지하고, 품질 요약은 선택 영역에서 집계한다.
+    window = tin_window.select(w, h, a, _area(data))
+    subset = valid[window.slices]
     summary = dict(
-        grid_area_m2=w * h * cell,
-        nodata_m2=int((~valid).sum()) * cell,
+        grid_area_m2=subset.size * cell,
+        nodata_m2=int((~subset).sum()) * cell,
         observed_pct=None,
         observed_m2=None,
         interpolated_m2=None,
@@ -116,8 +128,10 @@ def _grid(data):
             or count == 0
         ):
             raise InputError("원관측 범위와 DTM 유효 범위·보간 이력이 일치하지 않습니다")
+        count = int(observed[window.slices].sum())
+        filled = int(subset.sum()) - count
         summary.update(
-            observed_pct=100.0 * count / (w * h),
+            observed_pct=100.0 * count / subset.size,
             observed_m2=count * cell,
             interpolated_m2=filled * cell,
             ground_class=int(g["ground_class"]),
@@ -169,6 +183,8 @@ def export(folder, mesh, labels, lines, stats, files, grid, stride, logs):
         revisions=[],
         tables={name: sha256(folder / name) for name in ("nodes.csv", "faces.csv", "constraints.csv")},
     )
+    if "work_area" in stats:
+        data["work_area"] = stats["work_area"]
     _save(folder / FILE, data)
 
 
@@ -197,6 +213,7 @@ def _restore(data):
         raise InputError("삼각망 절점 ID 중복")
     xyz = np.asarray(list(nodes.values()), float)
     tin._validate_mesh_points(grid, xyz)
+    tin_window.validate_points(grid, xyz, _area(data))
     xy = xyz[:, :2]
     tree = cKDTree(xy)
     tol = max(1e-9, 16 * float(np.spacing(np.abs(xy).max())))

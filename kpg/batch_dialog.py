@@ -72,6 +72,8 @@ class ItemSettings(Settings):
         form.insertRow(0, "작업 이름", self.name)
 
     def parameters(self):
+        if self.area:
+            self.area.validate()
         inputs = {k: w.text().strip() for k, w in self.paths.items() if w.text().strip()}
         options = {}
         for key, spec in TASKS[self.command].options.items():

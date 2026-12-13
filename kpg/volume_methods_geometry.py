@@ -72,9 +72,7 @@ class Surface:
         if record["command"] != "tin" or not required <= record.get("artifacts", {}).keys():
             raise InputError("22차 제약 삼각망(tin)의 검증된 결과 폴더 두 개가 필요합니다")
         options, summary = record["options"], record["summary"]
-        if set(options) != {"epsg", "datum", "max_edge", "max_slope", "stride"}:
-            raise InputError("삼각망 좌표계와 계산 조건을 확인할 수 없습니다")
-        crs = tin._options(**options)
+        crs, _ = tin.recorded_options(options)
         if crs != summary.get("crs") or options["datum"] != summary.get("datum"):
             raise InputError("작업 조건의 수평 좌표계 또는 표고 기준이 TIN 요약과 다릅니다")
         nodes = tin._csv(folder / "nodes.csv", tin.MAX_NODES, cancel)

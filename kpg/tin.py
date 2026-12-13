@@ -10,7 +10,7 @@ from pyproj.exceptions import CRSError
 from scipy.spatial import cKDTree
 import shapely
 
-from . import evidence
+from . import evidence, tin_window
 from .config import InputError, decoded, number
 from .crs import projected
 from .tin_mesh import MAX_SEGMENTS, check, triangulate
@@ -65,14 +65,19 @@ def _csv(path, limit, cancel):
     return nodes
 
 
-def _sample(grid, stride):
-    # 마지막 행과 열은 보폭이 나누어떨어지지 않아도 포함한다.
-    row = np.unique(np.r_[np.arange(0, grid.height, stride), grid.height-1])
-    col = np.unique(np.r_[np.arange(0, grid.width, stride), grid.width-1])
-    sample = grid.z if stride == 1 else grid.z[row[:, None], col]
+def _sample(grid, stride, area=None):
+    window = tin_window.select(grid.width, grid.height, grid.transform, area)
+
+    def indices(start, size):
+        last = start + size - 1
+        return np.r_[np.arange(start, last, stride), last]
+
+    row = indices(window.top, window.height)
+    col = indices(window.left, window.width)
+    sample = grid.z[window.slices] if stride == 1 else grid.z[np.ix_(row, col)]
     valid = np.isfinite(sample)
     if valid.sum() > MAX_NODES:
-        raise InputError("표본이 5만 점을 넘습니다. 격자 표본 간격을 키우거나 범위를 나누세요")
+        raise InputError("표본이 5만 점을 넘습니다. 작업 범위를 줄이거나 격자 표본 간격을 확인하세요")
     i, j = np.nonzero(valid)
     r, c = row[i], col[j]
     e, n = grid.xy((c+.5, r+.5))
@@ -253,7 +258,15 @@ def _options(epsg, datum, max_edge, max_slope, stride):
     return name
 
 
-def _initial(source, name, datum, stride, cancel):
+def recorded_options(options):
+    """기존 전역 표본 결과와 작업 범위를 지정한 결과를 모두 연다."""
+    keys = {"epsg", "datum", "max_edge", "max_slope", "stride"}
+    if not keys <= options.keys() <= keys.union(tin_window.FIELDS):
+        raise InputError("삼각망 좌표계와 계산 조건을 확인할 수 없습니다")
+    return _options(**{k: options[k] for k in keys}), tin_window.bounds(options)
+
+
+def _initial(source, name, datum, stride, cancel, area=None):
     grid = None
     if source.suffix.lower() in (".tif", ".tiff"):
         from .surface_model import Source, validate_reference
@@ -262,8 +275,10 @@ def _initial(source, name, datum, stride, cancel):
         if grid.crs != name:
             raise InputError("원본 격자와 입력한 수평 좌표계가 다릅니다")
         validate_reference(grid, None, datum)
-        nodes = _sample(grid, stride)
+        nodes = _sample(grid, stride, area)
     elif source.suffix.lower() == ".csv":
+        if area is not None:
+            raise InputError("작업 범위는 표고 GeoTIFF에만 적용합니다.")
         if stride != 1:
             raise InputError("격자 표본 간격은 GeoTIFF에만 적용합니다")
         nodes = _csv(source, MAX_NODES, cancel)
@@ -273,7 +288,7 @@ def _initial(source, name, datum, stride, cancel):
 
 
 def build(source, folder, *, datum, epsg=5187, plan=None, checks=None, max_edge=10., max_slope=85.,
-          stride=1, cancel=None):
+          stride=1, min_e=None, min_n=None, max_e=None, max_n=None, margin=None, cancel=None):
     """공통 실행기에서 준비한 빈 폴더에 쓰고, 제약 복원에 실패하면 결과를 발행하지 않는다."""
     from .tin_output import write
 
@@ -285,17 +300,25 @@ def build(source, folder, *, datum, epsg=5187, plan=None, checks=None, max_edge=
     datum = datum.strip()
     from .terrain_link import export, origin
     original_files = origin(source, plan, cancel)
-    nodes, grid = _initial(source, name, datum, stride, cancel)
+    area = tin_window.bounds(dict(min_e=min_e, min_n=min_n, max_e=max_e, max_n=max_n, margin=margin))
+    nodes, grid = _initial(source, name, datum, stride, cancel, area)
+    if area and len(nodes) < 3:
+        raise InputError("작업 범위 안의 유효 표고점이 3개 미만입니다. 결측과 범위를 확인하세요.")
     original = np.asarray(list(nodes.values()), dtype=float).reshape(-1, 3)
     logs, names = _plan(plan, grid, nodes, cancel)
     xyz = np.asarray(list(nodes.values()), dtype=float)
     _validate_mesh_points(grid, xyz)
+    tin_window.validate_points(grid, xyz, area)
     lines = _index_lines(names, nodes)
     mesh = triangulate(xyz, lines, max_edge, max_slope, grid, cancel)
     residuals = _residuals(mesh, _csv(Path(checks), MAX_CHECKS, cancel) if checks else {}, original, cancel)
     stats = _summary(mesh, residuals, lines, logs, name, datum, max_edge, max_slope)
     if grid:
         stats["grid"] = grid.identity()
+        if area:
+            window = tin_window.select(grid.width, grid.height, grid.transform, area)
+            stats.update(work_area=list(area), sampled_nodes=len(original), clipped=window.clipped,
+                         window_width=window.width, window_height=window.height)
     write(folder, list(nodes), logs, mesh, residuals, stats, cancel)
     if original_files != origin(source, plan, cancel):
         raise InputError("삼각망 생성 중 원본 또는 편집 지시가 변경됐습니다")

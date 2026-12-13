@@ -88,11 +88,29 @@ def start_smoke(app, window):
     form.grid_guide.refresh()
     if "134,400" not in form.grid_guide.info.text() or resolution.text() != "0.25":
         raise RuntimeError("설계 절점 예상치 또는 원래 간격 확인 실패")
-    form.grid_guide.use.click()
-    if resolution.text() != "0.42":
-        raise RuntimeError("격자 간격 제안 적용 실패")
+    if not form.grid_guide.use.isHidden() or "작업 범위" not in form.grid_guide.info.text():
+        raise RuntimeError("지형 모델 격자 유지 안내 실패")
     form.close()
-    print("0.53.1 격자 간격 안내와 저장판 토적표 및 도면 3개 확인", flush=True)
+    from kpg.field_tasks import execute
+    from kpg.tin_session import open_result
+    from kpg.terrain_link import read
+    dtm = Path.cwd()/"넓은 지형.tif"
+    with rasterio.open(dtm, "w", driver="GTiff", width=480, height=280, count=1, dtype="float32",
+                       transform=rasterio.transform.from_origin(200000, 600070, .25, .25), crs="EPSG:5187") as ds:
+        ds.write(np.full((280, 480), 30., dtype="float32"), 1)
+    form = Settings(window, "tin", dtm)
+    form.paths["output"].setText(str(Path.cwd()/"삼각망"))
+    for k, v in dict(min_e=200020, min_n=600020, max_e=200024, max_n=600023, margin=1,
+                     epsg=5187, datum="연습 기준").items():
+        form.values[k].setText(str(v))
+    form.grid_guide.refresh()
+    if "480점" not in form.grid_guide.info.text():
+        raise RuntimeError("삼각망 작업 범위 안내 오류")
+    folder = execute("tin", **form.parameters())
+    if len(open_result(folder).nodes) != 480 or len(read(folder/"terrain.kpgtin")[0]) != 480:
+        raise RuntimeError("삼각망 작업 범위 재개방 오류")
+    form.close()
+    print("0.53.2 지형 134400칸에서 작업 범위 480점 계산과 삼각망 재개방 확인", flush=True)
     print("53차 단지 시작 화면, 절토 1200 m3, 종횡단과 엑셀 저장 및 한글 경로 이동 확인", flush=True)
 
 
