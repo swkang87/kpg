@@ -41,7 +41,7 @@ def _divisions(radius, angle):
 def _points(entity):
     if entity.dxftype() == "CIRCLE":
         d = entity.dxf
-        if d.extrusion.x or d.extrusion.y or not d.extrusion.z:
+        if d.extrusion.x or d.extrusion.y or not isfinite(d.extrusion.z) or not d.extrusion.z:
             raise ValueError("XY 평면 밖의 원입니다")
         x, y, _ = entity.ocs().to_wcs(d.center)
         n = _divisions(d.radius, 2*pi)
@@ -116,6 +116,7 @@ class BaseMap:
         self.hidden = set()
         self.features = []
         self.skipped = Counter()
+        self.unread = []
         self.candidates = set()
         names = {layer.dxf.name.casefold(): layer.dxf.name for layer in doc.layers}
         available = MAX_VERTICES
@@ -136,6 +137,7 @@ class BaseMap:
                 raise ValueError("현황도 좌표와 정점 수를 확인하세요") from exc
             except (ValueError, ezdxf.DXFError, TypeError, IndexError, ArithmeticError):
                 self.skipped[layer, kind] += 1
+                self.unread.append(dict(layer=layer, kind=kind, handle=entity.dxf.handle))
                 continue
             available -= len(feature.shape.coords)
             self.features.append(feature)

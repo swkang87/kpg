@@ -16,21 +16,31 @@ def _removal(template):
     return -_read(r.left_m, "좌측 철거 폭"), _read(r.right_m, "우측 철거 폭"), _read(r.depth_m, "철거 깊이")
 
 
-def _lower(template, ground, topsoil):
+def _ranges(template, bands):
+    if bands is None:
+        left, right, depth = _removal(template)
+        return [(left, right)] if depth else [], depth
+    if template.removal:
+        raise ValueError("표준 철거와 단면별 철거를 함께 적용할 수 없습니다")
+    spans, depth = bands
+    return [(_read(a, "시작 횡거리"), _read(b, "끝 횡거리")) for a,b in spans], _read(depth, "철거 깊이")
+
+
+def _lower(template, ground, topsoil, bands):
     """원지반에서 각 위치의 제거 깊이를 한 번만 뺀다. 수직벽은 양쪽 극한을 구분한다."""
     spans, _ = _line(ground, "지반선")
     if not spans:
         return ()
-    left, right, removal = _removal(template)
-    boundaries = (left, right) if removal and removal != topsoil else ()
+    intervals, removal = _ranges(template, bands)
+    boundaries = [x for pair in intervals for x in pair] if removal != topsoil else ()
     numbered = any(p.point_seq for p in ground)
     result = []
 
     def add(x, z, from_left, source=None):
-        inside = left < x <= right if from_left else left <= x < right
+        inside = any((left < x <= right if from_left else left <= x < right) for left, right in intervals)
         depth = removal if inside else topsoil
         offset, height = _out(x), _out(z - depth)
-        if height == _out(z):
+        if depth and height == _out(z):
             raise ValueError("철거 또는 표토 깊이가 너무 작아 제거 전후 표고를 구분할 수 없습니다")
         if result and (result[-1].offset_m, result[-1].elevation_m) == (offset, height):
             return
@@ -101,26 +111,26 @@ class WorkItems:
             notes.append("노상과 노체 분리 미적용. 노상 두께를 검토하세요.")
         return tuple(notes)
 
-    def strip(self, template: Template, ground: tuple[Point, ...]) -> tuple[Point, ...]:
+    def strip(self, template: Template, ground: tuple[Point, ...], *, bands=None) -> tuple[Point, ...]:
         """관측 범위 안에서 기존 포장 철거를 우선하고 나머지에만 표토 제거를 적용한다."""
-        if not self.topsoil_m:
+        if not self.topsoil_m and bands is None:
             return template.strip(ground)
         try:
-            return _lower(template, ground, _read(self.topsoil_m, "표토 깊이"))
+            return _lower(template, ground, _read(self.topsoil_m, "표토 깊이"), bands)
         except OverflowError as exc:
             raise ValueError("지반선의 수치 범위를 초과했습니다") from exc
 
     def areas(self, template: Template, ground: tuple[Point, ...], design: tuple[Point, ...],
-              *, stripped: tuple[Point, ...] | None = None) -> dict[str, float | None]:
+              *, stripped: tuple[Point, ...] | None = None, bands=None) -> dict[str, float | None]:
         """최종 토공선과 비교한다. 사면 교점에서 잘라 둔 제거 후 지반이 있으면 그대로 쓴다."""
         try:
             if stripped is None:
-                stripped = self.strip(template, ground)
-            return self._areas(template, stripped, design)
+                stripped = self.strip(template, ground, bands=bands)
+            return self._areas(template, stripped, design, bands)
         except OverflowError as exc:
             raise ValueError("공종 단면적의 수치 범위를 초과했습니다") from exc
 
-    def _areas(self, template, stripped, design):
+    def _areas(self, template, stripped, design, bands):
         a = _read(template.left.width_m, "좌측 포장 폭")
         b = _read(template.right.width_m, "우측 포장 폭")
         pavement = (a+b) * _read(template.pavement_m, "포장 두께")
@@ -131,8 +141,8 @@ class WorkItems:
             return result
 
         start, end = shape.pieces[0].left, shape.pieces[-1].right
-        left, right, depth = _removal(template)
-        width = max(0, min(end, right) - max(start, left))
+        intervals, depth = _ranges(template, bands)
+        width = sum(max(0, min(end, right) - max(start, left)) for left,right in intervals)
         result.update(removal_m2=_out(width * depth),
                       topsoil_m2=_out((end-start-width) * _read(self.topsoil_m, "표토 깊이")),
                       cut_m2=shape.cut, fill_m2=shape.fill)

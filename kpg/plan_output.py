@@ -44,7 +44,7 @@ def _signature(entity):
     if entity.dxftype() == "LINE":
         return tuple(d.start), tuple(d.end)
     if entity.dxftype() == "CIRCLE":
-        return tuple(d.center), d.radius
+        return tuple(d.center), d.radius, tuple(d.extrusion)
     return d.text, tuple(d.insert), d.style
 
 

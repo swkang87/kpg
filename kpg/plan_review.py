@@ -1,6 +1,5 @@
 """계획 포장·사면의 연속 구간과 사용자가 지정한 현황 객체를 XY에서 대조한다."""
 from dataclasses import dataclass
-from math import dist
 
 from shapely import LineString, Polygon, STRtree, box
 from shapely.ops import nearest_points
@@ -59,7 +58,10 @@ def _ribbons(data, issues):
 
 def review(base, spec, root, terrain_cache=None):
     data = layout(base, spec, root, terrain_cache)
-    roles = spec["roles"]
+    return inspect_layout(base, spec["roles"], data)
+
+
+def inspect_layout(base, roles, data):
     issues = base.warnings(roles) + data.plan["issues"]
     if not base.doc.units:
         issues.append("현황도 삽입 단위 미지정. 사용자가 확인한 모형 1단위 = 1 m 적용")

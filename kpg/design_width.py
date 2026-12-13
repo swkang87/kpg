@@ -45,16 +45,18 @@ def _edges(entity):
         yield complex(sign*x, y), complex(sign*u, v), sign*float(bulge)
 
 
-def _read(path, layer):
+def _read(path, layer, handles=None):
     if path.suffix.casefold() != ".dxf" or path.is_symlink() or not path.is_file():
         raise ValueError("포장 경계는 일반 DXF 파일을 지정하세요")
     try:
         doc = ezdxf.readfile(path)
     except (OSError, ezdxf.DXFError, ValueError, IndexError, TypeError, ArithmeticError) as exc:
         raise ValueError(f"포장 경계 DXF를 읽을 수 없습니다 ({path.name})") from exc
-    edges, bounds = [], []
+    edges, bounds, owners = [], [], []
     for entity in doc.modelspace():
         if entity.dxf.layer.casefold() != layer.casefold() or entity.dxftype() in ("TEXT", "MTEXT", "POINT"):
+            continue
+        if handles is not None and entity.dxf.handle not in handles:
             continue
         try:
             for a, b, bulge in _edges(entity):
@@ -69,11 +71,14 @@ def _read(path, layer):
                 bounds.append((min(a.real, b.real)-sag, min(a.imag, b.imag)-sag,
                                max(a.real, b.real)+sag, max(a.imag, b.imag)+sag))
                 edges.append((a, b, bulge))
+                owners.append(entity.dxf.handle)
         except (ValueError, ArithmeticError, ezdxf.DXFError) as exc:
             raise ValueError(f"포장 경계 {entity}에서 {exc}") from exc
     if not edges:
         raise ValueError(f"모형 공간의 '{layer}' 레이어에 포장 경계가 없습니다")
-    return edges, shapely.STRtree(shapely.box(*np.asarray(bounds).T))
+    if handles is not None and set(owners) != set(handles):
+        raise ValueError("선택한 포장 경계 핸들과 원도 레이어가 다릅니다")
+    return edges, shapely.STRtree(shapely.box(*np.asarray(bounds).T)), owners
 
 
 def _crossings(a, b, bulge, limit, tol):
@@ -149,11 +154,11 @@ def _width(hits, side, tol):
 class WidthBoundary:
     """DXF 모형 공간의 포장 끝선에서 좌측과 우측의 양수 폭(m)을 구한다."""
 
-    def __init__(self, path: Path, layer: str, max_width_m: float):
+    def __init__(self, path: Path, layer: str, max_width_m: float, *, handles=None):
         if not isinstance(layer, str) or not layer.strip():
             raise ValueError("포장 경계 레이어를 지정하세요")
         self.max_width_m = _positive(max_width_m, "포장 경계 최대 편측 폭")
-        self._edges, self._tree = _read(Path(path), layer)
+        self._edges, self._tree, self._owners = _read(Path(path), layer, handles)
 
     def widths(self, position: Position) -> tuple[float, float]:
         try:
@@ -162,7 +167,16 @@ class WidthBoundary:
             station = str(position.station_m).removesuffix(".0")
             raise ValueError(f"측점 {station} m에서 {exc}") from exc
 
-    def _measure(self, p):
+    @property
+    def edges(self):
+        return iter(self._edges)
+
+    def observe(self, position):
+        owners = set()
+        left, right = self._measure(position, owners)
+        return left, right, sorted(owners)
+
+    def _measure(self, p, owners=None):
         origin = complex(p.e_m, p.n_m)
         normal = complex(p.right_e, p.right_n)
         if (not all(map(isfinite, (p.station_m, p.e_m, p.n_m, p.tangent_e, p.tangent_n, p.right_e, p.right_n)))
@@ -183,6 +197,8 @@ class WidthBoundary:
             for x, direction in _crossings(a, b, bulge, span+tol, tol):
                 if abs(x) <= tol:
                     raise ValueError("포장 경계가 측점 중심을 지납니다")
+                if owners is not None:
+                    owners.add(self._owners[i])
                 side = left if x < 0 else right
                 side.append((min(abs(x), span), direction))
         return _width(left, "좌측", tol), _width(right, "우측", tol)

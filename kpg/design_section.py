@@ -13,6 +13,11 @@ FIELDS = {
 FACE = {"before": "직전", "after": "직후", "single": "일반"}
 
 
+def boundary_controls_width(project):
+    boundary = project.get("pavement_boundary")
+    return boundary is not None and boundary.get("purpose") != "existing_observed"
+
+
 def _key(row):
     return row["station_m"], row["face"]
 
@@ -38,7 +43,7 @@ def index_edits(project):
         changes = entry["values"]
         if not isinstance(changes, dict) or not changes or not changes.keys() <= FIELDS.keys():
             raise ValueError("개별 단면에는 반폭, 횡단경사, 포장 두께만 지정할 수 있습니다")
-        if "pavement_boundary" in project and any(k.endswith("width_m") for k in changes):
+        if boundary_controls_width(project) and any(k.endswith("width_m") for k in changes):
             raise ValueError("포장 경계 DXF가 지정된 도로의 반폭은 단면에서 바꿀 수 없습니다")
         found[s, face] = entry
     return found

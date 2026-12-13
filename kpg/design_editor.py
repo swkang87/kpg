@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QDialog, QFileDi
 
 from .design_backup import Backups
 from .design_document import Document, State, rows_of
-from .design_section import with_edit
+from .design_section import boundary_controls_width, with_edit
 from .report import sha256
 from .design_road_dialog import _example
 from .desktop_widgets import button, label, panel
@@ -614,7 +614,7 @@ class DesignEditor(QDialog):
         else:
             self.views.set_data(record, self.state.alignment, self.state.project, index)
             note = "단면 편집은 선택한 위치만 바꿉니다. 중첩을 끄고 폭을 끌면 표준횡단이 바뀌며 개별 편집한 단면은 그 위치만 바뀝니다."
-            if "pavement_boundary" in self.state.project:
+            if boundary_controls_width(self.state.project):
                 note = "포장 폭은 경계 DXF에서 읽습니다. 설계 폭을 바꾸려면 경계 파일을 수정하고 다시 여세요."
             checks = record.get("reviews", [])
             stale = sum(bool(r.get("stale")) for r in checks)
@@ -681,7 +681,7 @@ class DesignEditor(QDialog):
         self._change(new)
 
     def _width(self, side, width):
-        if self.record is not None and "pavement_boundary" not in self.state.project:
+        if self.record is not None and not boundary_controls_width(self.state.project):
             row = self.model.rows[self.index]
             if row.get("section_edit"):
                 values = {**row["section_edit"], side + "_width_m": width}

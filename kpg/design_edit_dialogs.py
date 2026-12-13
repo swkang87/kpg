@@ -6,7 +6,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QDialog, QFileDialog, QGridLay
 
 from designcore.quantity_warnings import validate_limits
 from .design_forms import _Field
-from .design_section import FACE, FIELDS, standard, with_edit
+from .design_section import FACE, FIELDS, boundary_controls_width, standard, with_edit
 from .design_tools_dialog import _Results
 from .desktop_widgets import button, label
 
@@ -71,7 +71,7 @@ class SectionDialog(QDialog):
             grid.addWidget(label(title), i, 0)
             grid.addWidget(label(str(self.base[key]), "muted"), i, 1)
             value = row.get("section_edit", {}).get(key, self.base[key])
-            locked = "pavement_boundary" in self.state.project and key.endswith("width_m")
+            locked = boundary_controls_width(self.state.project) and key.endswith("width_m")
             field = _Field(title, row[key] if locked else value)
             field.setEnabled(not locked)
             if locked:

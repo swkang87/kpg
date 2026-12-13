@@ -5,6 +5,17 @@ from .config import InputError
 
 
 def add_operations(commands):
+    widen = commands.add_parser("design-widen", help="관측 포장 폭으로 확장 대안과 저촉량 비교")
+    source = widen.add_mutually_exclusive_group(required=True)
+    source.add_argument("--project", type=Path, help="확장 검토 설정 widen.json")
+    source.add_argument("--example", action="store_true", help="합성 가변폭 도로")
+    source.add_argument("--inspect", type=Path, help="현황 DXF 역할 후보와 지문")
+    source.add_argument("--verify", type=Path, help="이전 결과 comparison.json과 파일 지문 검사")
+    widen.add_argument("--output", type=Path, help="새 실행 폴더를 둘 위치")
+    widen.add_argument("--previous", type=Path, help="이전 comparison.json")
+    widen.add_argument("--issue", choices=list("ABCDE"), help="검토한 대안의 도서·토적표 생성")
+    widen.add_argument("--reviewer", help="선택 도서를 검토한 담당자")
+    widen.set_defaults(operation=_widen)
     plan = commands.add_parser("design-plan", help="현황 DXF에 도로 계획선과 간섭 후보를 표시한 사본 작성")
     source = plan.add_mutually_exclusive_group(required=True)
     source.add_argument("--project", type=Path, help="현황도 설계 설정 plan.json")
@@ -102,6 +113,11 @@ def _design_comparison(args):
 
 def _design_ground(args):
     from .design_ground import command
+    return command(args)
+
+
+def _widen(args):
+    from .widen_task import command
     return command(args)
 
 

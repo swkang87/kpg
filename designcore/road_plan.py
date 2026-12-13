@@ -108,8 +108,13 @@ def geometry(rows, line, templates):
             angle, count = 0., 1
             if curve:
                 angle = (y-x)/curve.radius_m * (1 if curve.direction == "left" else -1)
-                # 중심선 현의 최대 이격 1 mm, 최대 각도 2도. 절점과 접점은 따로 둔다.
-                count = max(1, ceil(abs(angle) / min(pi/90, sqrt(.008/curve.radius_m))))
+                # 선형 가변 반경 r의 현 오차는 (max |r| + 2 |dr/dθ|) Δθ²/8 이하다.
+                # 중심선 외에 포장 끝과 사면 끝까지 1 mm, 최대 각도 2도로 제한한다.
+                bound = curve.radius_m
+                for key in paths:
+                    a, b = (_offset(first, last, key, s) for s in (x, y))
+                    bound = max(bound, curve.radius_m + max(abs(a), abs(b)) + 2*abs(b-a)/abs(angle))
+                count = max(1, ceil(abs(angle) / min(pi/90, sqrt(.008/bound))))
             budget -= count
             if budget < 0:
                 raise ValueError("평면선형 표시 구간이 10만 개를 넘습니다. 범위를 나누세요")

@@ -213,7 +213,7 @@ def _template(raw):
     return make_template(spec), edges
 
 
-def _generate(data, line, interval, terrain, boundary, items):
+def _generate(data, line, interval, terrain, boundary, items, *, section_cache=None):
     profile = build_profile(data["profile"])
     features = build_features(data.get("ground_features", []))
     roles = {f.source_id: f.role for f in features}
@@ -222,6 +222,18 @@ def _generate(data, line, interval, terrain, boundary, items):
     templates = {_label(k, "표준횡단 이름"): _template(v) for k, v in data["templates"].items()}
     sections, rows = [], []
     individual = index_edits(data)
+    removals = {}
+    if "removal_by_station" in data:
+        from designcore.widen import bands
+        if not isinstance(data["removal_by_station"], list):
+            raise ValueError("단면별 철거 목록을 확인하세요")
+        for item in data["removal_by_station"]:
+            _fields(item, "station_m face ranges depth_m position")
+            slot = float(number(item["station_m"], "철거 측점")), item["face"]
+            ranges = bands(item["ranges"])
+            if ranges is None or slot in removals or slot[1] not in ("single", "before", "after"):
+                raise ValueError("철거 구간과 전후 측점 중복을 확인하세요")
+            removals[slot] = (ranges, _positive(item["depth_m"], "철거 깊이"), item["position"])
     schedule = _schedule(data, line, interval, templates, features)
     for s, axis_m, kind, face, key in schedule:
         template, edges = templates[key]
@@ -230,16 +242,35 @@ def _generate(data, line, interval, terrain, boundary, items):
             template = edited_template(data, change, key)
         position = line.at(axis_m)
         fh = profile.at(s)
-        if boundary is not None:
+        observed = None
+        if boundary is not None and data["pavement_boundary"].get("purpose") == "existing_observed":
+            observed = boundary.widths(position)
+        elif boundary is not None:
             left, right = boundary.widths(position)
             template = replace(template, left=replace(template.left, width_m=left),
                                right=replace(template.right, width_m=right))
-        base = template.design(fh)
-        original = _observe(terrain, position, edges, base)
-        ground, applied = apply_features(original, features, s, face)
-        stripped, design = edges.extend(base, items.strip(template, ground))
-        if stripped:
-            ground = clip(ground, design[0].offset_m, design[-1].offset_m)
+        removal = None
+        if "removal_by_station" in data:
+            record = removals.pop((s, face), None)
+            if not record or record[2] != [position.e_m, position.n_m, position.right_e, position.right_n]:
+                raise ValueError("철거 승인 측선이 변경됐습니다. 현황도에서 범위를 다시 확인하세요")
+            removal = record[:2]
+        # 확장 대안의 같은 지형, 측선과 표준단면만 재사용한다. 구간량은 항상 다시 계산한다.
+        cacheable = section_cache is not None and not features
+        if cacheable:
+            key_cache = (terrain, position, template, edges, items, fh,
+                         (tuple(removal[0]), removal[1]) if removal else None)
+        if cacheable and key_cache in section_cache:
+            original, ground, applied, stripped, design = section_cache[key_cache]
+        else:
+            base = template.design(fh)
+            original = _observe(terrain, position, edges, base)
+            ground, applied = apply_features(original, features, s, face)
+            stripped, design = edges.extend(base, items.strip(template, ground, bands=removal))
+            if stripped:
+                ground = clip(ground, design[0].offset_m, design[-1].offset_m)
+            if cacheable and len(section_cache) < 10000:
+                section_cache[key_cache] = original, ground, applied, stripped, design
         station = str(s).removesuffix(".0")
         section = Section(data["alignment_id"], "S"+station, s, face, "STA "+station, stripped, design)
         sections.append(section)
@@ -254,13 +285,17 @@ def _generate(data, line, interval, terrain, boundary, items):
             "feature_ids": list(applied),
             "ground_source": ", ".join(roles[k] for k in applied) or "terrain",
         }
+        if observed:
+            row["observed_left_m"], row["observed_right_m"] = observed
         if change:
             row["section_edit"] = change["values"]
         if applied:
             row["original_ground"] = _pairs(original)
         if "work_items" in data:
-            row["work_items"] = items.areas(template, ground, design, stripped=stripped)
+            row["work_items"] = items.areas(template, ground, design, stripped=stripped, bands=removal)
         rows.append(row)
+    if removals:
+        raise ValueError("철거 범위가 연결되지 않은 측점이 있습니다")
     if individual:
         station, face = next(iter(individual))
         raise ValueError(f"개별 편집한 {station} m ({face}) 단면이 없습니다. 측점과 전후 구분을 확인하세요")
@@ -330,7 +365,7 @@ def _validate(data):
             "alignment terrain profile templates template",
             "stations axis_stations_m overrides changes standards quantity_policy geometry_checks "
             "change_note scenario_role base_revision ground_features pavement_boundary work_items reference "
-            "geometry_reviews section_edits")
+            "geometry_reviews section_edits removal_by_station")
     if data["schema_version"] != "KPG-road/1" or data["length_unit"] != "m":
         raise ValueError("도로 입력에는 KPG-road/1 규격과 길이 단위 m를 사용하세요")
     _label(data["alignment_id"], "노선명")
@@ -349,7 +384,9 @@ def _read_sources(path, data, inputs):
         from .design_width import WidthBoundary
 
         spec = data["pavement_boundary"]
-        _fields(spec, "path layer max_width_m", "sha256")
+        _fields(spec, "path layer max_width_m", "sha256 purpose")
+        if spec.get("purpose", "planned_target") not in ("planned_target", "existing_observed"):
+            raise ValueError("포장 경계 용도는 planned_target 또는 existing_observed로 지정하세요")
         source, hashes["pavement_boundary"] = _source(path.parent, spec, inputs)
         boundary = WidthBoundary(source, _label(spec["layer"], "포장 경계"), spec["max_width_m"])
     if "reference" in data:
@@ -387,6 +424,9 @@ def run(project_path, output):
             "input": data, "source_sha256": hashes,
             "sections": rows, "reviews": reviews, "summaries": totals, "quantity_complete": bool(totals),
         }
+        if boundary and "purpose" not in data["pavement_boundary"]:
+            record["boundary_migration"] = {"from": "KPG-road/1", "purpose": "planned_target",
+                                             "original_sha256": hashes["road"]}
         if any(r["feature_ids"] for r in rows):
             write_csv(folder / "ground_changes.csv",
                       ("station_m", "face", "stage", "source_ids", "roles",

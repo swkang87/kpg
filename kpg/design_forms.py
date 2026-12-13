@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 
 from designcore.alignment import build_alignment
 from designcore.road import build_profile
+from .design_section import boundary_controls_width
 from .design_road import _label, _template
 from .desktop_widgets import button, label, panel
 
@@ -370,7 +371,7 @@ class RoadForms(QTabWidget):
         for key in ("profile", "changes", "overrides"):
             getattr(self, key).load(project.get(key, []))
         self.error.hide()
-        self.boundary.setVisible("pavement_boundary" in project)
+        self.boundary.setVisible(boundary_controls_width(project))
         for page in self._pages.values():
             self.stack.removeWidget(page)
             page.deleteLater()

@@ -7,6 +7,7 @@ from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import QComboBox, QPushButton, QWidget
 
 from designcore.road import build_profile
+from .design_section import boundary_controls_width
 
 
 _BG, _HEAD, _GRID = "#131d25", "#1c2933", "#273541"
@@ -228,7 +229,7 @@ class DesignViews(QWidget):
     def set_data(self, record: dict, alignment: dict | None, project: dict, index: int):
         self._rows = record.get("sections") or []
         self._route = project.get("alignment_id", "")
-        self._widths = "pavement_boundary" not in project
+        self._widths = not boundary_controls_width(project)
         ips = (alignment or {}).get("ips", ())
         self._ips = [(d["e_m"], d["n_m"]) for d in ips]
         profile = project.get("profile") or []

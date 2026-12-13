@@ -34,10 +34,10 @@ def _plan(line):
     return [[p.e_m, p.n_m] for p in map(line.at, sorted(marks))]
 
 
-def _road_preview(data, line, interval, terrain, boundary, previous=None):
+def _road_preview(data, line, interval, terrain, boundary, previous=None, *, section_cache=None):
     road._validate(data)
     sections, rows = road._generate(data, line, interval, terrain, boundary,
-                                    build_items(data.get("work_items", {})))
+                                    build_items(data.get("work_items", {})), section_cache=section_cache)
     result = calculate(sections, "existing_only")
     fields = ("length_m", "cut_m2", "fill_m2", "cut_m3", "fill_m3", "issue")
     road._assign_quantities(rows, ({k: getattr(r, k) for k in fields} for r in result.rows))

@@ -456,6 +456,23 @@ def check_plan(root, work):
     print("합성 현황도 11측점의 계획선, 간섭 후보, 토공량과 도면 재개방 확인")
 
 
+def check_widen(root, work):
+    """압축을 푼 실행판에서 한글 경로의 원도와 변경 판을 재계산한다."""
+    from kpg.widen_sample import sample_widen
+    from kpg.widen_task import run, verify
+    sample_dir = work / "가변폭 확장 연습"
+    sample_dir.mkdir(parents=True)
+    sample_widen(sample_dir)
+    folder, data = run(sample_dir / "widen.json", work)
+    old = verify(folder / "comparison.json")
+    _, again = run(folder / "widen.json", work, previous=folder / "comparison.json")
+    for key, option in old["options"].items():
+        if (option["blockers"] or option["digest"] != again["options"][key]["digest"]
+                or not math.isclose(option["totals"]["removal_plan_m3"], 35, abs_tol=1e-6)):
+            raise RuntimeError(f"{key}안의 철거량 또는 판별 재계산을 확인하세요")
+    print("한글 경로 확장 대안 5건 재계산 및 도면 지문 확인")
+
+
 def check_review_examples(root, work, python):
     """미확인 자료를 포함한 지형 예제는 결과가 발행되고 검토 코드 3이 반환돼야 한다."""
     from openpyxl import load_workbook
@@ -503,3 +520,4 @@ if __name__ == "__main__":
     check_section_sheets(root, Path.cwd())
     check_road_sheets(root, Path.cwd())
     check_plan(root, Path.cwd())
+    check_widen(root, Path.cwd())

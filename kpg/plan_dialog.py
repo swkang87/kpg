@@ -112,6 +112,8 @@ class PlanDialog(QDialog):
         self.message.setWordWrap(True)
         self.message.setMaximumHeight(68)
         side.addWidget(self.message)
+        self.widen = button("관측 폭으로 확장 대안 비교", "compare-horizontal", self._widen)
+        side.addLayout(_line(self.widen,button("확장 예제",None,self._widen_example)))
         self.save = button("계획 및 합성 DXF 저장", "content-save-outline", self._save, "primary")
         side.addWidget(self.save)
         self.open_folder = button("결과 폴더", None, lambda: self._open(""))
@@ -261,7 +263,14 @@ class PlanDialog(QDialog):
     def _open_plan(self):
         path = QFileDialog.getOpenFileName(self, "현황도 설계 설정", "", "설정 (*.json)")[0]
         if path:
-            self.load(Path(path))
+            if Path(path).name.lower() == "widen.json":
+                from .widen_dialog import reopen
+                try:
+                    reopen(Path(path),self)
+                except (OSError,ValueError) as exc:
+                    self._message(str(exc),True)
+            else:
+                self.load(Path(path))
 
     def _link(self):
         if not self.base:
@@ -325,6 +334,7 @@ class PlanDialog(QDialog):
         section = spec.get("section", sample_section() if demo else {})
         for key, field in self.section_fields.items():
             field.setText(str(section.get(key, "")))
+        from .widen_map import suggestions
         self.layers.setRowCount(0)
         self.layers.setRowCount(len(base.layers))
         for i, name in enumerate(sorted(base.layers)):
@@ -332,7 +342,10 @@ class PlanDialog(QDialog):
             check.setCheckState(Qt.Unchecked if name in base.hidden else Qt.Checked)
             self.layers.setItem(i, 0, check)
             title = QTableWidgetItem(name)
-            title.setToolTip(f"{name}   ·   {base.layers[name]}개")
+            proposal = suggestions(name)
+            hint = ", ".join(ROLES.get(k, {"axis":"중심선","existing_observed":"기존 포장",
+                                 "terrain":"지형선","drain":"측구"}.get(k,k)) for k in proposal)
+            title.setToolTip(f"{name}   ·   {base.layers[name]}개   ·   역할 후보 {hint or '없음'}")
             self.layers.setItem(i, 1, title)
             role = QComboBox()
             role.addItem("배경", None)
@@ -440,13 +453,34 @@ class PlanDialog(QDialog):
             self._message("계획 검토 중…")
             self.timer.start()
 
+    def _widen_example(self):
+        from .widen_dialog import WidenDialog
+        from .widen_sample import sample_widen
+        with TemporaryDirectory() as folder:
+            spec = sample_widen(Path(folder))
+            child = WidenDialog(BaseMap(Path(folder)/"base.dxf"),spec,self)
+            child.refresh()
+            child.exec()
+            child.deleteLater()
+
+    def _widen(self):
+        from .widen_dialog import WidenDialog
+        try:
+            spec = self.config(observing=True)
+            if "road" in spec:
+                raise ValueError("현황도에서 중심선을 선택하거나 그린 뒤 비교하세요")
+            WidenDialog(self.base, spec, self).exec()
+        except ValueError as exc:
+            self._message(str(exc), True)
+
     def _buttons(self):
+        self.widen.setEnabled(bool(self.base and self.mode != "road" and not self.job))
         self.save.setEnabled(self.result is not None and not self.job)
         self.open_folder.setEnabled(bool(self.folder))
         self.open_dxf.setEnabled(bool(self.folder))
         self.edit.setEnabled(bool(self.folder and (self.folder/"road.json").is_file()))
 
-    def config(self):
+    def config(self, observing=False):
         spec = dict(format="KPG-plan/1", base=str(self.base.path), name=self.name.text(),
                     horizontal_crs=self.crs.text(), unit_m=self.unit.isChecked(),
                     roles=self.canvas.roles.copy())
@@ -465,6 +499,13 @@ class PlanDialog(QDialog):
                 raise ValueError("화면에서 중심선을 선택하거나 중심 레이어를 지정하세요.")
             if self.canvas.handles:
                 axis["handles"] = self.canvas.handles.copy()
+        if observing:
+            spec.update(axis=axis, start_m=_number(self.start, "시점"), interval_m=_number(self.interval, "간격"),
+                        reverse=self.reverse.isChecked(), target_m=self.target.text())
+            if self.section.isChecked():
+                spec["section"] = {k: f.text() if k in ("layer","datum") else _number(f, _SECTION[k])
+                                   for k,f in self.section_fields.items()}
+            return spec
         width = dict(left_m=_number(self.left, "좌측 폭"), right_m=_number(self.right, "우측 폭"))
         if self.side.currentData():
             width.update(target_m=_number(self.target, "목표 전폭"), side=self.side.currentData())
