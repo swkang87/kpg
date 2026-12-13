@@ -5,6 +5,34 @@ from pathlib import Path
 def add_trial(commands):
     task = commands.add_parser("design-trial", help="독립 시험 사전 등록·최초판 접수·개봉")
     actions = task.add_subparsers(dest="action", required=True)
+    repeat = actions.add_parser("site-repeat", help="별도 담당자의 단지 입력 재계산과 지문 대조")
+    repeat.add_argument("--intake", type=Path, required=True)
+    repeat.add_argument("--project", type=Path, required=True)
+    repeat.add_argument("--output", type=Path, required=True)
+    repeat.set_defaults(operation=command)
+    for key, text in (("site-demo", "합성 단지의 원표와 제출본 대조"),
+                      ("site-import", "블록별 엑셀 원표 대응표로 단지 재현 검토"),
+                      ("check-points", "처리 기록과 원측량표의 점 대응 검토"),
+                      ("road-demo", "신규 도로의 두 단계 고정과 설계안 선정 연습"),
+                      ("prepare", "신규 도로의 1단계 과업 고정"),
+                      ("candidate", "설계안 계산 및 등록"), ("history", "설계판 순번과 지문 확인"),
+                      ("lock", "2단계 설계 선정과 재계산")):
+        p = actions.add_parser(key, help=text)
+        p.set_defaults(operation=command)
+        if key in ("prepare", "candidate", "history", "lock"):
+            p.add_argument("--registry", required=True, type=Path)
+        if key in ("history", "candidate", "lock"):
+            p.add_argument("--trial", required=True)
+        if key in ("site-import", "check-points", "prepare", "candidate"):
+            p.add_argument("--project", type=Path, required=True)
+        if key not in ("history", "prepare"):
+            p.add_argument("--output", required=True, type=Path)
+        if key == "prepare":
+            p.add_argument("--parent")
+            p.add_argument("--reason")
+        if key == "lock":
+            p.add_argument("--number", type=int, required=True)
+            p.add_argument("--reason", required=True)
     demo = actions.add_parser("demo", help="공개 합성 단지의 사전 등록부터 최초 대조까지 실행")
     demo.add_argument("--project", type=Path, default=Path("examples/design/trial_protocol.json"))
     demo.add_argument("--output", type=Path, required=True)
@@ -41,6 +69,7 @@ def add_trial(commands):
         if name in ("open", "handoff"):
             parser.add_argument("--output", required=True, type=Path)
         if name == "open":
+            parser.add_argument("--adjusted-only", action="store_true", help="독립 자격을 포기하고 조정용으로 개봉")
             parser.add_argument("--submission", type=int, default=1)
             parser.add_argument("--adjustments", type=Path, help="개봉 후 조정용 제외 목록")
         if name in ("open", "submit"):
@@ -66,6 +95,47 @@ def command(args):
     from .evidence import read_record
     from .trial_register import transaction, initialize
     name = args.action
+    if name == "site-repeat":
+        from .site_intake import repeat
+        folder, info = repeat(args.intake, args.project, args.output)
+        print("단지 재계산", "일치" if info["matched"] else "불일치", folder)
+        return 0 if info["matched"] else 3
+    if name in ("site-demo", "site-import", "check-points", "road-demo"):
+        if name == "road-demo":
+            from .trial_road_example import rehearse
+            folder, report = rehearse(args.output)
+            print("합성 도로 검산 완료 / 5% 철거 차율 보류 재현", folder)
+            return 0
+        if name == "site-demo":
+            from .site_example import rehearse
+            folder, report = rehearse(args.output)
+        elif name == "site-import":
+            from .site_intake import run
+            folder, report = run(read_record(args.project), args.output, args.project.parent)
+        else:
+            from .trial_points import run
+            folder, report = run(args.project, args.output)
+        print("대조", len(report["rows"]), "행 /", " · ".join(report["holds"]) or "담당자 검토 전", folder)
+        return 0 if report["ready"] else 3
+    if name in ("prepare", "candidate", "history", "lock"):
+        from . import trial_stages
+        if name == "history":
+            for item in trial_stages.describe(args.registry, args.trial):
+                print(item["number"], item["action"], item["revision"] or "", item["sha256"])
+                if item["choice"]:
+                    print("선정 순번", next(x["number"] for x in item["choice"]["options"] if x["selected"]),
+                          item["choice"]["reason"])
+            return 0
+        if name == "prepare":
+            event = trial_stages.prepare(args.registry, args.project, args.parent, args.reason)
+        elif name == "candidate":
+            event = trial_stages.candidate(args.registry, args.trial, args.project, args.output)
+        else:
+            event = trial_stages.lock(args.registry, args.trial, args.number, args.reason, args.output)
+        print("시험 ID", event["stream"], "전체 순번", event["number"], "지문", event["sha256"])
+        if name != "prepare":
+            print("결과", event["data"]["files"]["result"]["path"])
+        return 0
     if name == "check-release":
         from .trial_release import verify
         folder, result = verify(args.output, args.against)
@@ -141,7 +211,7 @@ def command(args):
         row = protocol.review_site(path, args.trial, args.reviewer, args.reason)
     else:
         folder, result = protocol.unseal(path, args.trial, args.output, args.submission, args.adjustments,
-                                         receipts=args.receipt)
+                                         receipts=args.receipt, adjusted_only=args.adjusted_only)
         print(result["classification"], result["edition"], folder)
         if result["holds"]:
             print(" / ".join(result["holds"]))

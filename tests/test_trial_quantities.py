@@ -50,7 +50,8 @@ def test_rounding_preserves_raw_and_both_peak_positions():
     series = [(1, 1.049)]*400
     assert "총량 절대차" in _case(series, max_total_m3=1)[0]["reasons"]
     result, row = _case(series, max_total_m3=1, rounding=dict(mode="nearest", digits=1, basis="합성 반올림"))
-    assert result["status"] == "수치 충족" and result["judged_delta_m3"] == 0
+    assert result["status"] == "보류" and result["recorded_delta_m3"] == 0
+    assert result["judged_delta_m3"] == pytest.approx(19.6)
     assert result["delta_m3"] == pytest.approx(19.6) and row["kpg_m3"] == 1.049
     assert _case([(1, 1.05)], rounding=dict(mode="nearest", digits=1, basis="합성"))[1]["adjusted_m3"] == 1.1
     assert _case([(1, 1.05)], rounding=dict(mode="truncate", digits=1, basis="합성"))[1]["adjusted_m3"] == 1
@@ -122,3 +123,24 @@ def test_removal_end_to_end(tmp_path, length, with_ref):
         assert book["구간 대조"].max_row == (length//10)*3+2
     finally:
         book.close()
+
+
+def test_raw_sum_is_decisive_and_allowance_is_explicit():
+    from random import Random
+    policy = dict(max_total_m3=1, max_total_rate=.02, max_rate=.1, max_abs_m3=.2)
+    rounding = dict(mode="nearest", digits=1, basis="기입 근거", allowance_k=3)
+    r, first = _case([(1, 1.049)]*400, rounding=rounding, **policy)
+    assert not first["check"] and r["recorded_delta_m3"] == 0
+    assert r["delta_rate"] == pytest.approx(.049) and r["allowance_m3"] == 0
+    assert "총량 차율" in r["reasons"] and "총량 절대" in r["reasons"]
+    assert r["direction"] == "증가 400 / 감소 0 / 대조 400"
+    for seed in range(10):
+        random = Random(seed)
+        pairs = [(round(v, 1), v) for v in (random.uniform(1, 10) for _ in range(400))]
+        s, _ = _case(pairs, rounding=rounding, **policy)
+        assert s["allowance_m3"] == pytest.approx(3**.5) and s["status"] == "수치 충족"
+    assert "총량 절대차" in _case(pairs, rounding=dict(rounding, allowance_k=0), **policy)[0]["reasons"]
+    with pytest.raises(ValueError, match="통계 여유"):
+        _case(pairs, rounding=dict(rounding, mode="truncate"), **policy)
+    s, _ = _case([(1, 1.09)]*400, rounding=dict(mode="truncate", digits=1, basis="기입 근거"), **policy)
+    assert s["status"] == "보류" and s["recorded_delta_m3"] == 0

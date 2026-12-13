@@ -75,7 +75,7 @@ def read(root, spec, book, context, tracked):
     path, digest = _source(root, fields, files)
     src = read_record(path)
     _fields(src, "method processing_revision reviewer reason horizontal_crs vertical_datum length_unit "
-            "terrain_sha256 height_reference precision evidence points")
+            "terrain_sha256 height_reference precision evidence points", "point_check")
     method = src["method"]
     if method not in ("ODX", "PIX4Dmatic", "photo_no_gcp", "TS", "GNSS"):
         raise ValueError("기준 지형의 조정 방식이 필요합니다")
@@ -128,11 +128,22 @@ def read(root, spec, book, context, tracked):
             raise ValueError("ODX 조정점이 기준점 목록과 다르거나 검사점입니다")
         names.add(name.casefold())
         ids.add(uid)
+    reconciled = None
+    if "point_check" in src:
+        from .trial_points import check
+        reconciled = check(path.parent, src, files)
+        if reconciled["holds"]:
+            raise ValueError("점 대응 등록 보류 · " + " / ".join(reconciled["holds"][:5]))
     _verify_inputs(files)
     tracked.update(files)
     return dict(method=method, revision=src["processing_revision"], reviewer=src["reviewer"],
                 reason=src["reason"], height_reference=height, precision=src["precision"],
-                points=rows, sha256=digest, evidence={str(k): v for k, v in files.items()})
+                points=rows, point_check=reconciled, sha256=digest, evidence={str(k): v for k, v in files.items()})
+
+
+def require_table(control):
+    if control and control["method"] in ("ODX", "PIX4Dmatic") and not (control.get("point_check") or {}).get("ready"):
+        raise ValueError("원측량표와 처리 기록의 점 대응 미확인 · 독립 접수 보류")
 
 
 def confirm(control):
@@ -179,3 +190,4 @@ def cross_check(book, context, rows):
                 abs(control[i]["xyz"][2]-r["xyz"][2]) <= book.config["height_m"]+1e-10
                 or control[i]["axes"] == "xy" for i in near):
             raise ValueError("동일 관측 의심 · 조정 기준점과 검사·지형 관측 중복 " + r["observation_id"])
+    require_table(ctrl)

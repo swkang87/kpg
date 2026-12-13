@@ -13,6 +13,14 @@ from .trial_view import Review
 # 표시 순서와 필수 입력을 같은 목록으로 관리한다.
 ACTIONS = {
     "rehearse": ("합성 단지 예행연습", "output"),
+    "road-demo": ("합성 도로 두 단계 예행연습", "output"),
+    "repeat": ("단지 원표 재현판 재계산", "intake settings output"),
+    "points": ("조정점과 원측량표 대조", "settings output"),
+    "prepare": ("신규 도로 1단계 · 과업 조건 고정", "registry settings"),
+    "amend": ("기존 과업에서 조정 시험 만들기", "registry trial settings reason"),
+    "candidate": ("도로 설계안 계산 및 등록", "registry trial settings output"),
+    "history": ("설계안과 접수 순번 확인", "registry trial"),
+    "lock": ("신규 도로 2단계 · 설계 선정 및 재계산", "registry trial number reason output"),
     "read": ("개봉 결과 다시 보기", "result"),
     "init": ("보관 대장 만들기", "registry settings"),
     "bundle": ("관측 묶음 발급", "registry origin"),
@@ -23,28 +31,54 @@ ACTIONS = {
     "deliver": ("입력자에게 전달할 폴더 만들기", "holder output"),
     "freeze": ("대상 및 기준 고정", "registry settings"),
     "submit": ("설계 결과 접수", "registry trial design"),
-    "open": ("최초판 개봉", "registry trial output"),
-    "adjust": ("제외 근거로 조정판 대조", "registry trial adjustments output"),
+    "open": ("최초판 개봉", "registry trial ticket output"),
+    "open_adjusted": ("독립 자격 포기 후 조정용 개봉", "registry trial output"),
+    "adjust": ("제외 근거로 조정판 대조", "registry trial adjustments ticket output"),
     "review": ("단지 재현 검토 기록", "registry trial reviewer reason"),
 }
-LABELS = dict(registry="보관 대장", settings="설정 JSON", trial="시험 ID", bundle="관측 묶음 ID",
+LABELS = dict(intake="단지 검토 intake.json", number="선정안 전체 순번", registry="보관 대장", settings="설정 JSON", trial="시험 ID", bundle="관측 묶음 ID",
               result="개봉한 trial.json", output="저장 폴더", origin="관측 출처", drawing="원도 DXF",
               holder="보관자 holder.json", design="제출 결과 JSON", adjustments="조정 JSON",
-              reviewer="검토자", reason="검토 근거")
-TEXT = {"trial", "bundle", "origin", "reviewer", "reason"}
+              reviewer="검토자", reason="검토 근거", ticket="입력자 접수증 (독립 필수)")
+TEXT = {"number", "trial", "bundle", "origin", "reviewer", "reason"}
 
 
 def _work(action, values, expected=None):
     from . import trial_protocol as protocol, trial_register, trial_handoff, trial_receipts
     args = {k: v if k in TEXT else Path(v) for k, v in values.items()}
     db, key, out = (args.get(k) for k in ("registry", "trial", "output"))
+    if action == "road-demo":
+        from .trial_road_example import rehearse
+        return rehearse(out)
+    if action == "repeat":
+        from .site_intake import repeat
+        folder, result = repeat(args["intake"], args["settings"], out)
+        return folder, "단지 재계산 일치 · 현장 승인 전" if result["matched"] else "재계산 불일치 · 보류"
+    if action == "points":
+        from .trial_points import run
+        folder, report = run(args["settings"], out)
+        return folder, f'실제 사용 {report["used"]}점    /    '+(" · ".join(report["holds"][:3]) or "점 대응 일치 · 처리 근거 검토 필요")
+    if action in ("prepare", "amend", "candidate", "lock", "history"):
+        from . import trial_stages
+        if action == "history":
+            data = trial_stages.describe(db, key)
+            return None, "   /   ".join(f'{r["number"]}번 {r["revision"]}' for r in data if r["action"] == "candidate") or "등록한 설계안이 없습니다."
+        if action in ("prepare", "amend"):
+            event = trial_stages.prepare(db, args["settings"], key, args.get("reason"))
+            return None, "과업 고정   /   시험 ID  "+event["stream"]
+        event = (trial_stages.candidate(db, key, args["settings"], out) if action == "candidate" else
+                 trial_stages.lock(db, key, int(args["number"]), args["reason"], out))
+        path = Path(event["data"]["files"]["result"]["path"])
+        return path.parent, f'전체 순번 {event["number"]}    /    {path}'
     if action == "rehearse":
         from .trial_rehearsal import rehearse
         return rehearse(out)
     if action == "read":
         return args["result"].parent, read_record(args["result"], 256*1024**2)
-    if action in ("open", "adjust"):
-        return protocol.unseal(db, key, out, adjustments=args.get("adjustments"))
+    if action in ("open", "adjust", "open_adjusted"):
+        return protocol.unseal(db, key, out, adjustments=args.get("adjustments"),
+                               receipts=[args["ticket"]] if args.get("ticket") else [],
+                               adjusted_only=action == "open_adjusted")
     if action == "audit":
         return None, f'대장과 별도 기록·제출자 접수증 일치   /   전체 순번 {trial_receipts.inspect(db)["number"]}'
     if action == "init":
@@ -95,6 +129,7 @@ class TrialDialog(QDialog):
         self.resize(1080, 780)
         layout = QVBoxLayout(self)
         self.setStyleSheet("""
+            QLineEdit, QComboBox {background:#11212a; color:#e5f1f4; border:1px solid #40586a; padding:5px;}
             QTabWidget::pane { border: 1px solid #384e5c; background: #1c2831; }
             QTabBar::tab { padding: 9px 20px; background: #253440; color: #aec2d0; }
             QTabBar::tab:selected { background: #124d50; color: #90f4e2; border-top: 2px solid #58dfc8; }
@@ -164,8 +199,14 @@ class TrialDialog(QDialog):
             self.form.setRowVisible(widget, field in ACTIONS[key][1].split())
         self.tip.setText({
             "rehearse": "공개 합성 자료로 현황 전달, 기준점 검증, 단지 계산, 최초판 접수와 개봉, 조정판 비교까지 실행합니다.",
+            "road-demo": "두 설계안을 기록하고 선정판을 재계산합니다. 합성 철거량의 5% 차이를 보류하는 시험입니다.",
+            "repeat": "단지 원표 재현 결과의 intake.json과 원래 설계 입력 JSON을 지정하세요.",
+            "points": "조정점 목록과 원측량표·사용 기록이 연결된 controls.json을 지정하세요.",
+            "candidate": "입력자가 작성한 도로 설계 JSON을 지정하세요. 계산한 판은 전체 순번으로 식별합니다.",
+            "lock": "등록한 설계안의 전체 순번과 사유를 입력하세요. 재계산한 결과만 제출할 수 있습니다.",
             "read": "개봉한 결과만 선택하세요. 최초 접수 전 중간 결과는 열람하지 않습니다.",
             "deliver": "상위 폴더에는 제외 레이어명이 남습니다. 현황 DXF만 새 폴더로 복사하고 지문은 별도로 전달합니다.",
+            "open_adjusted": "주의! 이 시험은 이후에도 독립 시험 후보로 복귀할 수 없습니다.",
             "open": "보관자 대장과 양쪽 증거, 최초 제출물 및 근거 파일의 지문을 확인한 뒤 개봉합니다.",
         }.get(key, "입력자와 분리된 보관자 계정에서 실행하세요. 경로는 최근 프로젝트에 남기지 않습니다."))
         if key == "deliver" and self.confirmed:
@@ -184,6 +225,8 @@ class TrialDialog(QDialog):
         from .desktop import Job
         key = self.action.currentData()
         values = {k: self.fields[k].text().strip() for k in ACTIONS[key][1].split()}
+        if not values.get("ticket"):
+            values.pop("ticket", None)
         if not all(values.values()):
             self.status.setText("표시된 항목을 모두 입력하세요.")
             return

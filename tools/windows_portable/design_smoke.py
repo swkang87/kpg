@@ -584,6 +584,30 @@ def check_review_examples(root, work, python):
                     raise RuntimeError("보완측량 목록의 행 수가 다릅니다.")
 
 
+def check_intake(root, work, python):
+    """압축판의 공개 시연 명령이 실제 XLSX와 대장, 두 단계 설계를 처리하는지 확인한다."""
+    out = work/"단지와 도로 연습"
+    for command in ("site-demo", "road-demo"):
+        subprocess.run([python, "-I", "-B", "-X", "utf8", "-m", "kpg", "design-trial", command,
+                        "--output", out], cwd=root, check=True)
+    stages, = out.glob("단지 원표 연습 */stages.json")
+    pair = json.loads(stages.read_bytes())
+    before, after = [json.loads((stages.parent/pair[k]/"intake.json").read_bytes())
+                     for k in ("pending", "resolved")]
+    proof, = stages.parent.glob("site-repeat-*/repeat.json")
+    if (before["ready"] or sum(bool(r["holds"]) for r in before["rows"]) != 1 or not after["ready"]
+            or not json.loads(proof.read_bytes())["matched"] or len(after["sections"]) != 12):
+        raise RuntimeError("단지 저장값·제출 근거 또는 재계산 불일치")
+    summary, = out.glob("도로 두 단계 연습 */summary.json")
+    meta = json.loads(summary.read_bytes())
+    road = json.loads((summary.parent/meta["comparison"]/"trial.json").read_bytes())
+    if ([v["selected"] for v in road["choice"]["options"]] != [False, True]
+            or "총량 차율 초과" not in road["summaries"][-1]["reasons"]
+            or meta["width"]["added_m2"] != 300):
+        raise RuntimeError("신규 도로 판 선정·철거 검산 불일치")
+    print("52차 단지 12단면 재계산, 원표 근거와 도로 두 단계 고정 대조 완료", flush=True)
+
+
 if __name__ == "__main__":
     runtime = Path(sys.executable).resolve().parent
     if not sys.flags.isolated or not all(Path(p).resolve().is_relative_to(runtime) for p in sys.path):
@@ -593,6 +617,7 @@ if __name__ == "__main__":
     check_assets(repo, root)
     source_python = source_interpreter(Path(sys.argv[1]), root, Path.cwd())
     compare_release(repo, root, Path.cwd(), source_python, Path(sys.executable))
+    check_intake(root, Path.cwd(), Path(sys.executable))
     compare(repo, root, Path.cwd(), source_python, Path(sys.executable))
     check_review_examples(root, Path.cwd(), Path(sys.executable))
     check_editor_trials(root, Path.cwd())

@@ -13,8 +13,9 @@ COLUMNS = {
     "reference_m3": "원표 대조 ㎥", "excluded_m3": "대상 중 제외 ㎥", "volume_rate": "수량 비교율",
     "kpg_m3": "KPG 대조 ㎥", "delta_m3": "차이 ㎥", "absolute_m3": "절대차 합 ㎥",
     "max_m3": "최대 절대차 ㎥", "peak": "최대 위치 m", "status": "판정", "reasons": "보류·미검토 사유",
-    "judged_delta_m3": "판정 차이 ㎥", "delta_rate": "판정 차율", "direction": "차이 방향 / 구간 수",
-    "basis": "구간량 처리 근거",
+    "judged_delta_m3": "총량 판정차 (원정밀도) ㎥", "delta_rate": "판정 차율", "direction": "차이 방향 / 구간 수",
+    "basis": "구간량 처리 근거", "recorded_delta_m3": "기입 방식 적용 차이 ㎥",
+    "allowance_m3": "절대차 통계 여유 ㎥",
 }
 
 

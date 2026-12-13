@@ -157,7 +157,8 @@ def test_registry_integrity_and_missing(setup):
     assert not reg.exists()
 
 
-def test_mock_independent_cycle_and_stale_receipt(setup):
+@pytest.mark.parametrize("downgrade", [False, True])
+def test_mock_independent_cycle_and_stale_receipt(setup, downgrade):
     """공개 자료로 접수 절차만 연습한다. 계상값 자체는 별도 해석해 시험에서 검산한다."""
     from kpg import trial_protocol as protocol, design_site
     from kpg.design_audit_io import COLUMNS
@@ -201,8 +202,25 @@ def test_mock_independent_cycle_and_stale_receipt(setup):
     spec["design"] = str(transferred)
     p.write_text(json.dumps(spec))
     key = protocol.freeze(reg, p)["stream"]
-    protocol.submit(reg, key, folder)
-    _, result = protocol.unseal(reg, key, root)
+    event = protocol.submit(reg, key, folder)
+    with journal.transaction(reg) as book:
+        archive = Path(book.config["custody"]["receipts"])/book.config["id"]
+        ticket = archive/f'{event["number"]:09}.json'
+    with pytest.raises(ValueError, match="마지막 제출"):
+        protocol.unseal(reg, key, root)
+    with pytest.raises(ValueError, match="자동 보관"):
+        protocol.unseal(reg, key, root, receipts=[ticket])
+    older = shutil.copyfile(archive/"000000001.json", root/"이전.json")
+    with pytest.raises(ValueError, match="마지막 제출"):
+        protocol.unseal(reg, key, root, receipts=[older])
+    copy = shutil.copyfile(ticket, root/"수령.json")
+    if downgrade:
+        for result in (protocol.unseal(reg, key, root, adjusted_only=True)[1],
+                       protocol.unseal(reg, key, root, receipts=[copy])[1]):
+            assert result["classification"] == "조정용" and "독립성 미확인" in result["holds"]
+        return
+    _, result = protocol.unseal(reg, key, root, receipts=[copy])
+    assert result["witness_number"] == event["number"]
     assert result["classification"] == "독립 시험 후보"
     assert not result["holds"] and not result["field_approved"]
     assert all(not r["holds"] for r in result["sections"])

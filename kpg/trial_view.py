@@ -17,6 +17,7 @@ class Profile(QWidget):
         super().__init__()
         self.setMinimumHeight(165)
         self.section = {}
+        self.shared_points = []
 
     def paintEvent(self, event):
         painter = QPainter(self)
@@ -29,7 +30,7 @@ class Profile(QWidget):
             painter.setPen(QColor("#d1e3ed"))
             painter.drawText(self.rect(), Qt.AlignCenter, "대조할 단면이 없습니다")
             return
-        x, z = zip(*points)
+        x, z = zip(*(self.shared_points or points))
         left, right, low, high = min(x), max(x), min(z), max(z)
         padding = max(.1, (high-low)*.15)
         low -= padding
@@ -52,7 +53,9 @@ class Profile(QWidget):
             painter.setPen(QColor(color))
             painter.drawText(16+i*89, 22, "━  "+title)
         painter.setPen(QColor("#c4d9e6"))
-        painter.drawText(315, 22, "설계 실선   /   기준 점선    ·    표고 m    ·    가로·세로 별도 축척")
+        key = "설계 실선 / 기준 점선" if self.section.get("reference") else "표고 m"
+        scale = "   ·   양쪽 동일 범위" if self.shared_points else "   ·   가로·세로 별도 축척"
+        painter.drawText(295, 22, key+scale)
         for source, role, color, line in lines:
             if not line:
                 continue
@@ -116,8 +119,9 @@ class Review(QWidget):
                              f'수량 대조 완료    ·    횡단 {len(self.sections)}개') + "    " + counts)
         columns = dict(line="노선 / 블록", name="공종", status="판정", extent="범위", volume="수량",
                        skipped="미비교", reference_m3="원표 ㎥", kpg_m3="설계 ㎥", delta_m3="차이 ㎥",
-                       judged_delta_m3="판정차 ㎥", rate="차율", absolute_m3="절대차 합 ㎥", reasons="확인 사항")
-        rows = [dict(r, name=ITEMS[r["item"]], volume=_percent(r["volume_rate"]), extent=_percent(r["extent_rate"]),
+                       judged_delta_m3="총량 판정차 ㎥", rate="차율", absolute_m3="절대차 합 ㎥", reasons="확인 사항",
+                       recorded_delta_m3="기입차 ㎥", allowance_m3="여유 ㎥", direction="증감 건수")
+        rows = [dict({"allowance_m3": None, "recorded_delta_m3": None, "direction": "", **r}, name=ITEMS[r["item"]], volume=_percent(r["volume_rate"]), extent=_percent(r["extent_rate"]),
                      skipped=f'{r["target"]-r["compared"]:g} {r["unit"]}', rate=_percent(r.get("delta_rate")),
                      issue=r["reasons"]) for r in result["summaries"]]
         self.summary.model().reset(columns, rows)

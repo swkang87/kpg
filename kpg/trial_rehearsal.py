@@ -71,12 +71,20 @@ def _ground(base, keeper, recipient, registry, design, coords):
     write_csv(keeper/"survey.csv", (*COLUMNS, "observation_id"), rows)
     ctrl = dict(name="CTRL", observation_id="PHOTO-01", axes="xy", xyz=[10, 10, 30])
     _save(keeper/"processing.json", dict(example=True, used=[ctrl], terrain=design["terrain"]["sha256"]))
-    write_csv(keeper/"targets.csv", ("name", "e_m", "n_m", "z_m"), [dict(name="CTRL", e_m=10, n_m=10, z_m=30)])
+    from .trial_points import SURVEY, USAGE
+    write_csv(keeper/"targets.csv", SURVEY, [
+        dict(name="CTRL", observation_id="PHOTO-01", role="gcp", e_m=10, n_m=10, z_m=30),
+        dict(name="CHECK", observation_id="PHOTO-02", role="check", e_m=4, n_m=5, z_m=30)])
+    write_csv(keeper/"usage.csv", USAGE, [dict(name=name, role=role, axes=axes, photo=f"{i}.jpg", reason="")
+              for name, role, axes, n in (("CTRL", "used", "xy", 7), ("CHECK", "check", "", 4))
+              for i in range(n)])
     evidence = {k: dict(path=f, sha256=sha256(keeper/f))
                 for k, f in (("processing", "processing.json"), ("survey", "targets.csv"))}
     _save(keeper/"controls.json", dict(coords, method="PIX4Dmatic", processing_revision="합성 연습 1",
           reviewer="합성 검토자", reason="실제 처리 없이 기준점 접수 순서 시험",
           terrain_sha256=design["terrain"]["sha256"], points=[ctrl], height_reference=height,
+          point_check=dict(survey=evidence["survey"], used_count=1,
+                           usage=dict(path="usage.csv", sha256=sha256(keeper/"usage.csv"))),
           precision=dict(method="nearest", control_m=[.001]*3, survey_m=[.001]*3), evidence=evidence))
     _save(keeper/"ground.json", cfg)
     with trial_register.transaction(registry) as book:

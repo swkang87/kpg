@@ -94,3 +94,19 @@ def inspect(registry, copies=()):
         for path in copies:
             verify(book, read_record(Path(path)))
         return receipt(book, book.events[-1])
+
+
+def witness(book, latest, copies):
+    """자동 기록과 분리해 제출자가 제시한 해당 시험의 마지막 제출 접수증만 센다."""
+    paths = [Path(p) for p in book.config["custody"].values()]
+    found = False
+    for path in map(Path, copies):
+        doc = read_record(path)
+        verify(book, doc)
+        if doc["number"] != latest["number"]:
+            continue
+        if (path.is_symlink() or path.stat().st_nlink != 1
+                or any(path.resolve().is_relative_to(folder) for folder in paths)):
+            raise ValueError("자동 보관 폴더 밖에 따로 받은 제출자 접수증이 필요합니다")
+        found = True
+    return found

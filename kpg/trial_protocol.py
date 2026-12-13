@@ -22,7 +22,11 @@ def _files(root, specs):
 
 
 def _check(files):
-    _verify_inputs({Path(r["path"]): r["sha256"] for r in files.values()})
+    by_path = {}
+    for item in files.values():
+        if by_path.setdefault(Path(item["path"]), item["sha256"]) != item["sha256"]:
+            raise ValueError("같은 파일을 서로 다른 지문으로 등록할 수 없습니다")
+    _verify_inputs(by_path)
 
 
 def _observation(book, plan, terrain):
@@ -39,6 +43,7 @@ def _observation(book, plan, terrain):
     if "custody" not in book.config:
         raise ValueError("별도 기록·제출자 접수증 없는 대장 · 독립 등록 보류")
     trial_controls.confirm(context.get("controls"))
+    trial_controls.require_table(context["controls"])
     if terrain != context.get("verified_terrain_sha256") or not context.get("eligible"):
         raise ValueError("접수한 독립 검증 후보 지형과 다릅니다")
     if (plan.get("min_checks") != context["policy"]["min_checks"] or
@@ -52,9 +57,12 @@ def _observation(book, plan, terrain):
 
 def freeze(registry, project):
     project = _file(project)
-    plan = read_record(project)
+    return _freeze(registry, project, read_record(project))
+
+
+def _freeze(registry, project, plan, stage=None):
     _fields(plan, "field_id source kind mode operator adjusted exposed design reference scope",
-            "limits standards conditions min_checks observation fieldbook handoff terrain_exception sections section_limits surface_min_checks gcp_radius_m gcp_radius_policy removal_scope")
+            "limits standards conditions min_checks observation fieldbook handoff terrain_exception sections section_limits surface_min_checks gcp_radius_m gcp_radius_policy removal_scope intake")
     trial_compare.validate(plan)
     for key in ("field_id", "source", "operator"):
         _label(plan[key], key)
@@ -69,7 +77,7 @@ def freeze(registry, project):
     if ("sections" in plan) != ("section_limits" in plan):
         raise ValueError("기준 횡단과 검토 허용값을 함께 지정하세요")
     root = project.parent
-    files = _files(root, {k: plan[k] for k in ("design", "reference", "fieldbook", "handoff", "sections")
+    files = _files(root, {k: plan[k] for k in ("design", "reference", "fieldbook", "handoff", "sections", "intake")
                           if k in plan})
     src = Path(files["design"]["path"])
     design = read_record(src)
@@ -81,6 +89,17 @@ def freeze(registry, project):
                                         for k in keys if k in design):
         raise ValueError("설계 입력에 연결한 지형 및 원본 경로를 확인하세요")
     files.update(_files(src.parent, {k: design[k]["path"] for k in keys if k in design}))
+    if "intake" in files:
+        from .site_intake import validate
+        if kind != "site" or plan["mode"] == "independent":
+            raise ValueError("원표 근거는 단지 재현 또는 합성 시험 전용입니다")
+        intake = validate(Path(files["intake"]["path"]), Path(files["reference"]["path"]))
+        if intake["spec"].get("synthetic") and plan["mode"] != "synthetic":
+            raise ValueError("합성 단지의 실자료 재현 등록을 차단합니다")
+        for name in ("terrain", "sections"):
+            if name not in files or files[name]["sha256"] != intake["files"][name]["sha256"]:
+                raise ValueError("원표 검토판의 기준 지형 또는 횡단이 다릅니다")
+        files.update({"intake_"+k: v for k, v in intake["files"].items()})
     if "fieldbook" in files and kind != "road":
         raise ValueError("야장 겹침 비교는 도로용입니다")
     if "handoff" in files:
@@ -107,13 +126,23 @@ def freeze(registry, project):
     sources = {kind if k == "design" else k: v["sha256"] for k, v in files.items()
                if k in (*keys, "design")}
     with transaction(registry) as book:
+        choice = None
+        if stage:
+            from . import trial_stages
+            trial, number, choice, output = stage
+            start, chosen, live = trial_stages.selection(book, trial, number, choice["reason"])
+            if choice != live or any(k in files and files[k] != v for k, v in start["files"].items()
+                                     if k != "terrain") or start["files"]["terrain"]["sha256"] != files["terrain"]["sha256"]:
+                raise ValueError("설계 선정 중 고정 자료가 변경됐습니다")
         roles = plan["operator"].casefold() != book.config["keeper"].casefold()
         observed = _observation(book, plan, files["terrain"]["sha256"])
         prior = [e["data"] for e in book.events if e["action"] == "freeze"]
         known = any(e["plan"]["field_id"].casefold() == plan["field_id"].casefold()
                     or e["files"]["reference"]["sha256"] == files["reference"]["sha256"]
                     or e["files"]["terrain"]["sha256"] == files["terrain"]["sha256"] for e in prior)
-        mode = plan["mode"]
+        mode = "adjusted" if stage and start["previous"] else plan["mode"]
+        if mode == "independent" and kind == "road" and not stage:
+            raise ValueError("신규 독립 도로는 과업과 설계의 두 단계 고정이 필요합니다")
         if mode == "independent":
             if known or not roles or plan["adjusted"] or plan["exposed"]:
                 mode = "adjusted"
@@ -131,22 +160,26 @@ def freeze(registry, project):
             raise ValueError("사전 설계와 대장 좌표·표고 기준 불일치")
         _check(files)
         proof = trial_receipts.receipt(book, book.latest(plan["observation"]["bundle"])) if observed else None
-        return book.add(uuid4().hex, "freeze", dict(plan=plan, mode=mode, files=files, sources=sources,
-                                                     observation_receipt=proof,
-                                                     design=design, observed=observed))
+        event = book.add(trial if stage else uuid4().hex, "freeze", dict(
+            plan=plan, mode=mode, files=files, sources=sources, observation_receipt=proof,
+            design=design, observed=observed, choice=choice))
+        if stage:
+            return trial_stages.recalculate(book, trial, start, chosen, output)
+        return event
 
 
 def _trial(book, trial, receipts=()):
     for path in receipts:
         trial_receipts.verify(book, read_record(Path(path)))
     events = book.records(trial)
-    if not events or events[0]["action"] != "freeze":
+    frozen = [e for e in events if e["action"] == "freeze"]
+    if len(frozen) != 1:
         raise ValueError("보관자 대장의 사전 등록 번호가 필요합니다")
     for event in events:
         for key in ("observation_receipt", "previous_receipt"):
             if event["data"].get(key):
                 trial_receipts.verify(book, event["data"][key])
-    return events[0]["data"], [e for e in events if e["action"] == "submit"], any(
+    return frozen[0]["data"], [e for e in events if e["action"] == "submit"], any(
         e["action"] == "open" for e in events)
 
 
@@ -187,6 +220,11 @@ def submit(registry, trial, source, work=None, *, receipts=()):
         frozen, previous, opened = _trial(book, trial, receipts)
         _check(frozen["files"])
         _observation(book, frozen["plan"], frozen["files"]["terrain"]["sha256"])
+        if frozen.get("choice"):
+            from .trial_stages import check_submission
+            check_submission(book, trial, path, digest)
+        if "intake_result" in frozen["files"] and frozen["files"]["intake_result"]["sha256"] != digest:
+            raise ValueError("원표 대조에 사용한 설계 결과와 제출판이 다릅니다")
         kind = frozen["plan"]["kind"]
         if (data["format"] != f"KPG-{kind}-result/1" or data.get("source_sha256") != frozen["sources"]
                 or fingerprint(data.get("input")) != fingerprint(frozen["design"])):
@@ -218,7 +256,7 @@ def submit(registry, trial, source, work=None, *, receipts=()):
         category = ("최초판" if not previous else "재제출" if previous[0]["data"]["content"] == content
                     else "정정판" if opened else "추가판")
         _check(files)
-        previous_event = previous[-1] if previous else book.records(trial)[0]
+        previous_event = previous[-1] if previous else book.records(trial)[-1]
         return book.add(trial, "submit", dict(files=files, content=content, edition=category,
                                                previous_receipt=trial_receipts.receipt(book, previous_event),
                                                submission=len(previous)+1, minutes=_minutes(times)))
@@ -252,7 +290,7 @@ def _scope_matches(plan, audit, design):
     return Counter(expected) == Counter(actual)
 
 
-def unseal(registry, trial, output, submission=1, adjustments=None, *, receipts=()):
+def unseal(registry, trial, output, submission=1, adjustments=None, *, receipts=(), adjusted_only=False):
     with transaction(registry) as book:
         frozen, entries, opened = _trial(book, trial, receipts)
         if not 1 <= submission <= len(entries) or not opened and (submission != 1 or adjustments):
@@ -265,6 +303,12 @@ def unseal(registry, trial, output, submission=1, adjustments=None, *, receipts=
         _check(first["files"])
         _check(entry["files"])
         observed = _observation(book, plan, files["terrain"]["sha256"])
+        independent = frozen["mode"] == "independent"
+        witnessed = independent and trial_receipts.witness(book, entries[-1], receipts)
+        downgraded = adjusted_only or any(e["action"] == "open" and e["data"].get("adjusted_only")
+                                          for e in book.records(trial))
+        if independent and not witnessed and not downgraded:
+            raise ValueError("입력자가 별도로 보관한 마지막 제출 접수증이 필요합니다. 독립 개봉 보류")
         source = Path(entry["files"]["result"]["path"])
         ref = Path(files["reference"]["path"])
         changes = _adjustments(adjustments)
@@ -308,7 +352,7 @@ def unseal(registry, trial, output, submission=1, adjustments=None, *, receipts=
                     holds.append("블록 면적과 사전 대상 면적 불일치")
             if not _scope_matches(plan, audit, data["input"]):
                 holds.append("원표와 사전 대상 단면 목록 불일치")
-            if not observed:
+            if not observed or downgraded:
                 holds.append("독립성 미확인")
             legacy = notice(data.get("terrain_review")) or frozen["design"]["terrain"]["kind"] == "tin"
             if legacy and not plan.get("terrain_exception"):
@@ -319,13 +363,15 @@ def unseal(registry, trial, output, submission=1, adjustments=None, *, receipts=
                 holds.append("결측 또는 설계 입력 근거 검토 필요")
             if audit["issue_count"] or any(s["status"] != "수치 충족" for s in summaries):
                 holds.append("구간별 검산·비교율 보류")
-            mode = "adjusted" if submission != 1 or changes else frozen["mode"]
+            mode = "adjusted" if downgraded or submission != 1 or changes else frozen["mode"]
             names = dict(synthetic="합성", reproduction="원표 재현", independent="독립 시험 후보", adjusted="조정용")
             samples = (book.latest(plan["observation"]["bundle"])["data"]["context"]["samples"]
                        if observed else [])
             result = dict(format="KPG-trial/1", trial=trial, submission=submission,
                           classification=names[mode], edition="조정판" if changes else entry["edition"],
                           receipt=trial_receipts.receipt(book, entries[submission-1]),
+                          choice=frozen.get("choice"),
+                          witness_number=entries[-1]["number"] if witnessed else None,
                           first_receipt=entries[0]["sha256"], content_sha256=entry["content"],
                           minutes=entry["minutes"], holds=holds, summaries=summaries, intervals=intervals,
                           sections=sections, limits=plan.get("limits", {}), removal_scope=plan.get("removal_scope"),
@@ -343,6 +389,7 @@ def unseal(registry, trial, output, submission=1, adjustments=None, *, receipts=
             _check(entry["files"])
             book.add(trial, "open", dict(submission=submission, result_sha256=fingerprint(result),
                                          first=not opened, adjustments=bool(changes), holds=holds,
+                                         adjusted_only=downgraded, witness_number=result["witness_number"],
                                          complete=audit["quantity_complete"] and _scope_matches(plan, audit, data["input"])
                                          and "블록 면적과 사전 대상 면적 불일치" not in holds
                                          and not any(r["reason"] for r in intervals)))
@@ -357,7 +404,7 @@ def review_site(registry, trial, reviewer, reason):
         plan = frozen["plan"]
         first = next((e for e in book.records(trial) if e["action"] == "open"), None)
         if (frozen["mode"] != "reproduction" or plan["kind"] != "site" or not first
-                or not first["data"]["complete"] or reviewer.casefold() == plan["operator"].casefold()):
+                or first["data"].get("adjusted_only") or not first["data"]["complete"] or reviewer.casefold() == plan["operator"].casefold()):
             raise ValueError("기존 단지 재현 최초판 전 구간 대조와 별도 담당자 검토가 필요합니다")
         _check(frozen["files"])
         _check(entries[0]["data"]["files"])
