@@ -1,6 +1,8 @@
 # KPG 공동 검토
 
-[현재 안건 한 파일로 보기](CURRENT.md) · [50차 재검토 반영본](KPG50-v1.0/reviewed-2.pdf) · [50차 검토 이슈 #2](https://github.com/swkang87/kpg/issues/2) · [50차 회신 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG50-v1.0) · [49차 구현 재검토 #1](https://github.com/swkang87/kpg/issues/1#issuecomment-7667074112)
+[현재 안건 한 파일로 보기](CURRENT.md) · [51차 검토안](KPG51-v1.0/plan.pdf) · [51차 검토 이슈 #3](https://github.com/swkang87/kpg/issues/3) · [51차 회신 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG51-v1.0)
+
+[50차 구현 회신](https://github.com/swkang87/kpg/issues/2#issuecomment-7667526200) · [50차 재검토 반영본](KPG50-v1.0/reviewed-2.pdf) · [50차 검토 이슈 #2](https://github.com/swkang87/kpg/issues/2) · [50차 회신 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG50-v1.0) · [49차 구현 재검토 #1](https://github.com/swkang87/kpg/issues/1#issuecomment-7667074112)
 
 진행 중인 안건은 `phase1-review-fixes` 브랜치의 `docs/reviews/CURRENT.md`에서 확인합니다. 첫 줄의 이슈가 토론 장소입니다. 새 안건을 열면 이 파일을 갱신하고, 이전 이슈에는 검토했던 판을 그대로 남깁니다. 브랜치의 최신 코드와 안건에 명시된 기준 커밋이 다를 수 있습니다.
 
