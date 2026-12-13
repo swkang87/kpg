@@ -9,4 +9,6 @@
 
 답변과 문서는 한국어로 쓴다. 검사는 `python -m pytest -q`로 돌린다.
 
+Codex는 개발 작업 단위를 마치면 별도 요청이나 이전 검토 회신을 기다리지 않고 다음 작업계획서까지 작성해 같은 작업 중 GitHub에 게시한다. [검토 절차](docs/reviews/README.md)에 따라 현재 안건을 갱신하고 Claude가 의견을 남길 이슈를 안내한다.
+
 공동 검토를 요청받으면 [현재 안건](docs/reviews/CURRENT.md)과 [회신 확인 절차](docs/reviews/README.md)를 따른다. GitHub 이슈 본문·댓글과 해당 검토 ID의 연결 이슈를 확인하고, 각 의견을 근거와 함께 평가한다.
