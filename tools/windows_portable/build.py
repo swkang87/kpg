@@ -26,7 +26,7 @@ EXAMPLES = ("examples/design/design.json", "examples/design/fieldbook.csv",
 SCHEMAS = ("designcore/schema/design-v1.schema.json", "designcore/schema/design-v2.schema.json",
            "designcore/schema/preflight-v1.schema.json")
 REQUIRED = {*EXAMPLES, *SCHEMAS, "designcore/resources/rules.json", "designcore/resources/workbook.json",
-            "designcore/resources/ledger.json",
+            "designcore/resources/ledger.json", "designcore/resources/section_sheet.json",
             "designcore/__init__.py", "kpg/__init__.py", "kpg/__main__.py", "kpg/desktop.py"}
 
 

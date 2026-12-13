@@ -31,7 +31,8 @@ def check_assets(repo, root):
             raise RuntimeError(f"실행판 밖에서 모듈을 불러왔습니다. {name}")
     design = files("designcore")
     for name in ("schema/design-v1.schema.json", "schema/design-v2.schema.json", "schema/preflight-v1.schema.json",
-                 "resources/rules.json", "resources/workbook.json", "resources/ledger.json"):
+                 "resources/rules.json", "resources/workbook.json", "resources/ledger.json",
+                 "resources/section_sheet.json"):
         data = design.joinpath(name).read_bytes()
         if not json.loads(data) or data != (repo / "designcore" / name).read_bytes():
             raise RuntimeError(f"설계 자료가 비었거나 원본과 다릅니다. {name}")
@@ -330,6 +331,53 @@ def check_editor_trials(root, work):
         print(f"{project} 편집, 토적표와 이력 복원 확인")
 
 
+def check_section_sheets(root, work):
+    """실행판의 기본 서식과 도로 예제로 도면을 만들고 DXF에서 읽은 면적을 다시 적산한다."""
+    from PIL import Image
+    from kpg.design_sheets import check, run
+
+    folder, _ = run(root / TRIAL_PROJECTS[0], work / "실행판 횡단 작도")
+    manifest = folder / "sheets.json"
+    sheets = json.loads(manifest.read_bytes())
+    template = json.loads((folder / "template.json").read_bytes())
+    if (sheets["format"] != "KPG-section-sheets/1" or sheets["pages"] < 1
+            or template != sheets["template"] or template["format"] != "KPG-section-template/1"
+            or [s["station_m"] for s in sheets["sections"]] != list(range(0, 101, 10))):
+        raise RuntimeError("실행판 횡단 도면의 서식 또는 측점 구성을 확인하세요.")
+    pdf = (folder / "sheets.pdf").read_bytes()
+    if not pdf.startswith(b"%PDF-") or not pdf.rstrip().endswith(b"%%EOF"):
+        raise RuntimeError("실행판 횡단 도면 PDF가 불완전합니다.")
+    for page in range(1, sheets["pages"] + 1):
+        with Image.open(folder / f"sheet-{page:03d}.png", formats=["PNG"]) as image:
+            image.verify()
+
+    drawing = folder / "sheets.dxf"
+    digest = sha256(drawing.read_bytes()).digest()
+    result, _ = check(manifest, drawing, work / "실행판 횡단 역검산")
+    if sha256(drawing.read_bytes()).digest() != digest:
+        raise RuntimeError("역검산 도중 원본 DXF가 변경됐습니다.")
+    _trial_sheet_result(result, sheets["sections"])
+    print("합성 도로 11단면의 횡단 도면, PDF 및 DXF 역검산 확인")
+
+
+def _trial_sheet_result(result, sections):
+    report = json.loads((result / "comparison.json").read_bytes())
+    rows = report["rows"]
+    with (result / "comparison.csv").open(encoding="utf-8-sig", newline="") as stream:
+        count = sum(1 for _ in csv.DictReader(stream))
+    if (report["format"] != "KPG-sheet-check/1" or count != len(rows)
+            or report["status"] != "calculated" or any(row["status"] != "same" for row in rows)
+            or [r["id"] for r in rows] != [s["id"] for s in sections]):
+        raise RuntimeError("실행판에서 만든 원본 DXF의 단면별 역검산 결과가 다릅니다.")
+    # 합성 도로는 10 m 등간격이다. 양단면 평균으로 산출한 원판 토량과 비교한다.
+    totals = {key + "_m3": math.fsum((a[key + "_m2"] + b[key + "_m2"]) * 5
+                                     for a, b in zip(rows, rows[1:])) for key in ("cut", "fill")}
+    _trial_totals(totals, (199, 247.5), "횡단 도면 역검산")
+    if any(not math.isclose(row[key], section[key], abs_tol=1e-8)
+           for row, section in zip(rows, sections, strict=True) for key in ("cut_m2", "fill_m2")):
+        raise RuntimeError("실행판에서 만든 원본 DXF의 절토 또는 성토 단면적이 다릅니다.")
+
+
 def check_review_examples(root, work, python):
     """미확인 자료를 포함한 지형 예제는 결과가 발행되고 검토 코드 3이 반환돼야 한다."""
     from openpyxl import load_workbook
@@ -374,3 +422,4 @@ if __name__ == "__main__":
     compare(repo, root, Path.cwd(), Path(sys.argv[1]), Path(sys.executable))
     check_review_examples(root, Path.cwd(), Path(sys.executable))
     check_editor_trials(root, Path.cwd())
+    check_section_sheets(root, Path.cwd())

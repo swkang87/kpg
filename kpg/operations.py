@@ -12,6 +12,7 @@ def add_operations(commands):
                         help="이번 실행의 전환점 정책. 원본 측점을 변경하지 않습니다")
     design.set_defaults(operation=_design)
     for name, help_text, action in (
+        ("design-sheets", "설계 입력 또는 판 이력에서 검토용 횡단 DXF, PDF와 PNG 작성", _design_sheets),
         ("design-ledger", "관보 표준 토적표와 재료별 수급 및 판별 증감 발행", _design_ledger),
         ("design-preflight", "납품 전 토적표·횡단 검수", _design_preflight),
         ("design-pipe", "관로·구조물 공제 및 재료별 토공 수급 검산", _design_pipe),
@@ -27,12 +28,19 @@ def add_operations(commands):
         task.add_argument("--project", type=Path, required=True, help="입력 JSON 파일")
         task.add_argument("--output", type=Path, required=True, help="결과를 둘 상위 폴더")
         task.set_defaults(operation=action)
+        if name == "design-sheets":
+            task.add_argument("--template", type=Path, help="횡단면도 출력 서식 JSON")
         if name == "design-ledger":
             task.add_argument("--previous", type=Path, help="이전 판의 ledger.json 결과")
         if name == "design-reconcile":
             task.add_argument("--previous", type=Path, help="이전 판의 station_map.json")
             task.add_argument("--ledger", type=Path, help="원표와 대응시킬 design-preflight의 report.json")
             task.add_argument("--reverse", action="store_true", help="원자료의 진행 방향 반전")
+    check = commands.add_parser("design-sheet-check", help="편집한 횡단 DXF를 발행 기록과 검산")
+    check.add_argument("--manifest", type=Path, required=True, help="원본 sheets.json")
+    check.add_argument("--drawing", type=Path, required=True, help="검산할 DXF 사본")
+    check.add_argument("--output", type=Path, required=True, help="비교 결과를 둘 상위 폴더")
+    check.set_defaults(operation=_design_sheets)
     audit = commands.add_parser("design-audit", help="정리한 원표와 KPG 단면적 및 구간량 대조")
     audit.add_argument("--source", type=Path, required=True, help="KPG 계산 결과 JSON 또는 폴더")
     audit.add_argument("--reference", type=Path, required=True, help="원표를 공종별로 정리한 CSV 또는 XLSX")
@@ -83,6 +91,11 @@ def _design_comparison(args):
 
 def _design_ground(args):
     from .design_ground import command
+    return command(args)
+
+
+def _design_sheets(args):
+    from .design_sheets import command
     return command(args)
 
 

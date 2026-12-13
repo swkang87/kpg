@@ -7,7 +7,7 @@ import sys
 
 from shapely import LineString, STRtree, box
 
-from .civil_render import CHECK, MAX_PAGES, PAPER, PDF, _sheet
+from .civil_render import CHECK, MAX_PAGES, PAPER, PDF, SECTION_PDF, _sheet
 from .civil_sheets_layout import LAYERS
 from .config import InputError
 from .quality_pdf import _korean_family
@@ -26,6 +26,14 @@ except ImportError:
 # ACI의 흰 바탕 인쇄용 색. DXF와 동일한 선 굵기를 1/100 mm에서 mm로 바꾼다.
 INK = {1: "#c03929", 3: "#08774c", 4: "#006c88", 5: "#174678", 6: "#922477",
        7: "#17232c", 9: "#96a7b1"}
+# 횡단면도의 ACI는 CAD 편집용이다. 인쇄본은 흰 바탕에서 공종을 구분하는 고정 팔레트를 쓴다.
+_SECTION_INK = {
+    "frame": "#12324a", "text": "#142f42", "axis": "#657985", "grid": "#b1c2cc",
+    "ground": "#107969", "stripped": "#986611", "surface": "#c23444", "design": "#1959b5",
+    "cut": "#c07039", "fill": "#4d89b6", "warning": "#b74818",
+}
+_TINT = {"cut": "#fae3ce", "fill": "#dbeefa"}
+_BOLD = {"TITLE", "frame", "warning"}
 DPI = 1016  # 1 mm = 40 픽셀. PDF 내용은 벡터로 유지한다.
 CHECK_FIELDS = ("page", "paper", "width_mm", "height_mm", "png_width_px", "png_height_px", "font",
                 "status", "issue", "layer", "x_mm", "y_mm", "text", "other", "check_image")
@@ -39,6 +47,7 @@ class _Text:
     height: float
     text: str
     scale: float
+    ratio: float
     baseline: QPointF
     bounds: tuple
 
@@ -53,11 +62,12 @@ def _font(family, bold):
     return font
 
 
-def _measure(fonts, layer, x, y, height, text):
-    if (layer not in LAYERS or not isinstance(text, str) or not text.strip() or not text.isprintable()
+def _measure(fonts, layer, x, y, height, text, ratio=.85, align=.5, *, styles=LAYERS):
+    if (layer not in styles or not 0 < ratio <= 100 or align not in (0, .5, 1)
+            or not isinstance(text, str) or not text.strip() or not text.isprintable()
             or len(text) > 1024 or not 0 < height <= 100 or not all(map(isfinite, (x, y)))):
         raise InputError("도면 문자의 레이어, 내용, 위치와 높이를 확인하세요")
-    font = fonts[layer == "TITLE"]
+    font = fonts[layer in _BOLD]
     metric = QFontMetricsF(font)
     for char in set(text):
         if not metric.inFontUcs4(ord(char)):
@@ -69,8 +79,10 @@ def _measure(fonts, layer, x, y, height, text):
     if ink.isEmpty():
         raise InputError("인쇄할 수 없는 문자가 있습니다. 글꼴을 확인하세요")
     scale = height / max(ink.height(), metric.capHeight())
-    dx, dy = .5*ink.width()*.85*scale, .5*ink.height()*scale
-    return _Text(layer, x, y, height, text, scale, -ink.center(), (x-dx, y-dy, x+dx, y+dy))
+    width, dy = ink.width()*ratio*scale, .5*ink.height()*scale
+    left = x - align * width
+    baseline = -QPointF(ink.left() + align * ink.width(), ink.center().y())
+    return _Text(layer, x, y, height, text, scale, ratio, baseline, (left, y-dy, left+width, y+dy))
 
 
 def _cell(value):
@@ -84,9 +96,9 @@ def _inspect(sheet, texts):
     edge = min(width, height)
     paths, layers = [], []
     for layer, points in sheet["lines"]:
-        if layer not in LAYERS or len(points) < 2:
+        if layer not in sheet["styles"] or len(points) < 2:
             raise InputError("선의 레이어와 두 개 이상의 꼭짓점을 확인하세요")
-        half = LAYERS[layer][1] / 200.
+        half = sheet["styles"][layer][1] / 200.
         for x, y in points:
             if not (half <= x <= width-half and half <= y <= height-half):
                 raise InputError(f"{sheet['name']}의 {layer} 선이 용지 밖으로 나갑니다")
@@ -132,21 +144,27 @@ def _draw(painter, sheet, fonts, texts, scale, width_px, height_px):
         painter.translate((width_px - scale*sheet["width"])/2., (height_px - scale*height)/2.)
         painter.scale(scale, scale)
         pens = {}
-        for layer, (aci, weight) in LAYERS.items():
-            pen = QPen(QColor(INK[aci]))
+        for layer, (color, weight) in sheet["styles"].items():
+            pen = QPen(QColor(color))
             pen.setWidthF(weight / 100.)
             pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
             pen.setCapStyle(Qt.PenCapStyle.RoundCap)
             pens[layer] = pen
         for layer, points in sheet["lines"]:
             painter.setPen(pens[layer])
-            painter.drawPolyline(QPolygonF([QPointF(x, height-y) for x, y in points]))
+            polygon = QPolygonF([QPointF(x, height-y) for x, y in points])
+            if layer in _TINT and len(points) > 3 and points[0] == points[-1]:
+                painter.setBrush(QColor(_TINT[layer]))
+                painter.drawPolygon(polygon)
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+            else:
+                painter.drawPolyline(polygon)
         for item in texts:
             painter.save()
             painter.setPen(pens[item.layer].color())
-            painter.setFont(fonts[item.layer == "TITLE"])
+            painter.setFont(fonts[item.layer in _BOLD])
             painter.translate(item.x, height-item.y)
-            painter.scale(item.scale*.85, item.scale)
+            painter.scale(item.scale*item.ratio, item.scale)
             painter.drawText(item.baseline, item.text)
             painter.restore()
     finally:
@@ -209,15 +227,20 @@ def _png(folder, sheet, fonts, texts, notes):
     return w, h
 
 
-def _pages(folder, stream, family, fonts, writer):
+def _pages(folder, stream, family, fonts, writer, weights):
+    if weights is None:
+        styles = {k: (INK[color], weight) for k, (color, weight) in LAYERS.items()}
+    else:
+        styles = {k: (_SECTION_INK[k], weight) for k, weight in weights.items()}
     painter = QPainter()
     try:
         for number, message in enumerate(stream, 1):
             if number > MAX_PAGES:
                 raise InputError("인쇄할 도면이 너무 많습니다")
-            sheet = _sheet(**json.loads(message))
+            sheet = _sheet(**json.loads(message), section=weights is not None)
+            sheet["styles"] = styles
             name, w, h = sheet["name"], sheet["width"], sheet["height"]
-            texts = [_measure(fonts, *row) for row in sheet["texts"]]
+            texts = [_measure(fonts, *row, styles=styles) for row in sheet["texts"]]
             notes = _inspect(sheet, texts)
             size = QPageSize(QSizeF(w, h), QPageSize.Unit.Millimeter, PAPER[w, h],
                              QPageSize.SizeMatchPolicy.ExactMatch)
@@ -243,15 +266,16 @@ def _pages(folder, stream, family, fonts, writer):
 def _paint(folder, stream):
     family = _korean_family()
     fonts = (_font(family, False), _font(family, True))
-    writer = QPdfWriter(str(folder / PDF))
+    weights = json.loads(stream.readline())
+    writer = QPdfWriter(str(folder / (PDF if weights is None else SECTION_PDF)))
     writer.setCreator("KPG")
-    writer.setTitle("평면도 · 종단면도 · 횡단면도")
+    writer.setTitle("평면도 · 종단면도 · 횡단면도" if weights is None else "횡단면도")
     writer.setResolution(DPI)
     count = 0
 
     def records():
         nonlocal count
-        for row in _pages(folder, stream, family, fonts, writer):
+        for row in _pages(folder, stream, family, fonts, writer, weights):
             count += bool(row.get("issue"))
             yield row
 

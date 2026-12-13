@@ -4,7 +4,7 @@
 
 ## 처음 실행
 
-1. KPG-0.47.1-Windows-x64.zip을 직접 받은 경우 2단계로 이동한다. GitHub Actions에서 원하는 커밋의 **Windows portable** 실행이 성공했는지 확인하고 **KPG-Windows-x64** 아티팩트를 받는다. GitHub가 한 번 더 압축하므로 안쪽의 `KPG-Windows-x64.zip`까지 풀어야 한다. Actions 마지막 검사 단계에서 표시한 SHA-256은 안쪽 ZIP 기준이다.
+1. KPG-0.48.0-Windows-x64.zip을 직접 받은 경우 2단계로 이동한다. GitHub Actions에서 원하는 커밋의 **Windows portable** 실행이 성공했는지 확인하고 **KPG-Windows-x64** 아티팩트를 받는다. GitHub가 한 번 더 압축하므로 안쪽의 `KPG-Windows-x64.zip`까지 풀어야 한다. Actions 마지막 검사 단계에서 표시한 SHA-256은 안쪽 ZIP 기준이다.
 2. 폴더 전체를 짧은 로컬 경로에 푼다. 예를 들어 `C:\KPG` 아래에 `KPG.cmd`, `KPG-CLI.cmd`, `runtime` 폴더가 나란히 있어야 한다. 압축 탐색기 안에서 바로 실행하거나 실행 파일만 꺼내면 시작할 수 없다.
 3. **KPG.cmd**를 두 번 클릭하면 주 화면이 열린다. 프로젝트 파일을 이 실행 파일로 끌어다 놓아도 된다. 오류가 나면 콘솔 창에 표시된 내용을 확인한다.
 4. 명령행에서는 기존 문서의 `python -m kpg` 부분을 `.\KPG-CLI.cmd`로 바꾼다. 상대 경로는 명령을 실행한 폴더 기준이다.
@@ -22,6 +22,35 @@
 .\KPG-CLI.cmd design-hatch --output "..\설계 결과"
 .\KPG.cmd "D:\실습 자료\점군과 정사사진.kpg"
 ```
+
+## 횡단면도 작성과 수정 도면 역검산
+
+**현장 작업 → 횡단면도 작성 및 DXF 검산**에서 **도로 예제**를 선택한다. 명령행으로 실습하려면 실행판의 KPG 폴더에서 PowerShell을 열고 아래 명령으로 합성 도로 11단면을 그린다. 출력물은 사용자의 임시 폴더에 저장된다. 보관할 때는 결과 폴더 전체를 따로 복사한다.
+
+```powershell
+$study = Join-Path $env:TEMP ("KPG-횡단-" + [guid]::NewGuid().ToString("N"))
+.\KPG-CLI.cmd design-sheets --project examples\design\trial_road.json --output "$study\작도"
+if ($LASTEXITCODE -notin @(0, 3)) { throw "횡단 작도에 실패했습니다." }
+$draw = (Get-ChildItem -LiteralPath "$study\작도" -Directory | Select-Object -First 1).FullName
+Copy-Item -LiteralPath "$draw\sheets.dxf" -Destination "$study\검토 사본.dxf"
+.\KPG-CLI.cmd design-sheet-check --manifest "$draw\sheets.json" --drawing "$study\검토 사본.dxf" --output "$study\첫 검산"
+if ($LASTEXITCODE -ne 0) { throw "수정 전 원본과 역검산 결과를 확인하세요." }
+explorer.exe $study
+```
+
+1. 원본 `sheets.dxf`와 사본의 11개 단면이 일치하는지 첫 검산 결과의 `comparison.csv`에서 확인한다. 이 도면의 단위는 종이 기준 mm이며 단면적은 ㎡다.
+2. `sheets.pdf`와 장별 `sheet-001.png` 등을 확인한다. 실제 인쇄 시 용지 크기를 맞추고 배율 100%에서 축척과 한글 문자를 확인한다. 도면 서식을 바꾸려면 출력된 `template.json`을 다른 위치에 복사해 수정하고 작도 명령에 `--template`과 그 파일의 경로를 추가한다.
+3. ZWCAD에서 `검토 사본.dxf`의 STA 50 단면을 찾는다. `횡단_토공` 레이어 선의 가운데 꼭짓점 하나만 종이 좌표에서 위로 1 mm 옮겨 저장한다. `성토_경계` 레이어는 그대로 둔다. 다음 명령으로 차이 또는 보류 사유를 확인한다.
+
+```powershell
+.\KPG-CLI.cmd design-sheet-check --manifest "$draw\sheets.json" --drawing "$study\검토 사본.dxf" --output "$study\수정 검산"
+```
+
+기본 축척 1:100이면 꼭짓점이 실제로 0.1 m 높아진다. 성토 단면적은 0.4 ㎡에서 0.8 ㎡로 늘어 토공선과 기존 폐합 면적의 불일치가 표시되고 종료 코드 3이 예상된다. 한 단면의 변경으로 40~50 m와 50~60 m의 성토량이 각각 2 ㎥씩 늘어난다. 60 m 단면의 형상은 그대로이므로 인접 구간의 체적 증감도 함께 확인한다.
+
+검산 결과는 설계에 자동 반영하지 않는다. 원본 도면, 작도 기록과 지문 파일은 원래 폴더에 보존한다. 연관 해칭의 경계 편집 시험에는 별도 `design-hatch` 도면을 사용한다.
+
+## 토적표와 검산 실습
 
 **토적표와 변경 비교**는 PowerShell에서 다음 순서로 실습한다. 첫 명령의 결과 폴더에 생성된 `ledger.json`을 다음 판의 `--previous`에 지정한다. 실습마다 고유한 임시 폴더를 사용한다.
 
@@ -113,6 +142,8 @@ $road = Get-ChildItem "..\도로 검산" -Directory -Filter "design-road-*" | So
 빌드 시 압축 파일을 한글과 공백이 있는 경로에 다시 풀고 외부 Python 경로를 제외해 두 실행 파일과 화면 없는 Qt 창, 좌표계·LAZ 라이브러리, 합성 자료 품질보고서 PDF를 확인한다. 합성 도로 일괄 작업 6개도 실행해 후보 수, 도면 7장과 PDF, 순토량과 엑셀 생성을 검사한다. 설계 실습은 소스와 실행판에서 각각 실행하고 v1 단일판과 v2 재현·개선판의 전체 result.json, 토적표 수식 셀과 comparison.json을 대조한다. 도로 예제의 종단표·야장·계산 기록과 토적표 수식, PNG와 DXF 구성도 검사한다. 검사 글꼴과 설계 예제 이외의 합성 자료는 검사에만 사용한다.
 
 수량표 서식 `designcore/resources/ledger.json`과 실습 입력 `examples/design/ledger.json`, `ledger_next.json`도 포함한다. 소스와 실행판에서 각각 두 판을 순서대로 계산해 입력 및 이전 결과의 SHA-256, 합성 수량과 변경량을 검증한다. 두 환경의 전체 결과 JSON과 Excel 필수 시트별 셀 내용도 대조한다. 압축을 푼 실행판에서 도로와 단지의 계획고를 수정해 한글 경로에 저장하고 표준 토적표 8개 시트, 기준판과 편집판의 수량, 이력 복원 후 재계산 결과를 확인한다.
+
+횡단면도 서식 `designcore/resources/section_sheet.json`은 압축 해제 후 소스와 대조한다. 합성 도로 11단면을 그려 PDF와 장별 PNG를 확인하고, 수정하지 않은 DXF의 역검산 절차를 자동 검사한다. 10 m 간격의 단면적으로 다시 계산한 절토 199 ㎥와 성토 247.5 ㎥, 각 단면의 절토·성토 면적을 대조한다. 실제 ZWCAD에서의 편집과 종이 출력 축척은 사무실에서 확인한다.
 
 ## 외부 구성 요소
 

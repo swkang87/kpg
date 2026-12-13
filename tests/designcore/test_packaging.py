@@ -72,7 +72,8 @@ def test_portable_contents_and_resources(repo, tmp_path, monkeypatch):
     monkeypatch.setattr(design_smoke, "files", lambda module: root / "runtime" / module)
     design_smoke.check_assets(project, root)
     for name in (*build.EXAMPLES, *build.SCHEMAS, "designcore/resources/rules.json",
-                 "designcore/resources/workbook.json", "designcore/resources/ledger.json"):
+                 "designcore/resources/workbook.json", "designcore/resources/ledger.json",
+                 "designcore/resources/section_sheet.json"):
         path = root / name if name.startswith("examples/") else root / "runtime" / name
         original = path.read_bytes()
         path.write_bytes(b"{}")
@@ -86,7 +87,7 @@ def test_portable_contents_and_resources(repo, tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("name", [*build.EXAMPLES, *build.SCHEMAS,
                                   "designcore/resources/rules.json", "designcore/resources/workbook.json",
-                                  "designcore/resources/ledger.json"])
+                                  "designcore/resources/ledger.json", "designcore/resources/section_sheet.json"])
 def test_missing_tracked_asset(repo, name):
     _, items, _ = repo
     items.remove(tracked(name))
@@ -94,11 +95,10 @@ def test_missing_tracked_asset(repo, name):
         build.sources()
 
 
-def test_editor_trials_use_packaged_examples_and_detect_ledger_drift(tmp_path):
+@pytest.fixture
+def trial_files(tmp_path):
     for requirement in ("openpyxl", "scipy", "xlsxwriter", "jsonschema"):
         pytest.importorskip(requirement)
-    from kpg.design_history import restore_history
-
     root = tmp_path / "한글 폴더" / "KPG"
     files = {}
     for name in build.EXAMPLES:
@@ -107,6 +107,34 @@ def test_editor_trials_use_packaged_examples_and_detect_ledger_drift(tmp_path):
             dest.parent.mkdir(parents=True, exist_ok=True)
             files[dest] = (build.REPO / name).read_bytes()
             dest.write_bytes(files[dest])
+    return root, files
+
+
+def test_sheet_trial_reintegrates_areas_read_from_dxf(tmp_path, trial_files):
+    pytest.importorskip("PySide6.QtGui")
+    root, files = trial_files
+    design_smoke.check_section_sheets(root, tmp_path)
+    assert all(path.read_bytes() == data for path, data in files.items())
+    # '일치'로 표시됐어도 역검산한 면적의 합계가 달라지면 배포 검사를 통과하지 못한다.
+    manifest, = tmp_path.rglob("sheets.json")
+    sections = json.loads(manifest.read_bytes())["sections"]
+    path, = tmp_path.rglob("comparison.json")
+    data = json.loads(path.read_bytes())
+    data["rows"][5]["fill_m2"] += 1
+    path.write_bytes(json.dumps(data).encode())
+    with pytest.raises(RuntimeError, match="횡단 도면 역검산 수량"):
+        design_smoke._trial_sheet_result(path.parent, sections)
+    # 인접 두 단면의 오류가 서로 상쇄되면 단면별 대조에서 검출해야 한다.
+    data["rows"][6]["fill_m2"] -= 1
+    path.write_bytes(json.dumps(data).encode())
+    with pytest.raises(RuntimeError, match="단면적이 다릅니다"):
+        design_smoke._trial_sheet_result(path.parent, sections)
+
+
+def test_editor_trials_use_packaged_examples_and_detect_ledger_drift(tmp_path, trial_files):
+    from kpg.design_history import restore_history
+
+    root, files = trial_files
     design_smoke.check_editor_trials(root, tmp_path)
     assert all(path.read_bytes() == data for path, data in files.items())
     trials = list((tmp_path / "실행판 편집 검사").glob("design-edit-*/output"))

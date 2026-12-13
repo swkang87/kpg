@@ -1,0 +1,27 @@
+{
+  "format": "KPG-section-template/1",
+  "paper": "A3",
+  "scale_x": 100,
+  "scale_y": 100,
+  "margin_mm": 12,
+  "gap_mm": 5,
+  "text_mm": 2.5,
+  "font": "malgun.ttf",
+  "company": "관보",
+  "title": "횡단면도",
+  "prefix": "XS",
+  "decimals": 3,
+  "layers": {
+    "frame":    {"name": "도곽",         "color": 7,   "lineweight": 35},
+    "grid":     {"name": "보조선",       "color": 9,   "lineweight": 13},
+    "text":     {"name": "주기",         "color": 7,   "lineweight": 18},
+    "axis":     {"name": "기준선",       "color": 8,   "lineweight": 18},
+    "ground":   {"name": "횡단_지반",    "color": 94,  "lineweight": 35},
+    "stripped": {"name": "횡단_제거후",  "color": 32,  "lineweight": 25},
+    "design":   {"name": "횡단_토공",    "color": 5,   "lineweight": 35},
+    "surface":  {"name": "횡단_포장",    "color": 1,   "lineweight": 30},
+    "cut":      {"name": "절토_경계",    "color": 12,  "lineweight": 15},
+    "fill":     {"name": "성토_경계",    "color": 152, "lineweight": 15},
+    "warning":  {"name": "검토사항",     "color": 30,  "lineweight": 25}
+  }
+}
