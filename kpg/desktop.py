@@ -555,6 +555,8 @@ class Window(QMainWindow):
         self.a_plan = self.field_menu.addAction("현황도 위 도로 계획...", self._plan)
         self.a_road_sheets = self.field_menu.addAction("도로 설계도서 (평면·종단·횡단)...", self._road_sheets)
         self.a_sheets = self.field_menu.addAction("횡단면도 작성 및 DXF 검산...", self._sheets)
+        self.a_trial = self.field_menu.addAction("설계 독립 검산 (보관자)...", self._trial)
+        self.a_receive = self.field_menu.addAction("현황 DXF 수신 확인 (입력자)...", self._receive)
         self.a_design_tools = self.field_menu.addAction("원표 비교 및 지형 검증...", self._design_tools)
         self.a_preflight = self.field_menu.addAction("납품 전 토적표·횡단 검수...", self._preflight)
         self.a_road = self.field_menu.addAction("도로 종횡단 및 토공량...", self._road)
@@ -618,6 +620,22 @@ class Window(QMainWindow):
         if not self.job:
             from .sheet_dialog import launch
             launch(self)
+
+    def _trial(self):
+        if not self.job:
+            from .trial_dialog import TrialDialog
+            dialog = TrialDialog(self)
+            try:
+                dialog.exec()
+            finally:
+                if dialog.job:
+                    dialog.job.wait()
+                dialog.deleteLater()
+
+    def _receive(self):
+        if not self.job:
+            from .trial_dialog import receive
+            receive(self)
 
     def _design_tools(self):
         if not self.job:

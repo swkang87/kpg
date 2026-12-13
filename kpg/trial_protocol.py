@@ -2,7 +2,7 @@
 from pathlib import Path
 from uuid import uuid4
 
-from . import design_audit, trial_compare
+from . import design_audit, trial_compare, trial_controls, trial_limits, trial_receipts
 from .design_road import _fields, _label
 from .design_task import _file, _publish, _save, _verify_inputs
 from .evidence import fingerprint, read_record
@@ -36,11 +36,17 @@ def _observation(book, plan, terrain):
     if not event or event["sha256"] != receipt["sha256"] or event["data"]["sequence"] != receipt["sequence"]:
         raise ValueError("관측 접수가 대장 최신판과 다릅니다")
     context = event["data"]["context"]
-    if terrain != context["terrain_sha256"] or not context.get("eligible"):
+    if "custody" not in book.config:
+        raise ValueError("별도 기록·제출자 접수증 없는 대장 · 독립 등록 보류")
+    trial_controls.confirm(context.get("controls"))
+    if terrain != context.get("verified_terrain_sha256") or not context.get("eligible"):
         raise ValueError("접수한 독립 검증 후보 지형과 다릅니다")
     if (plan.get("min_checks") != context["policy"]["min_checks"] or
             plan.get("surface_min_checks", {}) != context["policy"].get("surface_min_checks", {})):
         raise ValueError("표본 하한과 관측 검토 조건이 다릅니다")
+    if (plan.get("gcp_radius_m") != context["policy"].get("gcp_radius_m") or
+            plan.get("gcp_radius_policy", "statistics") != context["policy"].get("gcp_radius_policy", "statistics")):
+        raise ValueError("사전 기준점 반경과 관측의 판정 정책이 다릅니다")
     return True
 
 
@@ -48,7 +54,7 @@ def freeze(registry, project):
     project = _file(project)
     plan = read_record(project)
     _fields(plan, "field_id source kind mode operator adjusted exposed design reference scope",
-            "limits standards conditions min_checks observation fieldbook handoff terrain_exception sections section_limits surface_min_checks")
+            "limits standards conditions min_checks observation fieldbook handoff terrain_exception sections section_limits surface_min_checks gcp_radius_m gcp_radius_policy removal_scope")
     trial_compare.validate(plan)
     for key in ("field_id", "source", "operator"):
         _label(plan[key], key)
@@ -79,6 +85,8 @@ def freeze(registry, project):
         raise ValueError("야장 겹침 비교는 도로용입니다")
     if "handoff" in files:
         path = Path(files["handoff"]["path"])
+        from .trial_handoff import preview
+        preview(path)
         release = read_record(path)
         files.update(_files(path.parent, {"existing": "input/existing.dxf"}))
         if (release.get("format") != "KPG-handoff/1" or not release.get("ready")
@@ -122,14 +130,22 @@ def freeze(registry, project):
                                       or design.get("length_unit") != "m"):
             raise ValueError("사전 설계와 대장 좌표·표고 기준 불일치")
         _check(files)
+        proof = trial_receipts.receipt(book, book.latest(plan["observation"]["bundle"])) if observed else None
         return book.add(uuid4().hex, "freeze", dict(plan=plan, mode=mode, files=files, sources=sources,
+                                                     observation_receipt=proof,
                                                      design=design, observed=observed))
 
 
-def _trial(book, trial):
+def _trial(book, trial, receipts=()):
+    for path in receipts:
+        trial_receipts.verify(book, read_record(Path(path)))
     events = book.records(trial)
     if not events or events[0]["action"] != "freeze":
         raise ValueError("보관자 대장의 사전 등록 번호가 필요합니다")
+    for event in events:
+        for key in ("observation_receipt", "previous_receipt"):
+            if event["data"].get(key):
+                trial_receipts.verify(book, event["data"][key])
     return events[0]["data"], [e for e in events if e["action"] == "submit"], any(
         e["action"] == "open" for e in events)
 
@@ -165,10 +181,10 @@ def _content(frozen, data):
     return fingerprint([policy, frozen["mode"], {k: r["sha256"] for k, r in frozen["files"].items()}, data])
 
 
-def submit(registry, trial, source, work=None):
+def submit(registry, trial, source, work=None, *, receipts=()):
     path, digest, data = design_audit._source(source)
     with transaction(registry) as book:
-        frozen, previous, opened = _trial(book, trial)
+        frozen, previous, opened = _trial(book, trial, receipts)
         _check(frozen["files"])
         _observation(book, frozen["plan"], frozen["files"]["terrain"]["sha256"])
         kind = frozen["plan"]["kind"]
@@ -202,7 +218,9 @@ def submit(registry, trial, source, work=None):
         category = ("최초판" if not previous else "재제출" if previous[0]["data"]["content"] == content
                     else "정정판" if opened else "추가판")
         _check(files)
+        previous_event = previous[-1] if previous else book.records(trial)[0]
         return book.add(trial, "submit", dict(files=files, content=content, edition=category,
+                                               previous_receipt=trial_receipts.receipt(book, previous_event),
                                                submission=len(previous)+1, minutes=_minutes(times)))
 
 
@@ -224,18 +242,19 @@ def _adjustments(path):
     return out
 
 
-def _scope_matches(plan, audit):
+def _scope_matches(plan, audit, design):
+    items = trial_limits.applicable(plan, audit["reference_rows"], design)
     expected = [(line, item, r["station_m"], r["face"]) for line, rows in plan["scope"].items()
-                for item in trial_compare.ITEMS for r in rows]
+                for item in items for r in rows]
     actual = [(r["alignment_id"], r["item"], r["station_m"], r["face"]) for r in audit["reference_rows"]
-              if r["face"] != "total" and r["item"] in trial_compare.ITEMS]
+              if r["face"] != "total" and r["item"] in items]
     from collections import Counter
     return Counter(expected) == Counter(actual)
 
 
-def unseal(registry, trial, output, submission=1, adjustments=None):
+def unseal(registry, trial, output, submission=1, adjustments=None, *, receipts=()):
     with transaction(registry) as book:
-        frozen, entries, opened = _trial(book, trial)
+        frozen, entries, opened = _trial(book, trial, receipts)
         if not 1 <= submission <= len(entries) or not opened and (submission != 1 or adjustments):
             raise ValueError("최초판 접수·개봉 전에는 정정판을 대조할 수 없습니다")
         plan = frozen["plan"]
@@ -255,7 +274,15 @@ def unseal(registry, trial, output, submission=1, adjustments=None):
             data = read_record(source, 192*1024**2)
             if _content(frozen, data) != entry["content"]:
                 raise ValueError("접수한 계산 내용 지문과 다릅니다")
-            summaries, intervals = trial_compare.score(plan, audit["rows"], changes)
+            if (data.get("work_item_totals") or {}).get("removal_m3") and not any(
+                    row["item"] == "removal" for row in audit["rows"]):
+                groups = design_audit._groups(data)[0]
+                for (line, item), rows in groups.items():
+                    if item == "removal":
+                        audit["rows"].extend(dict(alignment_id=line, item=item, station_m=row["station_m"],
+                            face=row["face"], kpg_volume_m3=row["volume_m3"], issue="철거 기준 미입력")
+                            for row in rows)
+            summaries, intervals = trial_compare.score(plan, audit["rows"], changes, design=data["input"])
             if "fieldbook" in files:
                 from .design_overlay import draw_comparison
                 draw_comparison(folder/"sections", Path(files["fieldbook"]["path"]),
@@ -269,12 +296,17 @@ def unseal(registry, trial, output, submission=1, adjustments=None):
                     holds.append("횡단 실좌표·경계·표고 대조 보류")
             elif frozen["mode"] == "independent":
                 holds.append("기준 횡단 미검토")
+            if not sections:
+                for row in data.get("sections", data.get("rows", [])):
+                    sections.append(dict(line=row.get("block_id", data["input"].get("alignment_id")),
+                                         station_m=row["station_m"], face=row["face"], holds=["기준 횡단 미입력"],
+                                         computed={k: row[k] for k in ("ground", "design", "stripped") if row.get(k)}))
             if plan["kind"] == "site":
                 actual = {r["block_id"]: r["area_m2"] for r in data["summaries"]}
                 if any(r["line"] not in actual or abs(actual[r["line"]]-r["total"]) > 1e-6
                        for r in summaries) or set(plan["scope"]) != actual.keys():
                     holds.append("블록 면적과 사전 대상 면적 불일치")
-            if not _scope_matches(plan, audit):
+            if not _scope_matches(plan, audit, data["input"]):
                 holds.append("원표와 사전 대상 단면 목록 불일치")
             if not observed:
                 holds.append("독립성 미확인")
@@ -289,13 +321,19 @@ def unseal(registry, trial, output, submission=1, adjustments=None):
                 holds.append("구간별 검산·비교율 보류")
             mode = "adjusted" if submission != 1 or changes else frozen["mode"]
             names = dict(synthetic="합성", reproduction="원표 재현", independent="독립 시험 후보", adjusted="조정용")
+            samples = (book.latest(plan["observation"]["bundle"])["data"]["context"]["samples"]
+                       if observed else [])
             result = dict(format="KPG-trial/1", trial=trial, submission=submission,
                           classification=names[mode], edition="조정판" if changes else entry["edition"],
+                          receipt=trial_receipts.receipt(book, entries[submission-1]),
                           first_receipt=entries[0]["sha256"], content_sha256=entry["content"],
                           minutes=entry["minutes"], holds=holds, summaries=summaries, intervals=intervals,
-                          sections=sections,
-                          stages={"횡단": "검토 대기" if sections and not any(s["holds"] for s in sections) else "미검토" if not sections else "보류",
+                          sections=sections, limits=plan.get("limits", {}), removal_scope=plan.get("removal_scope"),
+                          samples=samples,
+                          stages={"횡단": "검토 대기" if sections and not any(s["holds"] for s in sections) else "미검토" if "sections" not in files else "보류",
                                   "토적표": "보류" if holds or mode != "independent" else "담당자 검토 대기",
+                                  "지표 정확도": "수치 검토" if samples and all(r["review"] == "수치 검토" for r in samples)
+                                  else "미검증",
                                   "실측 생략": "미검토", "배포": "Windows 실기 대기", "도면 발행": "ZWCAD 실기 대기"},
                           field_approved=False)
             trial_compare.write(folder, result)
@@ -305,7 +343,7 @@ def unseal(registry, trial, output, submission=1, adjustments=None):
             _check(entry["files"])
             book.add(trial, "open", dict(submission=submission, result_sha256=fingerprint(result),
                                          first=not opened, adjustments=bool(changes), holds=holds,
-                                         complete=audit["quantity_complete"] and _scope_matches(plan, audit)
+                                         complete=audit["quantity_complete"] and _scope_matches(plan, audit, data["input"])
                                          and "블록 면적과 사전 대상 면적 불일치" not in holds
                                          and not any(r["reason"] for r in intervals)))
             return result

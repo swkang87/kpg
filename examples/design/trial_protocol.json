@@ -15,11 +15,17 @@
     "extent_rate": 0.95,
     "cut": {
       "volume_rate": 0.95,
-      "max_abs_m3": 0.001
+      "max_abs_m3": 0.001,
+      "max_rate": 0.02,
+      "max_total_m3": 1,
+      "max_total_rate": 0.02
     },
     "fill": {
       "volume_rate": 0.95,
-      "max_abs_m3": 0.001
+      "max_abs_m3": 0.001,
+      "max_rate": 0.02,
+      "max_total_m3": 1,
+      "max_total_rate": 0.02
     }
   },
   "scope": {

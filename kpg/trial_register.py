@@ -6,6 +6,7 @@ from pathlib import Path
 import sqlite3
 from uuid import uuid4
 
+from . import trial_receipts
 from .design_road import _fields, _label, _positive
 from .evidence import fingerprint, regular
 
@@ -73,6 +74,8 @@ class Registry:
         if (seq != (last["data"]["sequence"]+1 if last else 1) or
                 record["parent"] != (last["data"]["observation"]["sha256"] if last else None)):
             raise ValueError("관측 이력 분기 또는 누락. 보관 대장 최신 순번·지문을 확인하세요")
+        from .trial_controls import cross_check
+        cross_check(self, context, record["rows"])
         _duplicates(self, bundle, record, proofs)
         return self.add(bundle, "observation", dict(sequence=seq, observation=record,
                                                     context=context, remeasurements=proofs))
@@ -155,7 +158,18 @@ def transaction(path, *, create=False):
                 registry = Registry(db)
                 if not create and (not registry.events or registry.events[0]["action"] != "init"):
                     raise ValueError("보관 대장의 최초 등록이 없습니다")
+                count = len(registry.events)
+                if count:
+                    trial_receipts.check(registry)
+                if count and "custody" in registry.config:
+                    current = str(path.resolve())
+                    last = next((e["data"]["location"] for e in reversed(registry.events)
+                                 if e["action"] in ("init", "relocate")), None)
+                    if last != current:
+                        trial_receipts.locations(path, registry.config["custody"])
+                        registry.add("registry", "relocate", dict(location=current, previous=last))
                 yield registry
+                trial_receipts.publish(registry, count)
         finally:
             db.close()
     except sqlite3.Error as exc:
@@ -163,7 +177,9 @@ def transaction(path, *, create=False):
 
 
 def initialize(path, cfg):
-    _fields(cfg, "keeper horizontal_crs vertical_datum length_unit horizontal_m height_m")
+    _fields(cfg, "keeper horizontal_crs vertical_datum length_unit horizontal_m height_m", "custody")
+    if "custody" in cfg:
+        cfg = dict(cfg, custody=trial_receipts.locations(path, cfg["custody"]))
     from .design_ground import _known
     for key in ("keeper", "horizontal_crs", "vertical_datum"):
         if not _known(_label(cfg[key], key)):
@@ -173,4 +189,4 @@ def initialize(path, cfg):
     for key in ("horizontal_m", "height_m"):
         _positive(cfg[key], key)
     with transaction(path, create=True) as registry:
-        return registry.add("registry", "init", dict(id=uuid4().hex, **cfg))
+        return registry.add("registry", "init", dict(id=uuid4().hex, location=str(Path(path).resolve()), **cfg))

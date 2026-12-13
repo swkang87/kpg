@@ -221,7 +221,7 @@ def test_linked_patch_and_independence_across_revisions(tmp_path):
     result = rerun()
     assert result["status"] == "보류" and any("재관측" in t for t in result["reasons"])
     assert sha256(old) == seal
-    old.write_text(old.read_text().replace("G01", "fake"))
+    old.write_text(old.read_text(encoding="utf-8").replace("G01", "fake"), encoding="utf-8")
     with pytest.raises(ValueError, match="관측 이력 지문"):
         rerun()
 

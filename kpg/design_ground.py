@@ -37,7 +37,7 @@ def _conditions(spec, design):
     models = set()
     for key, title in (("terrain_height", "지형"), ("survey_height", "실측")):
         h = spec.get(key, {})
-        _fields(h, "", "original geoid_model conversions")
+        _fields(h, "", "original geoid_model geoid_version benchmark conversions")
         count = h.get("conversions")
         if type(count) is int:
             if h.get("original") == "H" and count == 0:
@@ -53,7 +53,7 @@ def _conditions(spec, design):
 
 def _policy(data):
     raw = data.get("policy", {})
-    _fields(raw, "", "min_samples min_checks block_m zone_spread_m review_m gcp_radius_m surface_min_checks")
+    _fields(raw, "", "min_samples min_checks block_m zone_spread_m review_m gcp_radius_m gcp_radius_policy surface_min_checks")
     policy = dict(min_samples=3, min_checks=3, block_m=5., zone_spread_m=.3) | raw
     for field in ("min_samples", "min_checks"):
         if type(policy[field]) is not int or not 3 <= policy[field] <= tin.MAX_CHECKS:
@@ -66,6 +66,9 @@ def _policy(data):
     for field in ("block_m", "zone_spread_m", "review_m", "gcp_radius_m"):
         if field in policy:
             _positive(policy[field], field)
+    if policy.get("gcp_radius_policy", "statistics") not in ("statistics", "exclude") or (
+            "gcp_radius_policy" in policy and "gcp_radius_m" not in policy):
+        raise ValueError("기준점 반경과 통계·제외 조건을 확인하세요")
     return policy
 
 
@@ -218,7 +221,7 @@ def _transfer(path, nodes, logs, folder, tracked, hold, updated):
 
 def _run(project, spec, tracked, folder, custody=None):
     _fields(spec, "schema_version design survey", "policy terrain_height survey_height patches raw_terrain "
-            "camera_checks engine minutes observation_history")
+            "camera_checks engine minutes observation_history control_record")
     if spec["schema_version"] != "KPG-ground/1":
         raise ValueError("표고 검증은 KPG-ground/1 설정을 선택하세요.")
     policy = _policy(spec)
@@ -250,6 +253,11 @@ def _run(project, spec, tracked, folder, custody=None):
                    grid_sha256=(link.get("grid") or {}).get("grid_reference_sha256"), policy=policy,
                    patches=spec.get("patches", []), survey_reference=[spec["survey"].get(key) for key in
                    ("horizontal_crs", "vertical_datum", "length_unit")])
+    if "control_record" in spec:
+        from . import trial_controls
+        if not custody:
+            raise ValueError("조정 기록 확인에는 보관 대장과 묶음 ID가 필요합니다")
+        context["controls"] = trial_controls.read(project.parent, spec, custody[0], context, tracked)
     source = samples(mesh, nodes, points, "지면 분류 후")
     checks, blocked, warnings = height_checks(source, policy)
     hold.extend(warnings)
@@ -306,15 +314,28 @@ def _run(project, spec, tracked, folder, custody=None):
             updated.link["revisions"][-1]["observations"] = history[-1]["sha256"]
         result, sections = _transfer(path, revised, logs, folder, tracked, hold, updated)
 
-    context["eligible"] = bool(result and mesh.link)
+    controls = context.get("controls")
+    eligible = bool(custody and "custody" in custody[0].config and controls and result and mesh.link)
+    context["eligible"] = eligible
+    if eligible:
+        # 보완 전 지형으로 보완 후 통계를 승인하거나 반대로 적용하지 않는다.
+        transferred = folder / result
+        record = parse_json(transferred.read_text(encoding="utf-8"))
+        context["verified_terrain_sha256"] = sha256(_file(transferred.parent / record["terrain"]["path"]))
+    details, impacts = influence(mesh, logs, source, records[-1], policy, eligible,
+                                (controls or {}).get("points", []))
+    context["samples"] = [{k: row[k] for k in ("surface", "minimum", "independent_outside", "review")}
+                          for row in impacts if row["surface"] in targets]
     receipt = None
     if custody:
         registry, bundle, proofs = custody
         event = registry.accept(bundle, history, context, proofs)
         receipt = dict(bundle=bundle, sequence=event["data"]["sequence"], received=event["received"],
                        registry=registry.config["id"], sha256=event["sha256"])
-    registered = bool(receipt and result and mesh.link)
-    details, impacts = influence(mesh, logs, source, records[-1], policy, registered)
+        from .trial_receipts import receipt as ticket
+        receipt.update(number=event["number"])
+        _save(folder / "receipt.json", ticket(registry, event))
+    registered = eligible
     if details:
         write_csv(folder / "influence.csv", tuple(details[0]), details)
     summaries = [{**{k: v for k, v in item.items() if not isinstance(v, dict) and k != "gcp_stats"},

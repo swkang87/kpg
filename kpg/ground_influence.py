@@ -15,11 +15,15 @@ def _group(faces, changed):
     return "안" if len(inside) == len(faces) else "경계"
 
 
-def influence(mesh, edits, source, final, policy, registered):
+def influence(mesh, edits, source, final, policy, registered, adjusted=()):
     previous = (mesh.link or {}).get("revisions", [])
     patches = [p for revision in previous for p in revision["patches"]]
     changed = {i for p in patches + edits for i in p["faces"]}
     control = [(r["e_m"], r["n_m"]) for r in source if r["role"] == "gcp" and not r.get("pending")]
+    control.extend(p["xyz"][:2] for p in adjusted)
+    exclude = policy.get("gcp_radius_policy") == "exclude"
+    if exclude and not control:
+        raise ValueError("제외 반경을 적용할 기준점이 없습니다")
     index = cKDTree(control) if control else None
     radius = policy.get("gcp_radius_m")
     details = []
@@ -39,6 +43,9 @@ def influence(mesh, edits, source, final, policy, registered):
         counts = Counter(r["influence"] for r in rows)
         common = [r for r in rows if r["influence"] != "결측"]
         outside = [r for r in common if r["influence"] == "밖"]
+        inside_radius = sum(r["in_gcp_radius"] is True for r in outside)
+        if exclude:
+            outside = [r for r in outside if not r["in_gcp_radius"]]
         pairs = Counter(r["step_id"] for r in outside if r["step_id"])
         steps = [abs(r["step_error_m"]) for r in outside if r["step_error_m"] is not None
                  and pairs[r["step_id"]] == 2]
@@ -47,6 +54,9 @@ def influence(mesh, edits, source, final, policy, registered):
         enough = eligible >= minimum and len(pairs) == len(steps)
         summaries.append(dict(
             surface=kind, minimum=minimum, inside=counts["안"], boundary=counts["경계"], outside=counts["밖"],
+            radius_policy=policy.get("gcp_radius_policy", "statistics"),
+            radius_included=inside_radius if not exclude and registered else 0,
+            radius_excluded=inside_radius if exclude else 0,
             missing=counts["결측"], independent_outside=eligible, valid_steps=len(steps),
             max_step_abs_m=max(steps, default=None), review="수치 검토" if enough else "미검증",
             before=_stats([r["before_m"] for r in common]), after=_stats([r["after_m"] for r in common]),

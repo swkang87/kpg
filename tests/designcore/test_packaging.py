@@ -442,3 +442,31 @@ def test_compare_checks_full_result_and_formulas(tmp_path, monkeypatch, change, 
         ledger = [(cwd, "design-ledger", project) for cwd in (repo, root)
                   for project in ("examples/design/ledger.json", "examples/design/ledger_next.json")]
         assert calls == [(cwd, command, project) for command, project in projects for cwd in (repo, root)] + ledger
+
+
+@pytest.mark.parametrize("fault", ["", "platform", "missing", "warning", "compare"])
+def test_release_verification_requires_real_target_and_all_outputs(tmp_path, monkeypatch, fault):
+    source, root = tmp_path/"개발", tmp_path/"실행"
+    reference = tmp_path/"개발판 검산"/"예제"/"verification.json"
+
+    def run(args, *, cwd, env, check):
+        assert args[4:9] == ["utf8", "-m", "kpg", "design-trial", "check-release"]
+        assert check
+        if cwd == source:
+            assert args[0] == "source" and "PYTHONPATH" in env
+            target = reference
+        else:
+            assert cwd == root and args[0] == "run" and "PYTHONPATH" not in env and "-I" in args
+            assert args[-2:] == ["--against", reference]
+            target = tmp_path/"압축판 검산"/"예제"/"verification.json"
+        target.parent.mkdir(parents=True)
+        target.write_text(json.dumps(dict(platform="Linux" if fault == "platform" else "Windows",
+            compared=fault != "compare", packaged=True, warnings_verified=fault != "warning",
+            outputs=[{}]*(13 if fault == "missing" else 14))), encoding="utf-8")
+
+    monkeypatch.setattr(design_smoke.subprocess, "run", run)
+    if fault:
+        with pytest.raises(RuntimeError, match="대조 불일치"):
+            design_smoke.compare_release(source, root, tmp_path, "source", "run")
+    else:
+        design_smoke.compare_release(source, root, tmp_path, "source", "run")

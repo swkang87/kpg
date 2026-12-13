@@ -127,3 +127,46 @@ def handoff(source, mapping, output):
         return result
 
     return _publish(output, "design-handoff", build)
+
+
+def preview(holder):
+    """수신자의 파일 명세를 승인 사본과 다시 대조한다. 제외 목록과 원도 위치는 노출하지 않는다."""
+    from pathlib import Path
+    path = _file(Path(holder))
+    info = read_record(path)
+    src = path.parent / "input"
+    if (info.get("format") != "KPG-handoff/1" or not info.get("ready") or info.get("unresolved")
+            or src.is_symlink() or not src.is_dir() or list(src.iterdir()) != [src / "existing.dxf"]):
+        raise ValueError("전달 폴더는 승인된 현황 DXF 1개만 허용합니다")
+    dxf = _file(src / "existing.dxf")
+    if sha256(dxf) != info["input_sha256"]:
+        raise ValueError("인계 파일 지문 불일치")
+    return dict(name=dxf.name, size=dxf.stat().st_size, sha256=info["input_sha256"], approved=info["approved"])
+
+
+def deliver(holder, output, *, expected=None):
+    from pathlib import Path
+    from shutil import copyfile
+    path = _file(Path(holder))
+    meta = preview(path)
+    if expected is not None and meta["sha256"] != expected:
+        raise ValueError("확인한 현황 사본이 바뀌었습니다. 인계 명세를 다시 확인하세요")
+    if Path(output).resolve().is_relative_to(path.parent):
+        raise ValueError("보관자 폴더와 전달 폴더를 분리하세요")
+
+    def build(folder):
+        file = folder / meta["name"]
+        copyfile(path.parent / "input" / meta["name"], file)
+        if sha256(file) != meta["sha256"] or preview(path) != meta:
+            raise ValueError("전달 중 사본 변경")
+        return meta
+
+    return _publish(output, "delivery", build)
+
+
+def verify_delivery(folder, digest):
+    """보관자 기록을 요구하지 않는다. 숨김 파일과 하위 폴더도 초과 항목이다."""
+    file = folder / "existing.dxf"
+    if (folder.is_symlink() or not folder.is_dir() or list(folder.iterdir()) != [file]
+            or sha256(_file(file)) != digest.lower()):
+        raise ValueError("승인 현황 DXF 1개와 별도 수신 지문이 일치해야 합니다")

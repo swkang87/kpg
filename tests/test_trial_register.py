@@ -39,6 +39,18 @@ def setup(tmp_path):
     (root/"site.json").write_text(json.dumps(site))
     spec = _read(root/"ground.json")
     spec["survey"]["horizontal_crs"] = site["horizontal_crs"]
+    from kpg.report import sha256
+    for key in ("survey_height", "terrain_height"):
+        spec[key].update(geoid_model="합성 모델", geoid_version="1")
+    spec["control_record"] = dict(path="controls.json")
+    control = dict(method="TS", processing_revision="TEST-1", reviewer="확인자", reason="합성 지형",
+                   height_reference=dict(geoid_model="합성 모델", geoid_version="1"),
+                   horizontal_crs=site["horizontal_crs"], vertical_datum=site["vertical_datum"], length_unit="m",
+                   terrain_sha256=site["terrain"]["sha256"], evidence={
+                       k: dict(path=n, sha256=sha256(root/n))
+                       for k, n in (("survey", "site_points.csv"), ("processing", "site.json"))},
+                   precision=dict(method="nearest", survey_m=[.001]*3, control_m=[.001]*3), points=[])
+    (root/"controls.json").write_text(json.dumps(control))
     spec["patches"][0]["reason"] = "합성 보완"
     spec["policy"]["gcp_radius_m"] = 40
     survey = root/"ground_survey.csv"
@@ -48,7 +60,10 @@ def setup(tmp_path):
     def run(folder, rows=points, group=bundle, proofs=None):
         write_csv(survey, list(rows[0]), rows)
         spec["observation_history"] = dict(path=folder, initialize=not (root/folder).exists())
-        (root/"ground.json").write_text(json.dumps(spec))
+        cfg = dict(spec)
+        if not group:
+            del cfg["control_record"]
+        (root/"ground.json").write_text(json.dumps(cfg))
         return design_ground.run(root/"ground.json", tmp_path, registry=reg if group else None,
                                  bundle=group, proofs=proofs)[1]
 
@@ -117,6 +132,8 @@ def test_influence_and_common_points(setup):
     assert grass["after"]["rmse_m"] == pytest.approx(0.01704894914)
     assert grass["review"] == "미검증" and not report["omission_approved"]
     assert grass["gcp_stats"]["valid"] == 3
+    paved = next(r for r in report["influence"] if r["surface"] == "포장")
+    assert paved["radius_included"] == 3 and paved["radius_excluded"] == 0
     assert _group([33, 42], {33}) == "경계"
     assert _group([33, 42], {33, 42}) == "안"
     assert _group([33], {42}) == "밖"
@@ -155,9 +172,11 @@ def test_mock_independent_cycle_and_stale_receipt(setup):
     protocol.submit(reg, key, design_site.run(root/"trial_site.json", root)[0])
     protocol.unseal(reg, key, root)
     protocol.review_site(reg, key, "검토자", "합성 절차 시험")
-    receipt = run("원본")["receipt"]
+    report = run("원본")
+    receipt = report["receipt"]
     ground = dict(bundle=bundle, sequence=receipt["sequence"], sha256=receipt["sha256"])
-    folder, data = design_site.run(root/"site.json", root)
+    transferred = next(root.parent.glob("design-ground-*/ground.json")).parent/report["design"]
+    folder, data = design_site.run(transferred, root)
     scope, table, sections = {}, [], []
     for r in data["rows"]:
         line = r["block_id"]
@@ -174,8 +193,12 @@ def test_mock_independent_cycle_and_stale_receipt(setup):
     coordinates = {k: data["input"][k] for k in ("length_unit", "horizontal_crs", "vertical_datum")}
     (root/"sections.json").write_text(json.dumps(dict(**coordinates, sections=sections)))
     spec = dict(template, field_id="절차 연습", design="site.json", mode="independent", adjusted=False,
-                exposed=False, reference="blind.csv", sections="sections.json", observation=ground, scope=scope,
+                exposed=False, reference="blind.csv", gcp_radius_m=40, sections="sections.json", observation=ground, scope=scope,
                 section_limits=dict(endpoint_m=.001, direction_deg=.001, height_m=.01, step_m=.01, area_m2=.01))
+    p.write_text(json.dumps(spec))
+    with pytest.raises(ValueError, match="지형"):
+        protocol.freeze(reg, p)
+    spec["design"] = str(transferred)
     p.write_text(json.dumps(spec))
     key = protocol.freeze(reg, p)["stream"]
     protocol.submit(reg, key, folder)
@@ -186,3 +209,54 @@ def test_mock_independent_cycle_and_stale_receipt(setup):
     run("원본")
     with pytest.raises(ValueError, match="최신판"):
         protocol.unseal(reg, key, root)
+
+
+@pytest.mark.parametrize("axes", ["xy", "z", "xyz"])
+def test_control_reuse_and_missing_evidence(setup, axes):
+    reg, root, bundle, points, run = setup
+    path = root/"controls.json"
+    controls = dict(_read(path), method="PIX4Dmatic", points=[
+        dict(name="PHOTO", observation_id="PHOTO-1", xyz=[17, 7, 50.031], axes=axes)])
+    path.write_text(json.dumps(controls))
+    incoming = dict(points[0], id="NEW", observation_id="NEW", role="check", e_m="17", n_m="7",
+                    z_m="50.061" if axes == "xy" else "50.031")
+    with pytest.raises(ValueError, match="동일 관측 의심"):
+        run("independent", [*points, incoming])
+    assert not (root/"independent").exists()
+    controls["height_reference"].pop("geoid_version")
+    path.write_text(json.dumps(controls))
+    with pytest.raises(ValueError, match="geoid_version"):
+        run("independent", [*points, dict(incoming, z_m="50.061")])
+
+
+def test_one_unreceived_revision_recovers_in_copy(setup):
+    from kpg.trial_recovery import recover
+    reg, root, bundle, points, run = setup
+    first = run("local")
+    second = run("local", group=None)
+    assert second["receipt"] is None
+    spec = _read(root/"ground.json")
+    spec["control_record"] = dict(path="controls.json")
+    (root/"ground.json").write_text(json.dumps(spec))
+    old = (root/"local/00000002.json").read_bytes()
+    folder, result = recover(reg, bundle, root/"ground.json", root, "확인자", "중단 상태 비교")
+    assert result["receipt"]["sequence"] == first["receipt"]["sequence"]+1
+    assert (folder/"recovered_history/00000002.json").read_bytes() == old
+    assert (root/"local/00000002.json").read_bytes() == old
+    with pytest.raises(ValueError, match="1건"):
+        recover(reg, bundle, root/"ground.json", root, "확인자", "반복 확인")
+
+
+def test_no_control_evidence_is_reference_only(setup):
+    from kpg.trial_protocol import _observation
+    reg, root, bundle, points, run = setup
+    run("source", group=None)
+    cfg = _read(root/"ground.json")
+    cfg["observation_history"] = dict(path="unguarded", initialize=True)
+    (root/"ground.json").write_text(json.dumps(cfg))
+    report = design_ground.run(root/"ground.json", root, registry=reg, bundle=bundle)[1]
+    assert report["independence"] == "독립성 미확인"
+    assert not any(r["independent_outside"] for r in report["influence"])
+    receipt = {k: report["receipt"][k] for k in ("bundle", "sequence", "sha256")}
+    with journal.transaction(reg) as book, pytest.raises(ValueError, match="조정 기록 누락"):
+        _observation(book, dict(observation=receipt), report["terrain_context"]["terrain_sha256"])

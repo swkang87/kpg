@@ -4,5 +4,9 @@
   "vertical_datum": "합성 임의 표고",
   "length_unit": "m",
   "horizontal_m": 0.02,
-  "height_m": 0.02
+  "height_m": 0.02,
+  "custody": {
+    "archive": "보관기록",
+    "receipts": "접수증"
+  }
 }

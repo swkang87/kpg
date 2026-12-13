@@ -12,6 +12,7 @@ from designcore.site import calculate
 from kpg import design_ledger, design_sheets, road_sheets, trial_sections
 from kpg.design_document import Document
 from kpg.terrain_link import UNVERIFIED
+from kpg.trial_release import warning_text
 
 pytestmark = pytest.mark.unit
 EXAMPLE = Path(__file__).parents[1]/"examples/design"
@@ -71,6 +72,12 @@ def test_legacy_drafts_and_quantities(tmp_path, name, draw, count, totals):
         elif shutil.which("pdftotext"):
             text = check_output(["pdftotext", "-enc", "UTF-8", str(file), "-"]).decode("utf-8")
         else:
-            assert file.read_bytes().startswith(b"%PDF")
-            continue
-        assert "".join(UNVERIFIED.split()) in "".join(text.split()), file.name
+            from pypdf import PdfReader
+            text = "".join(page.extract_text() for page in PdfReader(file).pages)
+        assert warning_text(text, pdf=file.suffix == ".pdf"), file.name
+
+
+def test_pdf_warning_glyph_spaces():
+    assert warning_text("원본\x01유효면\x01미확인", pdf=True)
+    assert not warning_text("원본\x01유효면\x01확인", pdf=True)
+    assert not warning_text("원본유효면미\x02확인", pdf=True)

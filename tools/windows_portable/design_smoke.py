@@ -248,13 +248,35 @@ def _ledger_pair(root, work, python, flag, env):
     return results
 
 
-def compare(repo, root, work, source_python, portable_python):
+def _environments(repo, root):
     # 저장소 모듈을 우선하고 같은 wheel과 sitecustomize의 Windows DLL 검색 설정을 쓴다.
     runtime = root / "runtime"
     paths = os.pathsep.join(map(str, (repo, runtime / "packages", runtime)))
     source_env = dict(os.environ, PYTHONPATH=paths)
     packaged_env = os.environ.copy()
     packaged_env.pop("PYTHONPATH", None)
+    return source_env, packaged_env
+
+
+def compare_release(repo, root, work, source_python, portable_python):
+    source_env, packaged_env = _environments(repo, root)
+    args = ["-B", "-X", "utf8", "-m", "kpg", "design-trial", "check-release", "--output"]
+    dev = work/"개발판 검산"
+    subprocess.run([source_python, "-s", *args, dev], cwd=repo, env=source_env, check=True)
+    evidence, = dev.glob("*/verification.json")
+    packaged = work/"압축판 검산"
+    subprocess.run([portable_python, "-I", *args, packaged, "--against", evidence], cwd=root,
+                   env=packaged_env, check=True)
+    checked, = packaged.glob("*/verification.json")
+    report = json.loads(checked.read_bytes())
+    if (report["platform"] != "Windows" or not report["packaged"] or not report["compared"]
+            or not report["warnings_verified"] or len(report["outputs"]) != 14):
+        raise RuntimeError("한글 경로 실행판 재계산·경고 대조 불일치")
+    print("51-4A Windows 한글 경로, 합성 단지와 지형, 구판 경고 14개 대조 완료", flush=True)
+
+
+def compare(repo, root, work, source_python, portable_python):
+    source_env, packaged_env = _environments(repo, root)
     for command, project in (("design-run", PROJECT), ("design-pair", PAIR_PROJECT),
                              ("design-road", ROAD_PROJECT), ("design-road", ROAD_DETAIL),
                              ("design-road", ROAD_EDIT), ("design-site", SITE_PROJECT)):
@@ -500,6 +522,23 @@ def check_review_examples(root, work, python):
     trial = json.loads(summary.read_bytes())
     if trial["field_approved"] or [r["kpg_m3"] for r in trial["summaries"]] != [870, 0, 0, 750]:
         raise RuntimeError("합성 단지 원표 대조 결과가 다릅니다.")
+    practice = work / "보관자와 입력자 연습"
+    subprocess.run([python, "-I", "-B", "-X", "utf8", "-m", "kpg", "design-trial",
+                    "rehearse", "--output", practice], cwd=root, check=True)
+    info, = practice.glob("rehearsal-*/rehearsal.json")
+    data = json.loads(info.read_bytes())
+    first = json.loads((info.parent / data["first"] / "trial.json").read_bytes())
+    changed = json.loads((info.parent / data["adjusted"] / "trial.json").read_bytes())
+    if (first["holds"] or first["field_approved"] or first["samples"][0]["independent_outside"] != 3
+            or changed["first_receipt"] != first["first_receipt"]
+            or not math.isclose(changed["summaries"][0]["extent_rate"], 680/820)):
+        raise RuntimeError("실행판의 합성 접수·조정판 대조가 다릅니다.")
+    book = load_workbook(info.parent / data["first"] / "comparison.xlsx", read_only=True)
+    try:
+        if book.sheetnames != ["비교 범위", "구간 대조"]:
+            raise RuntimeError("공종별 구간 대조표가 없습니다.")
+    finally:
+        book.close()
     for name, code in (("pipe", 0), ("coverage", 3)):
         output = work / f"실행판 검산 {name}"
         args = ["-I", "-B", "-X", "utf8", "-m", "kpg", f"design-{name}",
@@ -536,6 +575,7 @@ if __name__ == "__main__":
     repo = Path(__file__).resolve().parents[2]
     root = runtime.parent
     check_assets(repo, root)
+    compare_release(repo, root, Path.cwd(), Path(sys.argv[1]), Path(sys.executable))
     compare(repo, root, Path.cwd(), Path(sys.argv[1]), Path(sys.executable))
     check_review_examples(root, Path.cwd(), Path(sys.executable))
     check_editor_trials(root, Path.cwd())

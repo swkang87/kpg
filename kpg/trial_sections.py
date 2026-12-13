@@ -83,6 +83,8 @@ def compare(data, reference, limits):
             values = dict(holds=["기준 횡단 없음" if not ref else r["issue"]])
         else:
             values = _one(r, ref, limits)
+        for key, section in (("computed", r), ("reference", ref or {})):
+            values[key] = {role: section[role] for role in ("ground", "design", "stripped") if section.get(role)}
         results.append(dict(line=line, station_m=r["station_m"], face=r["face"], **values))
     for line, s, face in index:
         results.append(dict(line=line, station_m=s, face=face, holds=["KPG 단면 없음"]))
