@@ -1,6 +1,6 @@
 """동일한 독립 검사점과 실측 횡단을 기준으로 잔차와 토공량 차이를 산출한다."""
 from itertools import groupby
-from math import fsum, hypot, sqrt
+from math import fsum, hypot, isclose, sqrt
 
 from designcore.model import Point, Section
 from designcore.quantity import calculate
@@ -94,17 +94,20 @@ def survey_sections(path):
     return rows
 
 
-def quantity(samples, elevations):
+def quantity(samples, elevations, *, gaps=False):
     sections = []
     for (station, face), block in groupby(zip(samples, elevations, strict=True),
                                          lambda pair: (pair[0]["station_id"], pair[0]["face"])):
         part = list(block)
-        ground = tuple(Point(p["offset_m"], z) for p, z in part)
+        # 빈 지반 단면으로 전달하면 계산기가 해당 단면과 양쪽 구간만 미산정한다.
+        ground = () if gaps and any(z is None for _, z in part) else tuple(
+            Point(p["offset_m"], z) for p, z in part)
         design = tuple(Point(p["offset_m"], p["design_m"]) for p, _ in part)
         sections.append(Section("대조", station, part[0][0]["station_m"], face, station, ground, design))
     result = calculate(sections, "existing_only")
-    if (not any(row.length_m for row in result.rows) or any(row.issue for row in result.rows)
-            or result.rows[-1].cumulative_cut_m3 is None):
+    if (not any(row.length_m for row in result.rows)
+            or any(row.issue and row.section.ground for row in result.rows)
+            or (not gaps and result.rows[-1].cumulative_cut_m3 is None)):
         raise ValueError("토공량 대조에 양의 거리와 공통 폭을 가진 횡단이 필요합니다")
     return result.rows
 
@@ -112,29 +115,62 @@ def quantity(samples, elevations):
 def terrain_result(record, samples, reference, label, method, step, elevations):
     """같은 단면의 같은 좌표만 비교한다. 표고 한 점이라도 없으면 전 구간 총량을 내지 않는다."""
     key = dict(run=label, method=method, cell_m=step)
-    groups = {}
+    groups, stations = {}, {}
+    limit = record.get("review_limit_m")
     for p, z in zip(samples, elevations, strict=True):
         dz = None if z is None else z-p["z_m"]
         groups.setdefault(p["surface"], []).append(dz)
-        record["profiles"].append(dict(**key, point=p["name"], station=p["station_id"], face=p["face"],
-                                       offset_m=p["offset_m"], surface=p["surface"], survey_m=p["z_m"],
-                                       terrain_m=z, dz_m=dz, design_m=p["design_m"]))
+        reason = "지면 결측" if z is None else ""
+        if dz is not None and limit is not None and (abs(dz) >= limit or isclose(abs(dz), limit, rel_tol=1e-12)):
+            reason = "높이차 기준 이상"
+        profile = dict(**key, point=p["name"], station=p["station_id"], face=p["face"],
+                       offset_m=p["offset_m"], surface=p["surface"], survey_m=p["z_m"],
+                       terrain_m=z, dz_m=dz, design_m=p["design_m"], e_m=p["e_m"], n_m=p["n_m"], reason=reason)
+        record["profiles"].append(profile)
+        stations.setdefault((p["station_id"], p["face"]), []).append(profile)
+        if reason and step is not None:
+            record["candidates"].append(profile)
     errors = [v for group in groups.values() for v in group if v is not None]
     for name, group in groups.items():
         values = [v for v in group if v is not None]
         record["surfaces"].append(dict(**key, surface=name, valid=len(values), points=len(group), **metrics(values)))
-    cut = fill = dc = df = net = None
-    if len(errors) == len(samples):
-        rows = quantity(samples, elevations)
-        cut, fill = rows[-1].cumulative_cut_m3, rows[-1].cumulative_fill_m3
-        dc, df = cut-reference[-1].cumulative_cut_m3, fill-reference[-1].cumulative_fill_m3
-        net = cut-fill
-        for row, ref in zip(rows, reference, strict=True):
-            sec = row.section
-            record["sections"].append(dict(**key, station=sec.station_id, face=sec.face, station_m=sec.station_m,
-                                           length_m=row.length_m, cut_m2=row.cut_m2, fill_m2=row.fill_m2,
-                                           delta_cut_m2=row.cut_m2-ref.cut_m2, delta_fill_m2=row.fill_m2-ref.fill_m2,
-                                           cut_m3=row.cut_m3, fill_m3=row.fill_m3))
+    def delta(value, baseline):
+        return None if value is None else value-baseline
+
+    rows = quantity(samples, elevations, gaps=True) if step is not None else reference
+    cut, fill = rows[-1].cumulative_cut_m3, rows[-1].cumulative_fill_m3
+    dc = delta(cut, reference[-1].cumulative_cut_m3)
+    df = delta(fill, reference[-1].cumulative_fill_m3)
+    net = None if cut is None else cut-fill
+    review = []
+    for row, ref in zip(rows, reference, strict=True):
+        sec = row.section
+        interval = dict(**key, station=sec.station_id, face=sec.face, station_m=sec.station_m,
+                        length_m=row.length_m, cut_m2=row.cut_m2, fill_m2=row.fill_m2,
+                        delta_cut_m2=delta(row.cut_m2, ref.cut_m2), delta_fill_m2=delta(row.fill_m2, ref.fill_m2),
+                        cut_m3=row.cut_m3, fill_m3=row.fill_m3, delta_cut_m3=delta(row.cut_m3, ref.cut_m3),
+                        delta_fill_m3=delta(row.fill_m3, ref.fill_m3))
+        record["sections"].append(interval)
+        if step is None:
+            continue
+        part = stations[sec.station_id, sec.face]
+        missing = [p for p in part if p["dz_m"] is None]
+        valid = [p for p in part if p["dz_m"] is not None]
+        peak = max(valid, key=lambda p: abs(p["dz_m"]), default=None)
+        target = missing[0] if missing else peak
+        status = ("단면 결측" if missing else
+                  "앞 측점 결측" if row.length_m is not None and row.cut_m3 is None else
+                  "높이차 확인" if target["reason"] else "")
+        review.append(dict(**key, station=sec.station_id, face=sec.face, station_m=sec.station_m,
+                           point=target["point"], offset_m=target["offset_m"], surface=target["surface"],
+                           peak_m=abs(peak["dz_m"]) if peak else None, missing=len(missing),
+                           candidates=sum(bool(p["reason"]) for p in part), delta_cut_m2=interval["delta_cut_m2"],
+                           delta_fill_m2=interval["delta_fill_m2"], delta_cut_m3=interval["delta_cut_m3"],
+                           delta_fill_m3=interval["delta_fill_m3"], status=status))
+    # 정렬은 검토 목록에만 적용한다. 같은 높이차는 원래 측점·전후 순서를 유지한다.
+    review.sort(key=lambda r: (not r["missing"], -r["missing"],
+                               -(r["peak_m"] if r["peak_m"] is not None else -1)))
+    record["ranking"].extend(review)
     record["terrain"].append(dict(**key, valid=len(errors), points=len(samples), **metrics(errors),
                                   cut_m3=cut, fill_m3=fill, net_m3=net, delta_cut_m3=dc, delta_fill_m3=df,
                                   status="결측 · 총량 보류" if cut is None else "대조값 · 기준 미검토"))

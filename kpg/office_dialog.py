@@ -6,13 +6,16 @@ from pathlib import Path
 from PySide6.QtCore import QPointF, Qt, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPen
 from PySide6.QtWidgets import (QComboBox, QDialog, QFileDialog, QHBoxLayout, QLineEdit,
-                               QPlainTextEdit, QVBoxLayout, QWidget)
+                               QPlainTextEdit, QTabWidget, QVBoxLayout, QWidget)
 
 from .desktop_widgets import button, label, panel, rule
 from .office_kit import run, summary
+from .precision_list import station_table, station_title
+from .precision_map import MapView, layer_key, layer_title
 
 
 MODES = (
+    ("files", "파일로 두 지형 비교", "점군이나 지면 모델 두 개를 고르세요. 횡단을 함께 선택하면 오차와 절토·성토 차이도 확인합니다."),
     ("inventory", "Matic·RP 작업 대응표", "제품 폴더를 고르면 파일 이름과 크기를 정리합니다. 비워 두면 관찰 양식만 만듭니다."),
     ("benchmark", "점군·삼각망 처리 성능", "합성 점군으로 이 PC를 측정합니다. 5만 점을 넘는 시험은 계산기에서만 실행됩니다."),
     ("demo", "합성 횡단 비교 연습", "경계석과 측구가 있는 같은 횡단에서 지면 격자 간격을 바꿔 보세요. 입력 예제도 함께 저장합니다."),
@@ -24,7 +27,8 @@ class Profile(QWidget):
     def __init__(self):
         super().__init__()
         self.rows = []
-        self.setMinimumHeight(185)
+        self.focus = None
+        self.setMinimumHeight(155)
 
     def paintEvent(self, event):
         painter = QPainter(self)
@@ -82,14 +86,20 @@ class Profile(QWidget):
                 if j == 2 and len(self.rows) < 100:
                     p.drawEllipse(point, 2, 2)
                 last = point
+        for r in self.rows:
+            if r["terrain_m"] is None or self.focus == r["point"]:
+                pos = at(r["offset_m"], r["survey_m"])
+                p.setPen(QPen(QColor("#11212a"), 1.6))
+                p.setBrush(QColor("#f95c87" if r["terrain_m"] is None else "#fee464"))
+                p.drawEllipse(pos, 5, 5)
 
 
 class OfficeDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.job = self.folder = None
+        self.job = self.folder = self.selection = None
         self.setWindowTitle("KPG · Matic·RP 작업과 정밀도 비교")
-        self.resize(850, 550)
+        self.resize(1050, 660)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(21, 17, 21, 17)
         layout.setSpacing(10)
@@ -120,6 +130,12 @@ class OfficeDialog(QDialog):
             form.addWidget(group)
             self.fields[key], self.groups[key] = field, group
             field.textChanged.connect(self.clear)
+        self.picker_row, file_row = panel("officeLine", True, margin=0)
+        self.selected = label("KPG와 Matic 등 두 처리판을 지정하세요.", "value")
+        self.selected.setWordWrap(True)
+        file_row.addWidget(self.selected, 1)
+        file_row.addWidget(button("비교 자료 선택", "folder-open-outline", self.select_files))
+        form.insertWidget(form.count()-1, self.picker_row)
         self.scale = QComboBox()
         self.scale.addItem("전체 시험    5만 · 10만 · 20만 · 50만 점")
         self.scale.addItem("빠른 확인    2천 점", [2000])
@@ -142,17 +158,36 @@ class OfficeDialog(QDialog):
         self.log = QPlainTextEdit(readOnly=True)
         self.log.setMinimumHeight(80)
         layout.addWidget(self.log, 1)
-        self.preview, body = panel("preview", margin=0)
+        self.preview = QTabWidget()
+        self.preview.setStyleSheet("""
+            QTabWidget::pane {border:0; padding-top:4px;}
+            QTabBar::tab {padding:7px 20px; background:#2c3845; color:#c8d6de;}
+            QTabBar::tab:selected {background:#17574f; color:#80f4d2;}
+        """)
+        self.cross, body = panel("preview", margin=0, gap=5)
+        self.maps = MapView()
+        self.preview.addTab(self.cross, "횡단과 측점 오차")
+        self.preview.addTab(self.maps, "지형차 지도")
         row = QHBoxLayout()
         self.run_box, self.station = QComboBox(), QComboBox()
         row.addWidget(self.run_box, 2)
         row.addWidget(self.station, 1)
-        self.run_box.currentIndexChanged.connect(self.plot)
+        self.run_box.currentIndexChanged.connect(self.select_run)
         self.station.currentIndexChanged.connect(self.plot)
         body.addLayout(row)
         self.totals = label("", "value")
         self.totals.setWordWrap(True)
         body.addWidget(self.totals)
+        self.review = station_table(self)
+        self.review.selectionModel().currentRowChanged.connect(self.select_row)
+        body.addWidget(self.review)
+        detail = QHBoxLayout()
+        self.detail = label("", "accent")
+        self.detail.setWordWrap(True)
+        detail.addWidget(self.detail, 1)
+        self.jump = button("지도에서 보기", "map-marker-outline", self.show_station)
+        detail.addWidget(self.jump)
+        body.addLayout(detail)
         self.chart = Profile()
         body.addWidget(self.chart, 1)
         layout.addWidget(self.preview, 3)
@@ -164,17 +199,31 @@ class OfficeDialog(QDialog):
         self.guide.setText(hint)
         for item in ("matic", "rp", "config"):
             self.groups[item].setVisible(key == ("compare" if item == "config" else "inventory"))
+        self.picker_row.setVisible(key == "files")
         self.scale.setVisible(key == "benchmark")
         self.clear()
 
     def clear(self):
         self.folder = None
         self.groups_by_run = {}
+        self.sorted_rows = defaultdict(list)
         self.chart.rows = []
+        self.maps.reset()
+        self.review.model().set_rows([])
+        self.log.setMaximumHeight(16777215)
         self.preview.hide()
         self.open.setEnabled(False)
         self.xlsx.setEnabled(False)
         self.log.setPlainText("결과는 선택한 위치에만 저장됩니다. 실제 자료의 목록과 대조표는 사내에 보관하세요.")
+
+    def select_files(self):
+        from .precision_picker import Picker
+        dialog = Picker(self, self.selection)
+        if dialog.exec() and dialog.pick:
+            self.selection = p = dialog.pick
+            self.selected.setText(f"{p.first.name}   /   {p.second.name}   ·   EPSG {p.epsg}   ·   {p.datum}")
+            self.clear()
+        dialog.deleteLater()
 
     def browse(self, key):
         path = (QFileDialog.getOpenFileName(self, "대조 설정", "", "JSON (*.json)")[0] if key == "config"
@@ -188,6 +237,12 @@ class OfficeDialog(QDialog):
             return
         values = {k: Path(f.text().strip()) if f.text().strip() else None for k, f in self.fields.items()}
         mode = self.mode.currentData()
+        if mode == "files":
+            if self.selection is None:
+                self.select_files()
+            if self.selection is None:
+                return
+            values["config"] = self.selection
         if not values["output"] or (mode == "compare" and not values["config"]):
             self.log.setPlainText("결과 위치와 필요한 입력을 선택하세요.")
             return
@@ -227,33 +282,85 @@ class OfficeDialog(QDialog):
         self.open.setEnabled(True)
         self.xlsx.setEnabled(True)
         self.log.setPlainText(summary(record))
-        if not record.get("profiles"):
+        if not record.get("layers"):
             return
+        has_map = len(record["layers"]) > 1
+        has_stations = bool(record["profiles"])
+        if not has_stations and not has_map:
+            return
+        self.log.setMaximumHeight(92)
+        self.log.verticalScrollBar().setValue(0)
+        self.maps.load(self.folder, record)
+        self.jump.setVisible(has_map)
+        self.preview.setTabVisible(1, has_map)
+        self.preview.setTabVisible(0, has_stations)
+        self.preview.setCurrentIndex(0 if has_stations else 1)
+        self.preview.show()
+        if not has_stations:
+            return
+        self.station.blockSignals(True)
+        self.run_box.blockSignals(True)
         self.station.clear()
         self.run_box.clear()
         self.groups_by_run = defaultdict(list)
-        stations = {}
+        self.station_index = {}
         for r in record["profiles"]:
             if r["cell_m"] is not None:
                 station = (r["station"], r["face"])
-                stations[station] = None
-                self.groups_by_run[r["run"], r["method"], r["cell_m"], *station].append(r)
+                self.station_index.setdefault(station, len(self.station_index))
+                self.groups_by_run[layer_key(r), station].append(r)
+        for row in record["ranking"]:
+            has_previous = bool(self.station_index[row["station"], row["face"]])
+            self.sorted_rows[layer_key(row)].append(dict(row, has_previous=has_previous))
         for row in record["terrain"][1:]:
-            self.run_box.addItem(f"{row['run']}   ·   {row['method']}   {row['cell_m']:g} m", row)
-        for station, face in stations:
-            suffix = {"before": " 직전", "after": " 직후", "single": ""}[face]
-            self.station.addItem(f"측점   {station}{suffix}", [station, face])
+            self.run_box.addItem(layer_title(row), row)
+        for station, face in self.station_index:
+            self.station.addItem("측점   "+station_title(station, face), [station, face])
         if self.mode.currentData() == "demo":
             self.run_box.setCurrentIndex(2)
-        self.preview.show()
+        self.station.blockSignals(False)
+        self.run_box.blockSignals(False)
+        self.select_run(initial=True)
+
+    def select_run(self, *args, initial=False):
+        r = self.run_box.currentData()
+        if not r:
+            return
+        items = self.sorted_rows[layer_key(r)]
+        self.review.model().set_rows(items)
+        if initial:
+            first = items[0]
+            self.station.setCurrentIndex(self.station_index[first["station"], first["face"]])
+        self.maps.pick(self.run_box.currentIndex())
         self.plot()
+
+    def select_row(self, current, previous):
+        if current.isValid():
+            r = self.review.model().items[current.row()]
+            self.station.setCurrentIndex(self.station_index[r["station"], r["face"]])
+
+    def show_station(self):
+        self.preview.setCurrentIndex(1)
+        self.maps.maps.fit(self.chart.rows)
 
     def plot(self):
         r, station = self.run_box.currentData(), self.station.currentData()
         if not r or not station:
             return
-        self.chart.rows = self.groups_by_run[r["run"], r["method"], r["cell_m"], *station]
+        model = self.review.model()
+        idx = model.indexes[tuple(station)]
+        item = model.items[idx]
+        if self.review.currentIndex().row() != idx:
+            self.review.selectRow(idx)
+        self.chart.rows = self.groups_by_run[layer_key(r), tuple(station)]
+        self.chart.focus = item["point"]
         self.chart.update()
+        self.maps.set_station(self.chart.rows, self.chart.focus)
+        target = next(x for x in self.chart.rows if x["point"] == item["point"])
+        dz = target["dz_m"]
+        change = "지면 결측" if dz is None else f"높이차 {dz:+.3f} m"
+        self.detail.setText(f"확인점 {item['point']}    {item['surface']}    횡거리 {item['offset_m']:.3f} m    "
+                            f"{change}    ·    이 단면 보완 후보 {item['candidates']}개")
         amounts = ("결측으로 총량 보류" if r["cut_m3"] is None else
                    f"절토 {r['cut_m3']:.3f} ㎥   성토 {r['fill_m3']:.3f} ㎥")
         peak = r["max_abs_m"]

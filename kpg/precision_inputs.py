@@ -15,6 +15,8 @@ from .design_task import _file, _publish
 from .earthwork import _read, _validate
 from .evidence import read_record
 from .office_report import export
+from .precision_grid import save_grid
+from .surface_model import _files
 from .terrain import CHUNK, _cell, _crs, _grids, grid_layout
 from .tin_mesh import check
 
@@ -41,12 +43,13 @@ def _density(path, crs, extent, ground, cancel):
                 ground_density_m2=classified/area)
 
 
-def _sample_cloud(path, crs, ground, step, samples, cancel):
+def _sample_cloud(path, crs, ground, step, samples, cancel, folder, record, name):
     with laspy.open(path) as src:
         tol, west, north, width, height = grid_layout(src.header, step)
-    actual, _, _, dtm, _ = _grids(path, step, ground, cancel)
+    actual, transform, _, dtm, _ = _grids(path, step, ground, cancel)
     if not actual.equals(crs):
         raise ValueError("지면 격자의 좌표계가 다릅니다")
+    save_grid(folder, record, name, transform, width, height, cancel, data=dtm, tol=tol)
     values = []
     for p in samples:
         col = int(_cell(p["e_m"], tol[0], step))-west
@@ -56,12 +59,19 @@ def _sample_cloud(path, crs, ground, step, samples, cancel):
     return values
 
 
-def _sample_native(path, crs, datum, samples, cancel):
+def _sample_native(path, crs, datum, samples, cancel, folder, record, name, tracked, base):
     """원본 해상도에서 해당 셀을 읽되 외부 마스크와 NoData 표식을 함께 확인한다."""
     values = [None]*len(samples)
     with rasterio.open(path, driver="GTiff") as src:
         if not _validate(src, datum).equals(crs) or src.res[0] != src.res[1]:
             raise ValueError("대조 DTM은 같은 좌표계의 정사각형 셀이 필요합니다")
+        for part in _files(src)[1:]:
+            sidecar = _file(part)
+            if not sidecar.is_relative_to(base):
+                raise ValueError("DTM 보조 파일이 설정 폴더 밖에 있습니다")
+            if sidecar not in tracked:
+                tracked[sidecar] = hash_file(sidecar, cancel)
+        save_grid(folder, record, name, src.transform, src.width, src.height, cancel, source=src)
         tiles = {}
         t = src.transform
         for i, p in enumerate(samples):
@@ -82,13 +92,20 @@ def _sample_native(path, crs, datum, samples, cancel):
 
 
 def _settings(cfg):
-    _fields(cfg, "format epsg datum runs", "checkpoints sections bounds_m resolutions_m")
+    _fields(cfg, "format epsg datum runs", "checkpoints sections bounds_m resolutions_m review_limit_m terrain_only")
     if cfg["format"] != "KPG-precision/1" or type(cfg["epsg"]) is not int:
         raise ValueError("KPG-precision/1 형식과 공통 EPSG 번호를 확인하세요")
     _label(cfg["datum"], "공통 표고 기준")
     runs = cfg["runs"]
     if not isinstance(runs, list) or not 1 <= len(runs) <= 8:
         raise ValueError("처리판 1~8개를 지정하세요")
+    terrain_only = cfg.get("terrain_only", False)
+    if type(terrain_only) is not bool or (terrain_only and ("sections" in cfg or len(runs) < 2)):
+        raise ValueError("실측 횡단 없는 지형 대조에는 두 개 이상의 처리판이 필요합니다")
+    if "review_limit_m" in cfg:
+        limit = cfg["review_limit_m"]
+        if "sections" not in cfg or type(limit) not in (float, int) or not isfinite(limit) or limit <= 0:
+            raise ValueError("실측 횡단과 양수인 보완 후보 높이차 기준이 필요합니다")
     labels = {"실측"}
     for run in runs:
         _fields(run, "name epsg datum", "points cloud ground_class dtm")
@@ -98,7 +115,7 @@ def _settings(cfg):
         labels.add(label)
         if type(run["epsg"]) is not int or run["epsg"] != cfg["epsg"] or run["datum"] != cfg["datum"]:
             raise ValueError("처리판과 공통 좌표계 또는 표고 기준이 다릅니다")
-        if (("points" in run) != ("checkpoints" in cfg) or ("sections" in cfg) != bool({"cloud", "dtm"} & run.keys())
+        if (("points" in run) != ("checkpoints" in cfg) or ("sections" in cfg or terrain_only) != bool({"cloud", "dtm"} & run.keys())
                 or not {"points", "cloud", "dtm"} & run.keys()):
             raise ValueError("모든 처리판에 기준표에 대응하는 점 표와 지형을 지정하세요")
         if "cloud" in run or "ground_class" in run:
@@ -130,7 +147,8 @@ def evaluate(path, folder, cancel=None, progress=None):
     crs = _settings(cfg)
     record = dict(format="KPG-precision-result/1", epsg=cfg["epsg"], datum=cfg["datum"],
                   bounds_m=cfg.get("bounds_m"), statistics=[], checkpoints=[], densities=[],
-                  terrain=[], surfaces=[], profiles=[], sections=[], holds=[], inputs=[])
+                  terrain=[], surfaces=[], profiles=[], sections=[], holds=[], inputs=[],
+                  review_limit_m=cfg.get("review_limit_m"), ranking=[], candidates=[], layers=[])
 
     def source(name, types):
         if (not isinstance(name, str) or not name.strip() or Path(name).suffix.lower() not in types.split()
@@ -156,6 +174,7 @@ def evaluate(path, folder, cancel=None, progress=None):
         if stats[0]["independent"] != stats[0]["common"]:
             record["holds"].append("공통 검사점 부족 · 누락과 점 용도 확인")
         record.update(statistics=stats, checkpoints=detail)
+    samples = []
     if "sections" in cfg:
         samples = precision.survey_sections(source(cfg["sections"], ".csv"))
         models = sum(("dtm" in r) + ("cloud" in r)*len(cfg.get("resolutions_m", [])) for r in cfg["runs"])
@@ -164,6 +183,7 @@ def evaluate(path, folder, cancel=None, progress=None):
         z = [p["z_m"] for p in samples]
         reference = precision.quantity(samples, z)
         precision.terrain_result(record, samples, reference, "실측", "실측 횡단", None, z)
+    if samples or cfg.get("terrain_only"):
         for item in cfg["runs"]:
             name = item["name"]
             if "cloud" in item:
@@ -177,17 +197,23 @@ def evaluate(path, folder, cancel=None, progress=None):
                 record["densities"].append(dict(run=name, ground_class=ground, **density))
                 for step in cfg["resolutions_m"]:
                     check(cancel)
-                    values = _sample_cloud(cloud, crs, ground, step, samples, cancel)
-                    precision.terrain_result(record, samples, reference, name, "지면점 평균", step, values)
+                    values = _sample_cloud(cloud, crs, ground, step, samples, cancel, folder, record, name)
+                    if samples:
+                        precision.terrain_result(record, samples, reference, name, "지면점 평균", step, values)
             if "dtm" in item:
-                step, values = _sample_native(source(item["dtm"], ".tif .tiff"), crs, cfg["datum"], samples, cancel)
-                precision.terrain_result(record, samples, reference, name, "원본 DTM", step, values)
+                step, values = _sample_native(source(item["dtm"], ".tif .tiff"), crs, cfg["datum"], samples,
+                                              cancel, folder, record, name, tracked, path.parent)
+                if samples:
+                    precision.terrain_result(record, samples, reference, name, "원본 DTM", step, values)
         if any(r["cut_m3"] is None for r in record["terrain"]):
             record["holds"].append("지형 결측 · 해당 판의 총량 보류, 유효점이 다른 오차의 순위 비교 금지")
     for file, digest in tracked.items():
         if file.is_symlink() or hash_file(file, cancel) != digest:
             raise ValueError(f"계산 중 입력이 바뀌었습니다. {file.name}")
         record["inputs"].append(dict(path=file.relative_to(path.parent).as_posix(), sha256=digest))
+    if record["candidates"]:
+        from .design_audit_io import _csv_report
+        _csv_report(folder/"recheck.csv", list(record["candidates"][0]), record["candidates"])
     return export(folder, "precision", record, lambda book: render(book, record, cancel), cancel)
 
 

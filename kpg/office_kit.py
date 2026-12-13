@@ -12,6 +12,9 @@ def run(action, output, *, matic=None, rp=None, sizes=None, config=None, cancel=
     if action == "demo":
         from .precision_report import demo
         return demo(output, cancel, progress)
+    if action == "files" and config is not None:
+        from .precision_files import compare_files
+        return compare_files(output, config, cancel, progress)
     if action == "compare" and config is not None:
         from .precision_inputs import compare
         return compare(output, config, cancel, progress)
@@ -31,6 +34,10 @@ def summary(record):
              for r in record["statistics"]]
     if record["terrain"]:
         lines.append(f"실측 횡단과 지형 {len(record['terrain'])-1}개 대조 · 실무 허용값 미검토")
+    if record.get("candidates"):
+        lines.append(f"보완측량 후보 {len(record['candidates'])}건 · 처리판과 격자별로 집계")
+    if record.get("layers") and not record["terrain"]:
+        lines.append("지형끼리 비교 · 실측 횡단이 없어 토량과 횡단 오차는 미산정")
     return "\n".join(lines + record["holds"])
 
 

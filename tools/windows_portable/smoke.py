@@ -125,7 +125,17 @@ def office_smoke():
             or not benchmark["runs"][0]["peak_mib"] or demo != replay or replay["holds"]
             or abs(replay["terrain"][4]["net_m3"]-6.) > 1e-6):
         raise RuntimeError("작업 대응표·점군 성능·정밀도 대조 실패")
-    print("0.57.0 한글 경로에서 작업 15개, 2000점 시험, 횡단 비교 6판 재계산 확인", flush=True)
+    from kpg.precision_files import Selection
+    from kpg.precision_grid import Grid
+    src = folder/"inputs"
+    selected = Selection(src/"A.las", src/"B.las", demo["datum"], src/"sections.csv", steps=(.25,), limit=.1)
+    out, result = run("files", root, config=selected)
+    _, rerun = run("compare", root, config=out/"inputs"/"compare.json")
+    heights = [Grid(out, layer).read([200005.125], [600002.125])[0, 0] for layer in result["layers"]]
+    if (result != rerun or len(result["ranking"]) != 6 or len(result["candidates"]) != 75
+            or not abs(heights[1]-heights[0]-.1) < 1e-6 or not (out/"recheck.csv").is_file()):
+        raise RuntimeError("직접 고른 지형 재계산과 지도 높이차 확인 실패")
+    print("0.57.1 한글 경로에서 두 지형 재계산, 6단면 검토, 후보 75점, 지도 높이차 확인", flush=True)
 
 
 def smoke():
