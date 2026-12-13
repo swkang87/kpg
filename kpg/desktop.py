@@ -270,7 +270,8 @@ class Window(QMainWindow):
         self.home_new = button("새 프로젝트", "plus", self.session.new, "primary")
         self.home_open = button("프로젝트 열기", "folder-open-outline", self.session.choose)
         self.home_import = button("사진 폴더 선택", "folder-plus-outline", self.choose_photos)
-        for b in (self.home_new, self.home_open, self.home_import):
+        self.home_design = button("단지·도로 설계", "map-outline", self._start_design)
+        for b in (self.home_new, self.home_open, self.home_import, self.home_design):
             b.setMinimumHeight(22)
             actions.addWidget(b)
         actions.addStretch()
@@ -536,6 +537,8 @@ class Window(QMainWindow):
         view.addAction("처리 로그", QKeySequence("Ctrl+L"), self.log_button.click)
         self.measure.add_menu(self.menuBar().addMenu("측량(&M)"))
         self.field_menu = self.menuBar().addMenu("현장 작업(&T)")
+        self.a_start_design = self.field_menu.addAction("단지·도로 설계 시작...", self._start_design)
+        self.field_menu.addSeparator()
         self.a_edit_cloud = self.field_menu.addAction("점군 편집 및 분류...", self._edit_cloud)
         self.field_actions = {}
         for command, task in TASKS.items():
@@ -595,6 +598,13 @@ class Window(QMainWindow):
     def _batch(self):
         from .batch_dialog import launch
         launch(self)
+
+    def _start_design(self):
+        if not self.job:
+            from .design_start_dialog import launch
+            folder = launch(self)
+            if folder:
+                self.status.setText(f"설계 저장 완료   {folder}")
 
     def _design_editor(self):
         from .design_editor import launch
@@ -972,7 +982,7 @@ class Window(QMainWindow):
         data = self.data
         idle = self.job is None
         for item in (self.a_photos, self.a_result, self.a_verified, self.a_site, self.import_button, self.open_button,
-                     self.home_import, self.home_ab, self.home_new, self.home_open, self.home_result,
+                     self.home_import, self.home_design, self.home_ab, self.home_new, self.home_open, self.home_result,
                      self.new_button, self.project_button, self.a_new, self.a_open, self.history,
                      self.recent, self.clear_recent):
             item.setEnabled(idle)

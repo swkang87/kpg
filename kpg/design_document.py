@@ -188,7 +188,7 @@ class Document:
     def warnings(state, record, limits=None):
         return scan({**record, "input": state.project}, limits)
 
-    def save(self, state, parent, *, limits=None, note=""):
+    def save(self, state, parent, *, limits=None, note="", work_start=None):
         from .design_history import commit_history, save_history
         from .editor_ledger import export
 
@@ -207,6 +207,14 @@ class Document:
             path, data = self._write_sources(folder / "input", state, expected, note)
             output, result = run(path, folder)
             output.rename(folder / "output")
+            if hasattr(self, "background"):
+                dest = folder/"input"/"existing.dxf"
+                shutil.copyfile(self.background, dest)
+                if sha256(dest) != self.tracked[self.background]:
+                    raise ValueError("원본 현황 DXF를 다시 확인하세요.")
+            if self.site:
+                from .site_profile import export as export_profile
+                export_profile(folder/"output", data, self.terrain)
             # 파일 재계산과 화면 수량이 어긋나는 판을 남기지 않는다.
             keys = ("station_m", "face", "block_id", "length_m", "cut_m2", "fill_m2", "cut_m3", "fill_m3", "issue")
             totals = result if self.site else (result["summaries"] or [{}])[0]
@@ -237,6 +245,13 @@ class Document:
             changes = list(differences(self.baseline, expected))
             if changes:
                 write_csv(folder / "changes.csv", tuple(changes[0]), changes)
+            if work_start:
+                from time import perf_counter
+                from .design_audit_io import _csv_report
+                a, b = work_start
+                times = {"설계명": data["name"], "입력과 첫 계산(초)": round(b-a, 1),
+                         "편집과 출력(초)": round(perf_counter()-b, 1), "변경 사유와 막힌 점": note}
+                _csv_report(folder/"output"/"work_time.csv", list(times), [times])
             save_history(folder, self, state, report, limits)
             _verify_inputs(self.tracked)
             return report

@@ -141,6 +141,8 @@ class DesignEditor(QDialog):
         caption.addWidget(self.station, 1)
         self.prev = button("", "chevron-left", lambda: self.select(self.index-1), "tool", "이전 횡단")
         self.next = button("", "chevron-right", lambda: self.select(self.index+1), "tool", "다음 횡단")
+        self.profile_button = button("블록 종단", "chart-line", self.show_profile)
+        caption.addWidget(self.profile_button)
         self.section_button = button("단면 편집", "pencil-outline", self.edit_section,
                                      tooltip="선택한 측점의 한 단면만 편집합니다.")
         caption.addWidget(self.section_button)
@@ -183,6 +185,8 @@ class DesignEditor(QDialog):
         self.note.setFixedWidth(202)
         self.note.textChanged.connect(self._actions)
         footer.addWidget(self.note)
+        self.drawing = button("DXF 열기", "vector-polyline", self.open_drawing)
+        footer.addWidget(self.drawing)
         footer.addWidget(self.explore)
         self.recover = button("자동 사본", "history", self._restore_copy)
         footer.addWidget(self.recover)
@@ -219,6 +223,9 @@ class DesignEditor(QDialog):
         self.recover.setEnabled(available and not self.job and not self.timer.isActive() and not self.invalid)
         self.explore.setEnabled(bool(self.saved_folder) and not self.loading)
         self.note.setEnabled(available)
+        self.profile_button.setVisible(bool(self.doc and self.doc.site))
+        self.profile_button.setEnabled(bool(ready and not self.job and self.index >= 0 and self.model.rows))
+        self.drawing.setEnabled(bool(ready and not self.job and self.saved_folder and not self._unsaved()))
         self.section_button.setVisible(bool(self.doc and not self.doc.site))
         self.section_button.setEnabled(bool(ready and not self.job and self.model.rows))
         self.warning_button.setEnabled(ready and not self.job)
@@ -304,6 +311,23 @@ class DesignEditor(QDialog):
         except (OSError, KeyError):
             self._message("저장한 엑셀 또는 파일 지문을 확인할 수 없습니다.", True)
 
+    def show_profile(self):
+        from .site_profile import show
+        self._commit_focus()
+        if self.profile_button.isEnabled():
+            try:
+                show(self)
+            except (ValueError, OSError) as exc:
+                self._message(str(exc), True)
+
+    def open_drawing(self):
+        self._commit_focus()
+        if not self.drawing.isEnabled():
+            return
+        path = self.saved_folder/"output"/("site.dxf" if self.doc.site else "road.dxf")
+        if not path.is_file() or not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
+            self._message("DXF 파일과 CAD 연결 프로그램을 확인하세요.", True)
+
     def review_geometry(self):
         from .design_review_dialog import ReviewDialog
         self._commit_focus()
@@ -356,6 +380,8 @@ class DesignEditor(QDialog):
             self._start("open", lambda job: Document(path))
 
     def _mount(self, document, restored=None):
+        self.quick_start = self.quick_output = None
+        self.note.setPlaceholderText("변경 사유 (선택)")
         if document.site:
             from .design_site_widgets import SiteForms, SiteViews
 
@@ -706,7 +732,7 @@ class DesignEditor(QDialog):
         if not self.save.isEnabled():
             self._message("입력값을 확인한 후 계산이 끝나면 다시 저장하세요.", True)
             return
-        folder = QFileDialog.getExistingDirectory(self, "새 판을 저장할 상위 폴더")
+        folder = self.quick_output or QFileDialog.getExistingDirectory(self, "새 판을 저장할 상위 폴더")
         if folder:
             self.save_to(Path(folder))
 
@@ -717,7 +743,8 @@ class DesignEditor(QDialog):
         state = self.state
         self._message("입력 사본을 다시 계산해 화면과 대조하고 있습니다.")
         limits, note = self.limits, self.note.text()
-        self._start("save", lambda job: self._with_copy(job, state, parent, limits=limits, note=note))
+        self._start("save", lambda job: self._with_copy(job, state, parent, limits=limits, note=note,
+                                                       work_start=self.quick_start))
 
     def browse(self):
         if self.saved_folder and (not self.saved_folder.is_dir()

@@ -41,6 +41,36 @@ def civil_smoke(repo):
     print("합성 도로 6개 작업과 도면 PDF, 토공량 XLSX 검증 성공")
 
 
+def start_smoke(app, window):
+    """빠른 시작 화면에서 실제 파일을 읽고 새 판으로 저장한 후 다른 한글 경로에서 연다."""
+    from shutil import copytree
+    from time import monotonic, sleep
+    from kpg.design_start_dialog import StartDialog
+    from kpg.design_history import open_folder
+    from kpg.design_start import create
+    if not window.home_design.isEnabled():
+        raise RuntimeError("직원용 설계 시작 버튼 확인 실패")
+    ui = StartDialog(window)
+    ui.show()
+    ui.sample.click()
+    end = monotonic()+60
+    while ui.job and monotonic() < end:
+        app.processEvents()
+        sleep(.01)
+    if ui.job or not ui.chosen or ui.grab().isNull():
+        raise RuntimeError("합성 단지 열기 실패 "+ui.status.text())
+    doc = create(Path.cwd()/"직원 연습", ui.base, ui.surface, ui.config())
+    folder, result = doc.save(doc.initial, doc.source.parent)
+    moved = copytree(folder, Path.cwd()/"인계 사본")
+    if (open_folder(moved)[2]["cut_m3"] != 1200 or not result["ledger"]["path"]
+            or not all((moved/"output"/f).is_file() for f in
+                       ("site.dxf", "site_profile.dxf", "site_profile.png", "ledger.xlsx"))):
+        raise RuntimeError("단지 종횡단·토적표 인계 실패")
+    ui.close()
+    ui.example_root.cleanup()
+    print("53차 단지 시작 화면, 절토 1200 m3, 종횡단과 엑셀 저장 및 한글 경로 이동 확인", flush=True)
+
+
 def smoke():
     if rasterio.crs.CRS.from_epsg(5187).to_epsg() != 5187 or not laspy.LazBackend.detect_available():
         raise RuntimeError("좌표계 또는 LAZ 처리 구성 확인 실패")
@@ -51,6 +81,7 @@ def smoke():
     app.processEvents()
     if not window.isVisible() or window.grab().isNull():
         raise RuntimeError("KPG 데스크톱 표시 실패")
+    start_smoke(app, window)
     window.close()
     app.processEvents()
     demo = Path(__file__).resolve().parents[2] / "examples/quality_demo.py"

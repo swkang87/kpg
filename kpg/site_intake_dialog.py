@@ -53,6 +53,19 @@ def _rows(table, columns):
             yield row
 
 
+def _row_key(r):
+    return r["alignment_id"], r["station_m"], r["face"], r["item"]
+
+
+def matching_rows(rows):
+    """동일 블록, 측점, 전후, 공종이 하나로 정해질 때만 후보를 표시한다."""
+    found = {}
+    for row in rows:
+        key = _row_key(row)
+        found[key] = None if key in found else (row["source_cell"], row["volume_m3"])
+    return found
+
+
 class SiteIntakeDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -119,7 +132,17 @@ class SiteIntakeDialog(QDialog):
         self.proof = _editor(layout, PROOF, "저장값이 다르면 제출 근거 파일과 해당 셀의 반영값을 함께 지정하세요.")
         body = QVBoxLayout(page)
         self.summary = label("", "reading")
-        body.addWidget(self.summary)
+        controls = QHBoxLayout()
+        controls.addWidget(self.summary, 1)
+        self.prior_button = button("이전 판 비교", "folder-outline", self.prior_folder)
+        self.big_volume = button("최대 물량차", None, lambda: self.jump("delta_m3"))
+        self.big_height = button("최대 표고차", None, lambda: self.jump("dz"))
+        for item in (self.prior_button, self.big_volume, self.big_height):
+            controls.addWidget(item)
+        body.addLayout(controls)
+        self.prior_text = label("", "accent")
+        self.prior_text.setWordWrap(True)
+        body.addWidget(self.prior_text)
         self.table = _table(self, 5)
         body.addWidget(self.table, 2)
         self.detail = label("", "title")
@@ -246,14 +269,43 @@ class SiteIntakeDialog(QDialog):
             self.status.setText("검토 보류   /   "+str(exc))
         job.deleteLater()
 
+    def prior_folder(self):
+        folder = QFileDialog.getExistingDirectory(self, "이전 원표 검토 결과 폴더")
+        if not folder:
+            return
+        try:
+            from .evidence import read_record
+            data = read_record(Path(folder)/"intake.json", 192*1024**2)
+            if data["format"] != "KPG-site-intake/1":
+                raise ValueError("단지 원표 검토 폴더를 선택하세요.")
+            self.previous = matching_rows(data["rows"])
+            self.select(self.table.currentIndex())
+        except (OSError, TypeError, KeyError, ValueError) as exc:
+            self.previous = None
+            self.prior_text.setText("이전 판을 확인하세요. "+str(exc))
+
+    def jump(self, key):
+        items = [(abs(r[key]), i) for i, r in enumerate(self.table.model().rows) if r.get(key) is not None]
+        if items:
+            _, i = max(items, key=lambda pair: pair[0])
+            self.table.selectRow(i)
+            self.table.scrollTo(self.table.model().index(i, 0))
+
     def load(self, report):
+        self.previous = None
+        self.prior_text.clear()
         self.sections = {(s["line"], s["station_m"], s["face"]): s for s in report["sections"]}
         rows = []
         for r in report["rows"]:
-            rows.append(dict(r, saved=r["fields"]["volume"]["saved"],
+            section = self.sections.get(_row_key(r)[:3], {})
+            peak = max((section[k]["max_abs_dz_m"] for k in ("ground", "design", "stripped")
+                        if "max_abs_dz_m" in section.get(k, {})), default=None)
+            rows.append(dict(r, dz=peak, saved=r["fields"]["volume"]["saved"],
                              recalculated=r["fields"]["volume"]["recalculated"],
                              work={"cut": "절토", "fill": "성토"}[r["item"]], issue=" / ".join(r["holds"])))
         held = [i for i, r in enumerate(rows) if r["issue"]]
+        self.big_volume.setEnabled(any(r.get("delta_m3") is not None for r in rows))
+        self.big_height.setEnabled(any(r["dz"] is not None for r in rows))
         self.badge.setText(("합성 자료    /    " if report["spec"].get("synthetic") else "")+"현장 승인 전")
         self.summary.setText(f'단면 {len(self.sections)}개    ·    공종별 {len(rows)}행    ·    보류 {len(held)}행'
                              +"     /     "+(" · ".join(report["settings"]["notes"]) or "계산 설정 확인"))
@@ -264,7 +316,7 @@ class SiteIntakeDialog(QDialog):
             r["reason"] = "제출 근거 확인" if any(v["holds"] for v in r["fields"].values()) else r["issue"]
         self.table.model().reset(dict(alignment_id="블록", work="공종", station_m="측점 m", face="전후",
                  source_cell="원표 근거", area_m2="면적 ㎡", length_m="거리 m", saved="저장 ㎥",
-                 recalculated="재계산 ㎥", kpg_m3="KPG ㎥", delta_m3="차이 ㎥", reason="확인 사항"), rows)
+                 recalculated="재계산 ㎥", kpg_m3="KPG ㎥", delta_m3="차이 ㎥", dz="표고차 m", reason="확인 사항"), rows)
         self.table.selectRow(held[0] if held else next((i for i, r in enumerate(rows) if r["length_m"]), 0))
 
     def select(self, index):
@@ -276,6 +328,14 @@ class SiteIntakeDialog(QDialog):
         def show(v):
             return "공란" if v is None else f"{v:g}" if type(v) in (int, float) else str(v)
 
+        if self.previous is not None:
+            prior = self.previous.get(_row_key(row))
+            def amount(v):
+                return f"{v:g} ㎥" if v is not None else "공란"
+            self.prior_text.setText(
+                f'이전 판 후보   {prior[0]}   {amount(prior[1])}     /     현재   {row["source_cell"]}   '
+                f'{amount(row["volume_m3"])}     ·    값은 자동 반영되지 않습니다.'
+                if prior else "같은 블록·측점·전후·공종의 단일 후보가 없습니다.")
         self.detail.setText(f'{field["cell"]}    /    {field["basis"] if not field["holds"] else "제출 근거 확인 필요"}'
                             +f'    ·    저장 {show(field["saved"])}    ·    재계산 {show(field["recalculated"])}')
         self.formula.setText("원수식    "+(field["formula"] or "직접 기입")+"     /     "+

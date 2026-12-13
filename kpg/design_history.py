@@ -233,6 +233,9 @@ def _restore(path):
     saved = _inputs(root, record, report)
     inputs = root/"input"
     doc = Document(inputs/"initial.json")
+    if "input/existing.dxf" in record["files"]:
+        doc.background = inputs/"existing.dxf"
+        doc.tracked[doc.background] = record["files"]["input/existing.dxf"]
     state = State({k: v for k, v in saved.items() if k not in _REPLACED})
     state.project.update(record["editing"])
     for key in doc.files:
@@ -255,6 +258,20 @@ def _restore(path):
     doc.tracked[root/"changes.json"] = record["files"]["changes.json"]
     doc.history_entries = record["entries"]
     return doc, state, preview, limits, report
+
+
+def open_folder(folder):
+    """직원이 옮긴 저장판의 상대 파일 목록을 확인하고 기존 지문 대조와 재계산을 호출한다."""
+    root = Path(folder).absolute()
+    path = root/"history.json"
+    if not path.is_file():
+        raise ValueError("새 판 저장으로 만든 design-edit 폴더를 선택하세요.")
+    expected = set(_history(path)["files"]) | {"history.json"}
+    found = {f.relative_to(root).as_posix() for f in root.rglob("*") if f.is_symlink() or not f.is_dir()}
+    for names, label in ((expected-found, "누락"), (found-expected, "목록 외 파일")):
+        if names:
+            raise ValueError(f"인계 폴더 {label}   {min(names)}  /  총 {len(names)}건")
+    return restore_history(path)
 
 
 def restore_history(path: Path):
