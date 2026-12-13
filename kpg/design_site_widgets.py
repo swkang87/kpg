@@ -382,6 +382,7 @@ class SiteForms(QWidget):
 _COLORS = ("#5ee0c4", "#91b7ff", "#e9bc77", "#cc9eff", "#f38498")
 _MUTED, _WHITE, _GRID = "#9db3c2", "#e6eff5", "#2b3e4c"
 _CUT, _FILL = "#fda572", "#72b8ff"
+_GROUND, _OLD_GROUND, _OLD_DESIGN = "#63dcc0", "#efb363", "#ed9deb"
 _CENTER = Qt.AlignmentFlag.AlignCenter
 _LEFT = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
 _RIGHT = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
@@ -414,7 +415,24 @@ class SiteViews(QWidget):
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setMinimumSize(410, 360)
+        self.setAccessibleName("단지 평면·횡단 연동 검토")
+        self._comparison = None
+        self.overlay_mode = QComboBox(self)
+        self.overlay_mode.setAccessibleName("단지 횡단 중첩 기준")
+        self.overlay_mode.setStyleSheet("padding: 3px 5px; font-size: 12px;")
+        self.overlay_mode.addItem("중첩 끄기", "")
+        self.overlay_mode.addItem("편집 전 비교", "before")
+        self.overlay_mode.currentIndexChanged.connect(lambda: self.select(self._index))
+        self.overlay_mode.hide()
         self.clear()
+
+    def set_comparison(self, baseline: dict, project: dict):
+        from .design_overlay import SiteComparison
+
+        self._comparison = SiteComparison(baseline, project)
+        self.overlay_mode.setCurrentIndex(1)
+        self.overlay_mode.show()
+        self.select(self._index)
 
     def clear(self):
         self._project = None
@@ -423,6 +441,9 @@ class SiteViews(QWidget):
         self._drag = None
         self._vertices = []
         self._lines = []
+        self._overlay, self._previous = {}, None
+        self.overlay_mode.setEnabled(False)
+        self.setToolTip("")
         self.unsetCursor()
         self.update()
 
@@ -434,7 +455,37 @@ class SiteViews(QWidget):
 
     def select(self, index):
         self._index = index if 0 <= index < len(self._rows) else -1
+        self.overlay_mode.setEnabled(self._index >= 0)
+        self._overlay, self._previous = {}, None
+        self.setToolTip("")
+        if self._index >= 0 and self.overlay_mode.currentData() and self._comparison:
+            row = self._rows[self._index]
+            self._overlay, self._previous = self._comparison.at(row, self._project)
+            self.setToolTip(self._details(row))
         self.update()
+
+    def _details(self, row):
+        from .design_overlay import comparison_summary, signed_value
+
+        if not self._previous:
+            return "중첩 보류 · "+self._overlay["status"]
+        lines = list(comparison_summary(self._overlay, site=True))
+        lines.append("위 면적은 네 선이 모두 겹치는 범위에서 비교합니다.")
+        for key, label in (("cut_m2", "절토"), ("fill_m2", "성토")):
+            delta = signed_value(self._overlay["full_delta_"+key], 3)
+            lines.append(f"전폭 {label}  {self._previous[key]:.3f} → {row[key]:.3f} ({delta}) ㎡")
+        for data, label in ((self._previous, "편집 전"), (row, "현재")):
+            points = data["design"]
+            lines.append(f"{label} 계획선  {points[0][0]:+.3f} ~ {points[-1][0]:+.3f} m")
+        return "\n".join(lines)
+
+    def _split(self):
+        split = int(self.height()*.59)
+        return min(split, self.height()-205) if self._overlay else split
+
+    def resizeEvent(self, event):
+        self.overlay_mode.setGeometry(self.width()-137, 3, 129, 28)
+        super().resizeEvent(event)
 
     def paintEvent(self, event):
         p = QPainter(self)
@@ -444,7 +495,7 @@ class SiteViews(QWidget):
             if self._project is None:
                 _text(p, QRectF(self.rect()), "단지 설정을 확인하면 평면과 횡단이 표시됩니다.", alignment=_CENTER)
                 return
-            split = int(self.height()*.59)
+            split = self._split()
             row = self._rows[self._index] if self._index >= 0 else None
             self._plan(p, split, row)
             p.fillRect(0, split, self.width(), 5, QColor("#263640"))
@@ -468,7 +519,9 @@ class SiteViews(QWidget):
 
         width = self.width()
         _text(p, QRectF(14, 5, 95, 24), "단지 평면", _WHITE, size=14, bold=True)
-        _text(p, QRectF(110, 5, width-124, 24), "측선 선택   ·   꼭짓점 드래그   ·   Esc 취소", alignment=_RIGHT)
+        space = width-124-(138 if self._comparison else 0)
+        hint = "측선 선택   ·   꼭짓점 드래그" + ("   ·   Esc 취소" if space > 235 else "")
+        _text(p, QRectF(110, 5, space, 24), hint, alignment=_RIGHT)
         p.setPen(QPen(QColor("#1b2c36"), 1))
         for x in range(20, width, 32):
             p.drawLine(x, 35, x, bottom-27)
@@ -566,34 +619,75 @@ class SiteViews(QWidget):
             notice = f"{name}   {i+1}번   E {e:.3f}    N {n:.3f} m    ·    이동 중"
         _text(p, QRectF(14, bottom-25, edge-94, 20), notice, "#ffdc85" if self._drag else _MUTED)
 
+    def _section_header(self, p, top, row):
+        short = self.width() < 535
+        face = {"before": " 직전", "after": " 직후"}.get(row.get("face"), "")
+        title = f"{row['block_id']}  /  {row['station_m']:,.2f} m{face}"
+        if not short or not self._previous:
+            title = "횡단   "+title
+        legend = [(_GROUND, "지반", False), (_WHITE, "계획", False)]
+        if self._previous:
+            legend = [(_OLD_GROUND, "전 지반", True), (_GROUND, "현 지반", False),
+                      (_OLD_DESIGN, "전 계획", True), (_WHITE, "현 계획", False)]
+        step = 61 if short else 78
+        x = self.width()-len(legend)*step-5
+        _text(p, QRectF(14, top+5, x-20, 25), title, _WHITE, size=12 if short else 14, bold=True)
+        for color, text, dashed in legend:
+            pen = QPen(QColor(color), 2, Qt.PenStyle.DashLine if dashed else Qt.PenStyle.SolidLine)
+            p.setPen(pen)
+            p.drawLine(x, top+18, x+16, top+18)
+            _text(p, QRectF(x+20, top+6, step-21, 24), text, color, size=11 if short else 12)
+            x += step
+
+    def _footer(self, p, row):
+        width, bottom = self.width(), self.height()
+        if self._previous:
+            from .design_overlay import comparison_summary, signed_value
+
+            info = self._overlay
+            title, peaks, areas = comparison_summary(info, site=True, compact=width < 555)
+            p.fillRect(0, bottom-68, width, 68, QColor("#1b2e3a"))
+            _text(p, QRectF(12, bottom-68, width-24, 22), title, "#ffdc85", bold=True)
+            _text(p, QRectF(12, bottom-46, width-24, 22), "공통폭   "+areas, _WHITE, bold=True)
+            if width >= 550:
+                _text(p, QRectF(width-310, bottom-68, 298, 22), peaks, _WHITE, _RIGHT)
+            else:
+                dz = signed_value(info["design_peak_dz_m"], 3)
+                _text(p, QRectF(width-152, bottom-68, 140, 22), f"계획 최대차 {dz} m", _WHITE, _RIGHT, 11)
+            changes = ("전폭 증감   절토 "+signed_value(info["full_delta_cut_m2"], 3)+" ㎡    성토 "
+                       +signed_value(info["full_delta_fill_m2"], 3)+" ㎡")
+            _text(p, QRectF(12, bottom-24, width-145, 22), changes, size=11)
+            return 68
+        if self._overlay:
+            _text(p, QRectF(14, bottom-51, width-28, 22), "중첩 보류 · "+self._overlay["status"], "#ffb390")
+        if row.get("issue") and not self._overlay:
+            _text(p, QRectF(14, bottom-31, width-28, 24), row["issue"], "#ffb390")
+        elif not row.get("issue") and row.get("cut_m2") is not None and row.get("fill_m2") is not None:
+            for i, (key, color, title) in enumerate((("cut_m2", _CUT, "절토"), ("fill_m2", _FILL, "성토"))):
+                _text(p, QRectF(14+i*133, bottom-31, 130, 24),
+                      f"{title}  {row[key]:,.3f} ㎡", color, bold=True)
+        return 51 if self._overlay else 31
+
     def _section(self, p, top, row):
         width = self.width()
         if row is None:
             _text(p, QRectF(0, top, width, self.height()-top), "검토할 측선을 선택하세요.", alignment=_CENTER)
             return
-        face = {"single": "", "before": " 직전", "after": " 직후"}.get(row.get("face"), "")
-        title = f"횡단   {row['block_id']}   /   {row['station_m']:,.2f} m{face}"
-        _text(p, QRectF(14, top+5, width-210, 25), title, _WHITE, size=14, bold=True)
-        for x, color, text in ((width-172, "#63dcc0", "지반"), (width-89, _WHITE, "계획")):
-            p.setPen(QPen(QColor(color), 2))
-            p.drawLine(x, top+18, x+20, top+18)
-            _text(p, QRectF(x+27, top+6, 45, 24), text)
+        self._section_header(p, top, row)
+        footer = self._footer(p, row)
         ground = row["ground"] or []
         design = row["design"] or []
-        if row.get("issue"):
-            _text(p, QRectF(14, self.height()-31, width-28, 24), row["issue"], "#ffb390")
-        elif row.get("cut_m2") is not None and row.get("fill_m2") is not None:
-            for i, (key, color, title) in enumerate((("cut_m2", _CUT, "절토"), ("fill_m2", _FILL, "성토"))):
-                _text(p, QRectF(14+i*145, self.height()-31, 142, 24),
-                      f"{title}  {row[key]:,.3f} ㎡", color, bold=True)
         if not (ground or design):
             return
-        l, low, r, high = _bbox(ground+design)
+        points = ground+design
+        if self._previous:
+            points = points+self._previous["ground"]+self._previous["design"]
+        l, low, r, high = _bbox(points)
         if l >= r:
             _text(p, QRectF(0, top+32, width, self.height()-top-66),
                   f"경계 꼭짓점   ·   횡거리 {l:.3f} m   ·   폭 0 m", alignment=_CENTER)
             return
-        rect = QRectF(74, top+41, width-104, self.height()-top-105)
+        rect = QRectF(74, top+41, width-108, self.height()-top-71-footer)
         if rect.height() < 20:
             return
         pad = max(.1, (high-low)*.15)
@@ -603,6 +697,10 @@ class SiteViews(QWidget):
             return QPointF(rect.left()+(x-l)/(r-l)*rect.width(),
                            rect.bottom()-(z-low)/(high-low)*rect.height())
 
+        if self._previous:
+            left = pixel(self._overlay["area_left_m"], high)
+            right = pixel(self._overlay["area_right_m"], low)
+            p.fillRect(QRectF(left, right), QColor(63, 200, 174, 28))
         for i in range(5):
             x = l+(r-l)*i/4
             z = low+(high-low)*i/4
@@ -610,7 +708,8 @@ class SiteViews(QWidget):
             p.setPen(QPen(QColor(_GRID), 1))
             p.drawLine(QPointF(pos.x(), rect.top()), QPointF(pos.x(), rect.bottom()))
             p.drawLine(QPointF(rect.left(), pos.y()), QPointF(rect.right(), pos.y()))
-            _text(p, QRectF(1, pos.y()-9, 65, 18), f"{z:.2f}", alignment=_RIGHT, size=11)
+            if rect.height() >= 76 or not i % 2:
+                _text(p, QRectF(1, pos.y()-9, 65, 18), f"{z:.2f}", alignment=_RIGHT, size=11)
             _text(p, QRectF(pos.x()-31, rect.bottom()+4, 62, 18), f"{x:.2f}", alignment=_CENTER, size=11)
         if l < 0 < r:
             p.setPen(QPen(QColor("#728b9b"), 1, Qt.PenStyle.DashLine))
@@ -627,14 +726,23 @@ class SiteViews(QWidget):
             g, d = area(ground), area(design)
             p.fillPath(g.subtracted(d), QColor("#805544"))
             p.fillPath(d.subtracted(g), QColor("#31577c"))
-        for points, color in ((ground, "#63dcc0"), (design, _WHITE)):
+        if self._previous:
+            for key, color in (("ground", _OLD_GROUND), ("design", _OLD_DESIGN)):
+                p.setPen(QPen(QColor(color), 4, Qt.PenStyle.DashLine))
+                p.drawPolyline(QPolygonF([pixel(*v) for v in self._previous[key]]))
+        for points, color in ((ground, _GROUND), (design, _WHITE)):
             if points:
                 p.setPen(QPen(QColor(color), 2))
                 p.drawPolyline(QPolygonF([pixel(*v) for v in points]))
+        if self._previous:
+            from .design_views import draw_peak_markers
+
+            draw_peak_markers(p, pixel, self._overlay)
         if not row.get("issue"):
             ratio = rect.height()/(high-low)*(r-l)/rect.width()
-            _text(p, QRectF(305, self.height()-31, width-319, 24),
-                  f"횡거리·표고 (m)   높이 {ratio:.2f}배", alignment=_RIGHT, size=11)
+            units = "횡거리·표고 (m)   " if width >= 500 else "m   "
+            _text(p, QRectF(282, self.height()-(25 if self._previous else 31), width-294, 24),
+                  f"{units}높이 {ratio:.2f}배", alignment=_RIGHT, size=11)
 
     def _hit(self, position):
         return min((v for v in self._vertices if (v[2]-position).manhattanLength() < 11),
@@ -683,7 +791,7 @@ class SiteViews(QWidget):
             self._cancel()
             if delta.manhattanLength() < 2:
                 self._pick(event.position())
-            elif self.rect().contains(event.position().toPoint()) and event.position().y() < self.height()*.59:
+            elif self.rect().contains(event.position().toPoint()) and event.position().y() < self._split():
                 self.vertexMoved.emit(name, i, e, n)
 
     def _cancel(self):

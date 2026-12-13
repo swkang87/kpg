@@ -6,10 +6,12 @@ from time import perf_counter
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QTimer, Qt, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QDialog, QFileDialog, QHeaderView, QHBoxLayout,
-                               QInputDialog, QMessageBox, QPushButton, QSplitter, QTableView, QVBoxLayout, QWidget)
+                               QInputDialog, QLineEdit, QMessageBox, QPushButton, QSplitter, QTableView, QVBoxLayout, QWidget)
 
 from .design_backup import Backups
 from .design_document import Document, State, rows_of
+from .design_section import with_edit
+from .report import sha256
 from .design_road_dialog import _example
 from .desktop_widgets import button, label, panel
 
@@ -22,8 +24,12 @@ class Quantities(QAbstractTableModel):
     def __init__(self, parent):
         super().__init__(parent)
         self.rows = []
+        self.alerts = {}
 
-    def update_rows(self, rows):
+    def update_rows(self, rows, warnings=()):
+        self.alerts = {}
+        for entry in warnings:
+            self.alerts.setdefault(entry["index"], []).append(entry["message"])
         self.beginResetModel()
         self.rows = rows
         self.endResetModel()
@@ -43,11 +49,17 @@ class Quantities(QAbstractTableModel):
             return None
         row = self.rows[index.row()]
         col = index.column()
+        messages = self.alerts.get(index.row())
+        gap = col in (3, 4) and row.get("length_m") is not None and row[self.fields[col-1]] is None
         if role == Qt.ToolTipRole:
+            if gap and not row["issue"]:
+                return "구간 미산정 · 직전 단면과 현재 단면의 수량을 확인하세요."
+            if messages:
+                return "\n".join(messages)
             return row["issue"] or f'{row.get("block_id", row.get("template", ""))}   {row["station_m"]} m'
         if role == Qt.TextAlignmentRole:
             return Qt.AlignVCenter | (Qt.AlignRight if col else Qt.AlignLeft)
-        if role == Qt.ForegroundRole and row["issue"]:
+        if role == Qt.ForegroundRole and (gap or row["issue"] or messages):
             return QColor("#ffbf77")
         if role == Qt.DisplayRole:
             if not col:
@@ -55,7 +67,7 @@ class Quantities(QAbstractTableModel):
                 return (row.get("block_id", "") + f' {row["station_m"]:.3f}'.rstrip("0").rstrip(".")+face).strip()
             value = row[self.fields[col-1]]
             if value is None:
-                return "미산정" if row["issue"] else ""
+                return "미산정" if gap or row["issue"] else ""
             return f"{value:,.2f}"
 
 
@@ -71,7 +83,9 @@ class DesignEditor(QDialog):
         size = self.screen().availableGeometry()
         self.resize(min(size.width()-24, 1320), min(size.height()-64, 894))
         self.doc = self.form = self.views = self.job = self.saved_folder = None
-        self.record = self.selected_key = None
+        self.record = self.selected_key = self.saved_report = None
+        self.limits = self.saved_limits = {}
+        self.warnings = []
         self.version = self.cursor = self.index = 0
         self.loading = self.invalid = self.pending = self.syncing = False
         self.history = []
@@ -90,11 +104,14 @@ class DesignEditor(QDialog):
         self.site_demo = button("단지 예제", "", lambda: self.load(_example().with_name("site.json")))
         self.back = button("실행 취소", "undo", self.undo, tooltip="Ctrl+Z")
         self.forward = button("다시 실행", "redo", self.redo, tooltip="Ctrl+Y")
+        self.history_button = button("판 이력", "history", self.show_history)
+        self.ledger_button = button("엑셀 열기", "table-large", self.open_ledger,
+                                    tooltip="현재 판으로 저장된 관보 표준 토적표")
         self.explore = button("저장 폴더", "folder-outline", self.browse)
         self.save = button("새 판 저장", "content-save-outline", self.save_as, "primary",
-                           "Ctrl+S   입력 사본과 계산 결과를 새 폴더에 저장")
-        self.switchers = (self.open, self.demo, self.site_demo)
-        for widget in (*self.switchers, self.back, self.forward, self.explore, self.save):
+                           "Ctrl+S   설계, 변경 이력과 표준 토적표를 새 폴더에 저장")
+        self.switchers = (self.open, self.demo, self.site_demo, self.history_button)
+        for widget in (*self.switchers, self.back, self.forward, self.ledger_button, self.save):
             bar.addWidget(widget)
         layout.addLayout(bar)
 
@@ -109,6 +126,8 @@ class DesignEditor(QDialog):
         top.addStretch()
         top.addWidget(self.timing)
         self.review_button = button("기준 검토", "clipboard-check-outline", self.review_geometry)
+        self.warning_button = button("수량 검토", "alert-circle-outline", self.review_quantities)
+        top.addWidget(self.warning_button)
         top.addWidget(self.review_button)
         layout.addWidget(summary)
 
@@ -122,6 +141,9 @@ class DesignEditor(QDialog):
         caption.addWidget(self.station, 1)
         self.prev = button("", "chevron-left", lambda: self.select(self.index-1), "tool", "이전 횡단")
         self.next = button("", "chevron-right", lambda: self.select(self.index+1), "tool", "다음 횡단")
+        self.section_button = button("단면 편집", "pencil-outline", self.edit_section,
+                                     tooltip="선택한 측점의 한 단면만 편집합니다.")
+        caption.addWidget(self.section_button)
         caption.addWidget(self.prev)
         caption.addWidget(self.next)
         body.addLayout(caption)
@@ -153,6 +175,15 @@ class DesignEditor(QDialog):
         self.notice.setTextInteractionFlags(Qt.TextSelectableByMouse)
         footer = QHBoxLayout()
         footer.addWidget(self.notice, 1)
+        self.note = QLineEdit()
+        self.note.setObjectName("fieldValue")
+        self.note.setPlaceholderText("변경 사유 (선택)")
+        self.note.setAccessibleName("변경 사유")
+        self.note.setMaxLength(240)
+        self.note.setFixedWidth(202)
+        self.note.textChanged.connect(self._actions)
+        footer.addWidget(self.note)
+        footer.addWidget(self.explore)
         self.recover = button("자동 사본", "history", self._restore_copy)
         footer.addWidget(self.recover)
         layout.addLayout(footer)
@@ -186,7 +217,14 @@ class DesignEditor(QDialog):
         self.forward.setEnabled(available and not self.invalid and self.cursor+1 < len(self.history))
         self.save.setEnabled(ready and not self.job and not self.invalid)
         self.recover.setEnabled(available and not self.job and not self.timer.isActive() and not self.invalid)
-        self.explore.setEnabled(bool(self.saved_folder))
+        self.explore.setEnabled(bool(self.saved_folder) and not self.loading)
+        self.note.setEnabled(available)
+        self.section_button.setVisible(bool(self.doc and not self.doc.site))
+        self.section_button.setEnabled(bool(ready and not self.job and self.model.rows))
+        self.warning_button.setEnabled(ready and not self.job)
+        self.ledger_button.setEnabled(bool(ready and not self.job and self.saved_report
+                                           and self.saved_report["ledger"]["path"]
+                                           and not self._unsaved()))
         self.split.setEnabled(not self.loading)
         self.table.setEnabled(ready)
         self.review_button.setVisible(self.doc is not None and not self.doc.site)
@@ -199,6 +237,72 @@ class DesignEditor(QDialog):
     @property
     def state(self):
         return self.history[self.cursor]
+
+    def _unsaved(self):
+        return self.invalid or self.state != self.saved or self.limits != self.saved_limits or bool(self.note.text().strip())
+
+    def edit_section(self):
+        from .design_edit_dialogs import SectionDialog
+        self._commit_focus()
+        if not self.section_button.isEnabled() or self.doc.site:
+            return
+        dialog = SectionDialog(self)
+        try:
+            if dialog.exec() == QDialog.Accepted:
+                self._change(dialog.updated)
+        finally:
+            dialog.deleteLater()
+
+    def _alerts(self, record):
+        self.warnings = self.doc.warnings(self.state, record, self.limits)
+        n = len(self.warnings)
+        self.warning_button.setText(f"수량 검토 · {n:,}건" if n else "수량 검토")
+        self.warning_button.setStyleSheet("color:#ffbf70" if n else "")
+        self.warning_button.setToolTip("경고값 설정과 단면별 검토 사유 확인")
+        self.model.update_rows(rows_of(record), self.warnings)
+
+    def review_quantities(self):
+        from .design_edit_dialogs import QuantityDialog
+        self._commit_focus()
+        if not self.warning_button.isEnabled():
+            return
+        dialog = QuantityDialog(self)
+        try:
+            if dialog.exec() == QDialog.Accepted:
+                self.limits = dialog.limits
+                self._alerts(self.record)
+                self.select(self.index if dialog.choice is None else dialog.choice)
+                self._message(f"수량 검토 {len(self.warnings)}건. 새 판을 저장하면 경고 조건과 사유를 함께 기록합니다.",
+                              bool(self.warnings))
+        finally:
+            dialog.deleteLater()
+
+    def show_history(self):
+        from .design_edit_dialogs import HistoryDialog
+        self._commit_focus()
+        if not self.history_button.isEnabled():
+            return
+        dialog = HistoryDialog(self)
+        try:
+            if dialog.exec() == QDialog.Accepted:
+                self.load(dialog.path)
+        finally:
+            dialog.deleteLater()
+
+    def open_ledger(self):
+        self._commit_focus()
+        if not self.ledger_button.isEnabled():
+            return
+        path = self.saved_folder / "output" / "ledger.xlsx"
+        try:
+            digest = self.saved_report["ledger"]["files"]["ledger.xlsx"]
+            if path.is_symlink() or path.parent.is_symlink() or sha256(path) != digest:
+                self._message("저장한 엑셀이 변경되었습니다. 저장 폴더를 확인하세요.", True)
+                return
+            if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
+                self._message("엑셀 연결 프로그램을 확인하세요.", True)
+        except (OSError, KeyError):
+            self._message("저장한 엑셀 또는 파일 지문을 확인할 수 없습니다.", True)
 
     def review_geometry(self):
         from .design_review_dialog import ReviewDialog
@@ -219,14 +323,14 @@ class DesignEditor(QDialog):
 
     def _discard(self):
         self._commit_focus()
-        if self.doc is None or not self.invalid and self.state == self.saved:
+        if self.doc is None or not self._unsaved():
             return True
         return QMessageBox.question(self, "저장하지 않은 변경",
                                     "현재 창에서 저장하지 않은 변경을 버리시겠습니까? 이미 만든 자동 사본은 유지됩니다.",
                                     QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes
 
     def choose(self):
-        path = QFileDialog.getOpenFileName(self, "도로 또는 단지 설계", "", "설계 입력 (*.json)")[0]
+        path = QFileDialog.getOpenFileName(self, "설계 입력 또는 저장한 판", "", "설계 입력 및 이력 (*.json)")[0]
         if path:
             self.load(path)
 
@@ -244,13 +348,19 @@ class DesignEditor(QDialog):
         self.timer.stop()
         self.loading = True
         self._message("지형과 설계 조건을 확인하고 있습니다.")
-        self._start("open", lambda job: Document(path))
+        path = Path(path)
+        if path.name == "history.json":
+            from .design_history import restore_history
+            self._start("history", lambda job: (path.absolute().parent, restore_history(path)))
+        else:
+            self._start("open", lambda job: Document(path))
 
-    def _mount(self, document):
+    def _mount(self, document, restored=None):
         if document.site:
             from .design_site_widgets import SiteForms, SiteViews
 
             form, views = SiteForms(), SiteViews()
+            views.set_comparison(document.baseline, document.initial.project)
             form.blockSelected.connect(self._block)
             views.vertexMoved.connect(self._vertex)
         else:
@@ -271,7 +381,15 @@ class DesignEditor(QDialog):
         self.split.setSizes([467, 803])
         self.history = [document.initial]
         self.cursor, self.invalid = 0, False
-        self.saved = document.initial
+        self.saved_folder = self.saved_report = None
+        self.limits = self.saved_limits = {}
+        record = document.baseline
+        if restored:
+            self.saved_folder, (_, state, record, limits, self.saved_report) = restored
+            self.limits = self.saved_limits = limits
+            self._remember(state)
+        self.saved = self.state
+        self.note.clear()
         self.name.setText(document.initial.project["name"][:24])
         self.name.setToolTip(str(document.source))
         self.name.setMinimumWidth(0)
@@ -279,8 +397,10 @@ class DesignEditor(QDialog):
         form.edited.connect(self._edited)
         views.stationSelected.connect(self.select)
         self.selected_key = None
-        self.saved_folder = None
-        self._display(document.baseline, follow=True)
+        self._display(record, follow=True)
+        if restored:
+            self._message(f"저장한 판 {self.saved_report['revision']} 복원 완료. 원본과 현재 수량을 다시 계산했습니다.",
+                          not record["quantity_complete"])
         self.copies = Backups(document)
         self._copy_status()
 
@@ -293,6 +413,9 @@ class DesignEditor(QDialog):
 
     def _clear(self):
         self.record = None
+        self.warnings = []
+        self.warning_button.setText("수량 검토")
+        self.warning_button.setStyleSheet("")
         self.scope.setText("편집 중")
         self.station.clear()
         for item in (self.cut, self.fill, self.timing, self.delta):
@@ -361,7 +484,7 @@ class DesignEditor(QDialog):
         self.started = perf_counter()
         self._start("preview", lambda job: self._with_copy(job, state))
 
-    def _with_copy(self, job, state, parent=None):
+    def _with_copy(self, job, state, parent=None, **options):
         """작업 스레드에서 계산 성공 직후와 새 판 저장 직전에 사본을 확보한다."""
         record = self.doc.preview(state) if parent is None else None
         if state != self.saved:
@@ -370,7 +493,7 @@ class DesignEditor(QDialog):
                 job.copy_error = ""
             except (OSError, ValueError, TypeError, RuntimeError, OverflowError) as exc:
                 job.copy_error = str(exc) or "사본을 기록하지 못했습니다."
-        return record if parent is None else self.doc.save(state, parent)
+        return record if parent is None else self.doc.save(state, parent, **options)
 
     def _copy_status(self, error=""):
         try:
@@ -435,6 +558,8 @@ class DesignEditor(QDialog):
                 self._message(str(job.error), True)
             elif kind == "open":
                 self._mount(job.result)
+            elif kind == "history":
+                self._mount(job.result[1][0], job.result)
             elif kind == "restore":
                 state, record = job.result
                 self._remember(state)
@@ -447,7 +572,13 @@ class DesignEditor(QDialog):
             else:
                 self.saved_folder, report = job.result
                 self.saved = self.state
-                self._message(f"저장 완료  {self.saved_folder}")
+                self.saved_limits = self.limits
+                self.saved_report = report
+                self.note.clear()
+                result = report["ledger"]
+                info = result.get("reason") or f"표준 토적표 생성 · 검토 사항 {result['issue_count']}건"
+                self._message(f"새 판 저장 완료   {info}", result["status"] == "review")
+                self._copy_status(self.copy_error)
         if self.pending and not self.timer.isActive():
             self._calculate()
         self._actions()
@@ -455,7 +586,7 @@ class DesignEditor(QDialog):
     def _display(self, record, *, follow):
         rows = rows_of(record)
         self.record = record
-        self.model.update_rows(rows)
+        self._alerts(record)
         name = f"단지  {len(record['summaries'])}블록" if self.doc.site else "도로"
         self.scope.setText(f"{name}   ·   {len(rows):,}단면")
         self.cut.setText("절토  "+_amount(record["cut_m3"]))
@@ -482,7 +613,7 @@ class DesignEditor(QDialog):
             note = "경계 꼭짓점을 끌어 블록을 조정하세요. 기선에 수직인 횡단에서 사면을 계산합니다."
         else:
             self.views.set_data(record, self.state.alignment, self.state.project, index)
-            note = "측점이나 표를 선택하세요. 중첩을 끄고 포장 끝을 끌면 같은 표준횡단을 쓰는 모든 측점의 폭이 바뀝니다."
+            note = "단면 편집은 선택한 위치만 바꿉니다. 중첩을 끄고 폭을 끌면 표준횡단이 바뀌며 개별 편집한 단면은 그 위치만 바뀝니다."
             if "pavement_boundary" in self.state.project:
                 note = "포장 폭은 경계 DXF에서 읽습니다. 설계 폭을 바꾸려면 경계 파일을 수정하고 다시 여세요."
             checks = record.get("reviews", [])
@@ -525,8 +656,10 @@ class DesignEditor(QDialog):
             self.syncing = False
             self.table.scrollTo(self.model.index(index, 0))
         text = self.model.data(self.model.index(index, 0))
-        self.station.setText(f"{text} m   {row.get('template', '')}")
+        self.station.setText(f"{text} m   {row.get('template', '')}" + (" · 개별" if row.get("section_edit") else ""))
+        self.section_button.setText("개별 편집" if row.get("section_edit") else "단면 편집")
         self.station.setToolTip(row["issue"] or self.station.text())
+        self.section_button.setToolTip("선택한 단면만 변경합니다. 개별 편집된 단면에서는 포장 끝을 끌어도 이 단면만 바뀝니다.")
         self._actions()
 
     def _block(self, name):
@@ -549,10 +682,14 @@ class DesignEditor(QDialog):
 
     def _width(self, side, width):
         if self.record is not None and "pavement_boundary" not in self.state.project:
-            new = deepcopy(self.state)
-            template = self.model.rows[self.index]["template"]
-            new.project["templates"][template][side]["width_m"] = width
-            self._change(new)
+            row = self.model.rows[self.index]
+            if row.get("section_edit"):
+                values = {**row["section_edit"], side + "_width_m": width}
+                self._change(with_edit(self.state, row, values))
+            else:
+                new = deepcopy(self.state)
+                new.project["templates"][row["template"]][side]["width_m"] = width
+                self._change(new)
 
     def _vertex(self, name, index, e, n):
         new = deepcopy(self.state)
@@ -579,7 +716,8 @@ class DesignEditor(QDialog):
         self.loading = True
         state = self.state
         self._message("입력 사본을 다시 계산해 화면과 대조하고 있습니다.")
-        self._start("save", lambda job: self._with_copy(job, state, parent))
+        limits, note = self.limits, self.note.text()
+        self._start("save", lambda job: self._with_copy(job, state, parent, limits=limits, note=note))
 
     def browse(self):
         if self.saved_folder and (not self.saved_folder.is_dir()

@@ -16,6 +16,7 @@ from designcore.road_edges import build_edges
 from designcore.road_items import build_items
 
 from . import __version__, design_alignment
+from .design_section import edited_template, index_edits
 from .design_task import _digest, _file, _inputs, _publish, _render, _save, _verify_inputs
 from .report import sha256, write_csv
 
@@ -220,9 +221,13 @@ def _generate(data, line, interval, terrain, boundary, items):
         raise ValueError("templates에 이름별 표준횡단을 입력하세요")
     templates = {_label(k, "표준횡단 이름"): _template(v) for k, v in data["templates"].items()}
     sections, rows = [], []
+    individual = index_edits(data)
     schedule = _schedule(data, line, interval, templates, features)
     for s, axis_m, kind, face, key in schedule:
         template, edges = templates[key]
+        change = individual.pop((s, face), None)
+        if change:
+            template = edited_template(data, change, key)
         position = line.at(axis_m)
         fh = profile.at(s)
         if boundary is not None:
@@ -249,11 +254,16 @@ def _generate(data, line, interval, terrain, boundary, items):
             "feature_ids": list(applied),
             "ground_source": ", ".join(roles[k] for k in applied) or "terrain",
         }
+        if change:
+            row["section_edit"] = change["values"]
         if applied:
             row["original_ground"] = _pairs(original)
         if "work_items" in data:
             row["work_items"] = items.areas(template, ground, design, stripped=stripped)
         rows.append(row)
+    if individual:
+        station, face = next(iter(individual))
+        raise ValueError(f"개별 편집한 {station} m ({face}) 단면이 없습니다. 측점과 전후 구분을 확인하세요")
     return sections, rows
 
 
@@ -320,7 +330,7 @@ def _validate(data):
             "alignment terrain profile templates template",
             "stations axis_stations_m overrides changes standards quantity_policy geometry_checks "
             "change_note scenario_role base_revision ground_features pavement_boundary work_items reference "
-            "geometry_reviews")
+            "geometry_reviews section_edits")
     if data["schema_version"] != "KPG-road/1" or data["length_unit"] != "m":
         raise ValueError("도로 입력에는 KPG-road/1 규격과 길이 단위 m를 사용하세요")
     _label(data["alignment_id"], "노선명")

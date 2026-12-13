@@ -50,8 +50,12 @@ def _calculate(p):
         text = p.get(field)
         if field == "base_revision" and text is None:
             continue
-        if not isinstance(text, str) or not text.isprintable() or not text.strip() or len(text) > 160:
-            raise ValueError(f"토적표 {field}에 1~160자의 이름을 사용하세요")
+        # 설계 입력의 과업명과 WKT 좌표계는 designcore/2의 text 길이를 보존한다.
+        limit = 160 if field in ("revision", "base_revision") else 2048
+        if (not isinstance(text, str) or not text.strip() or len(text) > limit
+                or any(not c.isprintable() and c not in "\r\n\t" for c in text)
+                or limit == 160 and not text.isprintable()):
+            raise ValueError(f"토적표 {field}에 1~{limit}자의 이름을 사용하세요")
     notes = p.get("source_issues", [])
     if (not isinstance(notes, list) or any(not isinstance(s, str) or not s.strip() for s in notes)
             or not isinstance(p.get("change_note", ""), str) or p["revision"] == p.get("base_revision")):

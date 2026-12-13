@@ -1,0 +1,34 @@
+{
+  "schema_version": "KPG-road/1",
+  "name": "합성 도로 · 원곡선과 양측 사면",
+  "revision": "R01",
+  "alignment_id": "연습로",
+  "length_unit": "m",
+  "horizontal_crs": "합성 직교좌표 E N",
+  "vertical_datum": "합성 임의 표고",
+  "alignment": {"path": "trial_alignment.json"},
+  "terrain": {
+    "kind": "tin",
+    "path": "trial_points.csv",
+    "max_edge_m": 30,
+    "max_slope_deg": 70
+  },
+  "profile": [
+    {"station_m": 0, "elevation_m": 29.5},
+    {"station_m": 50, "elevation_m": 30.5},
+    {"station_m": 100, "elevation_m": 31.5}
+  ],
+  "templates": {
+    "양측 사면": {
+      "left": {"width_m": 4, "slope_pct": -2.5},
+      "right": {"width_m": 4, "slope_pct": -2.5},
+      "pavement_m": 0.4,
+      "edges": {
+        "left": {"slope": {"cut_hv": 1, "fill_hv": 1.5, "max_width_m": 3}},
+        "right": {"slope": {"cut_hv": 1, "fill_hv": 1.5, "max_width_m": 3}}
+      }
+    }
+  },
+  "template": "양측 사면",
+  "quantity_policy": {"transition_mode": "existing_only"}
+}

@@ -122,6 +122,20 @@ def _level(value):
     return "결측" if value is None else f"{value:.3f}"
 
 
+def draw_peak_markers(p, point, info):
+    """공통 횡거리에서 편집 전·후 표고차가 가장 큰 두 점을 연결한다."""
+    for role in ("ground", "design"):
+        if info.get(role+"_max_abs_dz_m", 0) < .00005:
+            continue
+        x = info[role+"_peak_offset_m"]
+        a, b = (point(x, info[role+"_peak_"+side+"_z_m"]) for side in ("ref", "road"))
+        p.setPen(QPen(QColor(_GOLD), 2))
+        p.setBrush(QColor(_BG))
+        p.drawLine(a, b)
+        for endpoint in (a, b):
+            p.drawEllipse(endpoint, 3., 3.)
+
+
 def _curve(profile, default):
     """편집점은 접선 교점이다. 종곡선 위의 계획고는 엔진에서 별도로 구한다."""
     if not profile or not default:
@@ -198,7 +212,7 @@ class DesignViews(QWidget):
         self._place_buttons()
 
     def _place_buttons(self):
-        y = self.height()-(46 if self._overlay else 33)
+        y = self.height()-(50 if self._overlay else 33)
         self.overlay_mode.setGeometry(2, y, 127, 29)
         self.ranking.setGeometry(135, y, 79, 29)
 
@@ -236,13 +250,28 @@ class DesignViews(QWidget):
         self._surface = self._row.get("surface") or []
         self._cross = []
         self._overlay = {}
+        self.setToolTip("")
         mode = self.overlay_mode.currentData()
         self.ranking.setEnabled(bool(mode and self._rows))
         if mode and self._rows:
-            self._overlay, paths = self._comparison.at(self._row, self._route, mode)
-            self._surface = []  # 대조 중에는 겹친 폭만 그리므로 포장 반폭을 편집하지 않는다.
-            for key, color, name in (("ref_ground", _STRIP, "기준 지반"), ("ground", _GROUND, "현재 지반"),
-                                     ("ref_design", "#e4a2ef", "기준 토공"), ("design", _BED, "현재 토공")):
+            from .design_overlay import comparison_summary
+
+            self._overlay, paths = self._comparison.at(self._row, self._route, mode, full_width=mode == "before")
+            source = "야장" if mode == "reference" else "이전"
+            details = list(comparison_summary(self._overlay, reference=mode == "reference"))
+            details.append("네 선이 겹치는 폭에서 원지반을 기준으로 비교한 단면적입니다.")
+            for key, name in (("design", "토공선"), ("ground", "지반선")):
+                for prefix, label in (("ref", source), ("road", "현재")):
+                    side = f"{key}_{prefix}_"
+                    if side+"width_m" in self._overlay:
+                        details.append(f'{label} {name}  {self._overlay[side+"left_m"]:+.3f} ~ '
+                                       f'{self._overlay[side+"right_m"]:+.3f} m')
+            if self._overlay.get("axis_changed"):
+                details.append("측선 위치 또는 방향이 달라 같은 지점의 표고 변화로 해석할 수 없습니다.")
+            self.setToolTip("\n".join(details))
+            self._surface = []  # 대조 중에는 포장선을 그리지 않아 반폭 손잡이를 끈다.
+            for key, color, name in (("ref_ground", _STRIP, source+" 지반"), ("ground", _GROUND, "현재 지반"),
+                                     ("ref_design", "#ed9deb", source+" 토공"), ("design", _BED, "현재 토공")):
                 if key in paths:
                     self._cross.append((color, name, _path(paths[key]), key.startswith("ref")))
             self._bounds[2] = _bounds([p for points in paths.values() for p in points])
@@ -265,7 +294,7 @@ class DesignViews(QWidget):
         self.update()
 
     def _panel(self, i):
-        reserve = 0 if self._comparison is None else (62 if self._overlay else 37)
+        reserve = 0 if self._comparison is None else (72 if self._overlay else 37)
         h = (self.height()-12-reserve)/3
         return QRectF(.5, .5+i*(h+6), self.width()-1, h-1)
 
@@ -321,14 +350,19 @@ class DesignViews(QWidget):
             labels.append((_TANGENT, ("IP 이동", "접선 교점", "반폭")[i]))
         elif i == 1 and self._vpis:
             labels.append((_TANGENT, "접선"))
-        x = 118
-        for color, name in labels:
+        compact = i == 2 and r.width() < 620
+        x = 102 if compact else 118
+        for j, (color, name) in enumerate(labels):
+            dashed = i == 2 and j < len(self._cross) and self._cross[j][3]
             if color == _TANGENT and editable:
                 self._grip(p, QPointF(x+6, y))
             else:
-                p.setPen(QPen(QColor(color), 2))
-                p.drawLine(QPointF(x, y), QPointF(x+12, y))
-            x += _text(p, x+18, y, name, _INK, 12 if r.width() > 600 else 11) + 31
+                p.setPen(QPen(QColor(color), 2, Qt.DashLine if dashed else Qt.SolidLine))
+                p.drawLine(QPointF(x, y), QPointF(x+16, y))
+            if compact:
+                name = name.replace("현재 ", "현 ").replace("이전 ", "전 ")
+            x += _text(p, x+20, y, name, color if self._overlay and i == 2 else _INK,
+                       12 if r.width() > 600 else 11) + (26 if compact else 34)
         _text(p, r.right()-13, y, value, _GOLD if i == 0 or self._row.get("issue") else _FAINT, 12, right=True)
         _text(p, 12, r.bottom()-13, ("동거리 m", "누가 m", "횡거리 m")[i], _FAINT, 11)
         plot.axes(p)
@@ -398,15 +432,7 @@ class DesignViews(QWidget):
                 p.fillRect(QRectF(x, plot.rect.top(), x2-x, plot.rect.height()), QColor(63, 200, 174, 28))
             for color, _, path, dashed in self._cross:
                 plot.line(p, path, color, 4 if info and dashed else 2, dashed)
-            for role in ("ground", "design"):
-                if info.get(role+"_max_abs_dz_m", 0) >= .00005:
-                    x = info[role+"_peak_offset_m"]
-                    a, b = (plot.point(x, info[role+"_peak_"+k+"_z_m"]) for k in ("ref", "road"))
-                    p.setPen(QPen(QColor(_GOLD), 2))
-                    p.setBrush(QColor(_BG))
-                    p.drawLine(a, b)
-                    for point in (a, b):
-                        p.drawEllipse(point, 3., 3.)
+            draw_peak_markers(p, plot.point, info)
 
     def _comparison_note(self, p):
         info = self._overlay
@@ -414,25 +440,29 @@ class DesignViews(QWidget):
             _text(p, 226, self.height()-19, "편집 전 또는 기준 야장과 횡단을 대조합니다." if
                   self._comparison.reference else "열 때의 횡단과 편집한 횡단을 대조합니다.", _FAINT, 12)
             return
-        from .design_overlay import signed_value
+        from .design_overlay import comparison_summary
 
-        def level(role, name):
-            value = info.get(role+"_peak_dz_m")
-            return name + (" 미산정" if value is None else f" {signed_value(value, 3)} m")
-        line = "최대차 (현재 - 기준)    "+level("ground", "지반")+"    "+level("design", "토공")
-        if info.get("axis_changed"):
-            line += "    측선 변경"
-        if "delta_cut_m2" in info:
-            second = (f'공통폭 {info["area_left_m"]:+.2f} ~ {info["area_right_m"]:+.2f} m'
-                      f'   절토 {signed_value(info["delta_cut_m2"], 3)} ㎡   성토 {signed_value(info["delta_fill_m2"], 3)} ㎡')
-        else:
-            second = "단면적 미산정    "+info.get("area_status", info["status"])
-        for y, value, color in ((42, line, _GOLD), (19, second, _INK)):
-            font = p.font()
-            font.setPixelSize(12)
-            p.setFont(font)
-            text = p.fontMetrics().elidedText(value, Qt.ElideRight, self.width()-230)
+        reference = self.overlay_mode.currentData() == "reference"
+        title, peaks, areas = comparison_summary(info, reference=reference)
+        p.fillRect(0, self.height()-72, self.width(), 72, QColor("#1b2e3a"))
+        width = self.width()-238
+        font = p.font()
+        font.setPixelSize(12)
+        font.setBold(False)
+        p.setFont(font)
+        metrics = p.fontMetrics()
+        if metrics.horizontalAdvance(areas) > width:
+            _, _, areas = comparison_summary(info, reference=reference, compact=True)
+        if "area_left_m" in info:
+            span = f'    ({info["area_left_m"]:+.2f} ~ {info["area_right_m"]:+.2f} m)'
+            if not reference and info["area_status"] == "부분 폭":
+                span = f'    토공폭 {info["design_ref_width_m"]:.2f} → {info["design_road_width_m"]:.2f} m'
+            if metrics.horizontalAdvance(title+span) <= width:
+                title += span
+        for y, value, color in ((58, title, _GOLD), (36, peaks, _INK), (14, areas, _INK)):
+            text = metrics.elidedText(value, Qt.ElideRight, width)
             _text(p, 226, self.height()-y, text, color, 12)
+        _text(p, 108, self.height()-11, "원지반 기준 단면적", _FAINT, 11, center=True)
 
     @staticmethod
     def _grip(p, center):

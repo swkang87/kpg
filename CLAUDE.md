@@ -34,7 +34,9 @@
 
 ## 4. 현재 상태
 
-- **47-1~5 개발판 0.47.0**. [관보 표준 토적표 1.0](docs/ledger.md)을 공통 출력 양식으로 확정했다. CLI `design-ledger`에 도로·단지·야장 입력/결과 또는 `KPG-ledger/1`을 주면 엑셀, 재계산용 입력과 계산 기록을 함께 만든다. 이전 결과 `ledger.json`을 `--previous`로 지정하면 두 판의 수량과 영향 구간을 비교한다. 양식 확정과 개별 현장의 수량 승인은 구분한다. 사무실 Windows·Excel의 재계산과 인쇄, 신규 현장의 독립 검증, GUI 연결은 남아 있다.
+- **47-6~11 개발판 0.47.1**. 현장 작업에 관보 표준 토적표 메뉴를 추가했다. [설계 편집기](docs/design_editor.md)에서 도로 한 단면을 편집하고 도로·단지의 전후 횡단을 중첩한다. 저장 시 수량과 경고를 다시 확인해 [토적표](docs/editor_ledger.md)를 함께 만든다. [판 이력](docs/design_history.md)을 복원하려면 저장 폴더 전체와 `history.json`이 필요하다. [합성 도로·단지 실습](docs/trial_projects.md)은 계산과 복원 시험이다. Windows·Excel 실기와 신규 현장의 독립 검증은 남아 있다.
+
+- **47-1~5 개발판 0.47.0**. [관보 표준 토적표 1.0](docs/ledger.md)을 공통 출력 양식으로 확정했다. CLI `design-ledger`에 도로·단지·야장 입력/결과 또는 `KPG-ledger/1`을 주면 엑셀, 재계산용 입력과 계산 기록을 함께 만든다. 이전 결과 `ledger.json`을 `--previous`로 지정하면 두 판의 수량과 영향 구간을 비교한다. 양식 확정과 개별 현장의 수량 승인은 구분한다. 사무실 Windows·Excel의 재계산과 인쇄, 신규 현장의 독립 검증은 남아 있다.
 
 - **46-16~18 개발판 0.46.3**. `design-pipe`로 [관로 공제](docs/pipe_math.md) 두 방식을 비교하며 근거 확인 전에는 선택을 보류한다. [재료별 정산](docs/material_balance.md)은 아스콘 철거분 제외 후의 절토 및 터파기 중첩과 재료별 C·L을 확인한다. `design-coverage`는 [공종별 지형 피복과 보완 위치](docs/design_coverage.md)를 표시한다. 두 기능은 CLI 전용이다. [추가 회귀](docs/design_regression.md) 2건은 기존 10개 현장 중 두 곳의 별도 검산이다. 독립 신규 현장 수에 더하지 않는다. Windows 검수, 원자료 미결 사항과 과업 기준 결정은 별도로 남아 있다.
 

@@ -1,5 +1,6 @@
 """한글 경로에 푼 실행판과 같은 커밋의 소스에서 합성 야장, 도로와 단지를 계산한다."""
 from collections import Counter
+from copy import deepcopy
 import csv
 from hashlib import sha256
 from importlib.resources import files
@@ -20,6 +21,7 @@ ROAD_EDIT = "examples/design/road_edit.json"
 SITE_PROJECT = "examples/design/site.json"
 LEDGER_PROJECTS = ("examples/design/ledger.json", "examples/design/ledger_next.json")
 LEDGER_SHEETS = ("총괄표", "토적표", "터파기 및 되메우기", "토공유동표", "철거 수량표", "검산표", "설계조건")
+TRIAL_PROJECTS = ("examples/design/trial_road.json", "examples/design/trial_site.json")
 
 
 def check_assets(repo, root):
@@ -37,6 +39,7 @@ def check_assets(repo, root):
                  ROAD_PROJECT, "examples/design/road_alignment.json", "examples/design/road_points.csv", ROAD_DETAIL,
                  ROAD_EDIT, "examples/design/road_edit_alignment.json", "examples/design/road_edit_points.csv",
                  SITE_PROJECT, "examples/design/site_points.csv", *LEDGER_PROJECTS,
+                 *TRIAL_PROJECTS, "examples/design/trial_alignment.json", "examples/design/trial_points.csv",
                  "examples/design/pipe.json", "examples/design/coverage.json", "examples/design/coverage_points.csv",
                  "examples/design/reconcile.json", "examples/design/audit_road.csv", "examples/design/ground.json", "examples/design/ground_survey.csv"):
         if (root / name).read_bytes() != (repo / name).read_bytes():
@@ -185,8 +188,6 @@ def result(parent, command, *, detail=False):
 
 def _ledger_result(folder, project, previous):
     """합성 수량, 두 판을 잇는 실제 결과 파일 지문과 시트별 셀 내용을 확인한다."""
-    from openpyxl import load_workbook
-
     report = json.loads((folder / "ledger.json").read_bytes())
     revision, cut = ("R01", 248.5) if previous is None else ("R02", 244.5)
     if (report["format"] != "KPG-ledger-result/1" or report["status"] != "calculated"
@@ -205,6 +206,12 @@ def _ledger_result(folder, project, previous):
                 or not math.isclose(report["changes"]["totals"]["cut_m3"], -4.0)):
             raise RuntimeError("design-ledger 이전 결과 지문 또는 변경 수량이 다릅니다.")
         sheets += ("변경 비교",)
+    return report, _ledger_sheets(folder, sheets)
+
+
+def _ledger_sheets(folder, sheets):
+    from openpyxl import load_workbook
+
     book = load_workbook(folder / "ledger.xlsx", read_only=True)
     contents = {}
     try:
@@ -218,7 +225,7 @@ def _ledger_result(folder, project, previous):
             contents[title] = cells
     finally:
         book.close()
-    return report, contents
+    return contents
 
 
 def _ledger_pair(root, work, python, flag, env):
@@ -266,6 +273,63 @@ def compare(repo, root, work, source_python, portable_python):
     print("design-ledger 소스와 실행판의 최초판 및 변경판 수량표 일치")
 
 
+def _trial_totals(actual, expected, label):
+    for key, value in zip(("cut_m3", "fill_m3"), expected, strict=True):
+        if actual.get(key) is None or not math.isclose(actual[key], value, rel_tol=1e-11, abs_tol=1e-8):
+            raise RuntimeError(f"편집 예제 {label} 수량이 다릅니다. {key}")
+
+
+def _trial_ledger(output, before, after):
+    ledger = json.loads((output / "ledger.json").read_bytes())
+    if (ledger["format"] != "KPG-ledger-result/1" or ledger["status"] != "review"
+            or not ledger["issues"] or not ledger["changes"]):
+        raise RuntimeError("편집 예제의 토적표 검토 상태 또는 비교 결과가 다릅니다.")
+    for key, name in (("input_sha256", "ledger_project.json"), ("previous_sha256", "ledger_previous.json")):
+        if ledger[key] != sha256((output / name).read_bytes()).hexdigest():
+            raise RuntimeError(f"편집 예제의 토적표 지문이 다릅니다. {name}")
+    _trial_totals(ledger["totals"], after, "토적표")
+    _trial_totals(ledger["changes"]["totals"], [b-a for a, b in zip(before, after, strict=True)], "증감")
+    _ledger_sheets(output, (*LEDGER_SHEETS, "변경 비교"))
+
+
+def check_editor_trials(root, work):
+    """압축에서 푼 모듈만 사용해 합성 도로와 단지의 높이를 바꾸고 이력으로 복원한다."""
+    from kpg.design_document import Document, rows_of
+    from kpg.design_history import restore_history
+
+    for project in TRIAL_PROJECTS:
+        source = root / project
+        doc = Document(source)
+        state = deepcopy(doc.initial)
+        if doc.site != project.endswith("trial_site.json"):
+            raise RuntimeError(f"편집 예제의 설계 종류가 다릅니다. {project}")
+        if doc.site:
+            state.project["blocks"][0]["elevation_m"] += 0.5
+            count, before, after = 12, (870, 750), (422.5, 750)
+        else:
+            state.project["profile"][1]["elevation_m"] += 0.25
+            count, before, after = 11, (199, 247.5), (159.75, 319.5625)
+        preview = doc.preview(state)
+        if any(not record["quantity_complete"] or len(rows_of(record)) != count
+               for record in (doc.baseline, preview)):
+            raise RuntimeError(f"편집 예제 단면 수 또는 미산정 구간을 확인하세요. {project}")
+        _trial_totals(doc.baseline, before, "원판")
+        _trial_totals(preview, after, "미리보기")
+        note = "계획고 변경 실습"
+        folder, saved = doc.save(state, work / "실행판 편집 검사", note=note)
+        _trial_ledger(folder / "output", before, after)
+        restored, edited, record, _, report = restore_history(folder / "history.json")
+        if (restored.initial.project["revision"] != doc.initial.project["revision"]
+                or restored.original_source_sha256 != sha256(source.read_bytes()).hexdigest()
+                or restored.history_entries[-1]["revision"] != saved["revision"]
+                or report["note"] != note or report["ledger"]["path"] != "output/ledger.xlsx"
+                or report["revision"] != saved["revision"] or record != restored.preview(edited)
+                or rows_of(record) != rows_of(preview)):
+            raise RuntimeError(f"편집 예제 원판 또는 이력 복원 결과가 다릅니다. {project}")
+        _trial_totals(record, after, "이력 복원")
+        print(f"{project} 편집, 토적표와 이력 복원 확인")
+
+
 def check_review_examples(root, work, python):
     """미확인 자료를 포함한 지형 예제는 결과가 발행되고 검토 코드 3이 반환돼야 한다."""
     from openpyxl import load_workbook
@@ -309,3 +373,4 @@ if __name__ == "__main__":
     check_assets(repo, root)
     compare(repo, root, Path.cwd(), Path(sys.argv[1]), Path(sys.executable))
     check_review_examples(root, Path.cwd(), Path(sys.executable))
+    check_editor_trials(root, Path.cwd())

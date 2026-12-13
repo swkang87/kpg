@@ -1,6 +1,14 @@
-# KPG 0.47.0 관보 드론 사진측량과 설계
+# KPG 0.47.1 관보 드론 사진측량과 설계
 
 KPG 데스크톱에서 드론 사진을 정렬하고 ODX로 밀집 점군(LAZ)과 정사사진(GeoTIFF)을 생성한다. 결과를 회전·확대해 확인하고 원래 해상도로 내보낼 수 있다. 한글·공백 경로를 고려해 만들었으며 Windows 실기 검증은 남아 있다.
+
+## 도로·단지 설계에서 토적표까지
+
+**현장 작업 → 도로·단지 설계 편집**을 열고 [합성 도로와 단지 실습](docs/trial_projects.md)을 따라 해 보세요.
+
+1. [단면 편집](docs/design_editor.md)에서 도로 한 단면의 반폭·횡단경사·포장 두께를 바꾸거나 단지 블록의 계획고를 바꾸세요. 수량이 다시 계산됩니다.
+2. [편집 전 비교](docs/section_overlays.md)에서 변경 전후 횡단을 겹쳐 보고 [수량 검토](docs/quantity_warnings.md)에서 미산정 구간을 확인하세요. 구간 물량·측점 간격·면적 변화 한계는 과업에 맞춰 입력합니다.
+3. **새 판 저장** 후 **엑셀 열기**로 [표준 토적표](docs/editor_ledger.md)를 확인하세요. [판 이력](docs/design_history.md)을 복원할 때는 폴더 전체를 보존하고 **설계 열기**에서 `history.json`을 선택하세요. 엑셀을 수정할 때는 사본을 이용하세요.
 
 ## 관보 표준 토적표 1.0
 
@@ -62,7 +70,7 @@ python -m kpg design-road --project examples/design/road.json --output "도로 �
 python -m kpg design-audit --source "도로 검산/실행별폴더/road.json" --reference examples/design/audit_road.csv --output "원표 비교"
 ```
 
-46차는 기존 도로·단지 수량 규칙을 유지합니다. 표기 측점과 실제 측선, 설계 하부선, 철거·노상 경계를 먼저 확인하세요. RP 전용 파일 읽기, 회사 토적표 서식과 CAD 자동 마감, 신규 현장의 독립 정확도 평가는 이후 작업입니다. 설치판과 같은 Windows 배포 검사는 [실행판 안내](docs/windows_portable.md)를 참조하세요.
+46차는 기존 도로·단지 수량 규칙을 유지합니다. 표기 측점과 실제 측선, 설계 하부선, 철거·노상 경계를 먼저 확인하세요. RP 전용 파일 읽기, CAD 자동 마감, 신규 현장의 독립 정확도 평가는 이후 작업입니다. 설치판과 같은 Windows 배포 검사는 [실행판 안내](docs/windows_portable.md)를 참조하세요.
 
 ## 41~45차 도로·단지 설계 편집
 

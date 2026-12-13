@@ -56,6 +56,8 @@ def _synthetic(name, project, output):
 
 @pytest.fixture
 def registered(tmp_path, monkeypatch):
+    # 합성 기준은 현재 판에서 등록한다. 사내 회귀용 과거 판본이 CLI 시험에 섞이지 않도록 한다.
+    monkeypatch.delenv("KPG_DESIGN_FROM_VERSION", raising=False)
     private = tmp_path / "비공개 시험"
     for name in ("pipe", "coverage"):
         case = private / name

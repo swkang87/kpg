@@ -10,6 +10,7 @@ from uuid import uuid4
 from designcore.alignment import build_alignment
 from designcore.project import parse_json
 from designcore.quantity import calculate
+from designcore.quantity_warnings import scan, validate_limits
 from designcore.road_items import build_items
 
 from . import design_alignment, design_checks, design_road as road
@@ -93,6 +94,7 @@ class Document:
     """한 도로 또는 단지의 편집 세션. 입력 파일이 달라지면 다시 열어야 한다."""
 
     def __init__(self, source):
+        self.history_entries = []
         self.source = _file(Path(source))
         raw = self.source.read_bytes()
         self.tracked = {self.source: _digest(raw)}
@@ -152,7 +154,7 @@ class Document:
         road._validate(updated.project)
         return updated
 
-    def _write_sources(self, folder, state, expected):
+    def _write_sources(self, folder, state, expected, note=""):
         folder.mkdir()
         data = deepcopy(state.project)
         if not self.site:
@@ -160,7 +162,7 @@ class Document:
         if state != self.initial:
             if not self.site:
                 data.update(scenario_role="alternative", base_revision=self.initial.project["revision"],
-                            change_note="설계 편집기에서 변경한 대안입니다. changes.csv를 확인하세요.")
+                            change_note=note or "설계 편집기에서 변경한 대안입니다. changes.csv를 확인하세요.")
             stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
             data["revision"] = f"EDIT-{stamp}-{uuid4().hex[:6]}"
         for key, source in self.files.items():
@@ -178,15 +180,27 @@ class Document:
         _save(path, data)
         return path, data
 
-    def save(self, state, parent):
+    @staticmethod
+    def warnings(state, record, limits=None):
+        return scan({**record, "input": state.project}, limits)
+
+    def save(self, state, parent, *, limits=None, note=""):
+        from .design_history import commit_history, save_history
+        from .editor_ledger import export
+
+        if not isinstance(note, str) or len(note) > 240 or (note and not note.isprintable()):
+            raise ValueError("변경 사유는 한 줄 240자 이내로 입력하세요")
+        note = note.strip()
+        limits = validate_limits(limits)
         expected = self.preview(state)
+        warnings = self.warnings(state, expected, limits)
         if self.site:
             from .design_site import run
         else:
             run = road.run
 
         def build(folder):
-            path, data = self._write_sources(folder / "input", state, expected)
+            path, data = self._write_sources(folder / "input", state, expected, note)
             output, result = run(path, folder)
             output.rename(folder / "output")
             # 파일 재계산과 화면 수량이 어긋나는 판을 남기지 않는다.
@@ -199,7 +213,8 @@ class Document:
                     or any(a.get(k) != b.get(k) for a, b in zip(rows_of(expected), rows_of(result))
                            for k in keys)):
                 raise ValueError("화면과 저장한 설계의 재계산 결과가 다릅니다.")
-            report = dict(format="KPG-edit/1", source_sha256=self.tracked[self.source],
+            report = dict(format="KPG-edit/1", note=note,
+                          source_sha256=getattr(self, "original_source_sha256", self.tracked[self.source]),
                           revision=data["revision"], original_revision=self.initial.project["revision"],
                           original_files={k: self.tracked[p] for k, p in self.files.items()},
                           geometry_checks_reset="geometry_checks" in self.initial.project
@@ -211,11 +226,17 @@ class Document:
             for key in ("cut_m3", "fill_m3"):
                 x, y = self.baseline[key], expected[key]
                 report[key] = dict(before=x, after=y, delta=_delta(x, y))
+            report["warning_count"] = len(warnings)
+            report["ledger"] = export(folder, self, result, note, warnings)
+            _save(folder / "output" / "quantity_warnings.json", dict(limits=limits, warnings=warnings))
             _save(folder / "changes.json", report)
             changes = list(differences(self.baseline, expected))
             if changes:
                 write_csv(folder / "changes.csv", tuple(changes[0]), changes)
+            save_history(folder, self, state, report, limits)
             _verify_inputs(self.tracked)
             return report
 
-        return _publish(parent, "design-edit", build)
+        folder, report = _publish(parent, "design-edit", build)
+        commit_history(self, folder)
+        return folder, report

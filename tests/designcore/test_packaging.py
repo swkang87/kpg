@@ -42,6 +42,8 @@ def repo(tmp_path, monkeypatch):
             "examples/design/road_edit_alignment.json", "examples/design/road_edit_points.csv",
             "examples/design/site.json", "examples/design/site_points.csv",
             "examples/design/ledger.json", "examples/design/ledger_next.json",
+            "examples/design/trial_road.json", "examples/design/trial_site.json",
+            "examples/design/trial_alignment.json", "examples/design/trial_points.csv",
             "examples/design/pipe.json", "examples/design/coverage.json", "examples/design/coverage_points.csv",
             "examples/design/reconcile.json", "examples/design/audit_road.csv", "examples/design/ground.json", "examples/design/ground_survey.csv"}
         assert {s for s in args if s.startswith("designcore/schema/")} == {
@@ -90,6 +92,44 @@ def test_missing_tracked_asset(repo, name):
     items.remove(tracked(name))
     with pytest.raises(ValueError, match="빠졌습니다"):
         build.sources()
+
+
+def test_editor_trials_use_packaged_examples_and_detect_ledger_drift(tmp_path):
+    for requirement in ("openpyxl", "scipy", "xlsxwriter", "jsonschema"):
+        pytest.importorskip(requirement)
+    from kpg.design_history import restore_history
+
+    root = tmp_path / "한글 폴더" / "KPG"
+    files = {}
+    for name in build.EXAMPLES:
+        if Path(name).name.startswith("trial_"):
+            dest = root / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            files[dest] = (build.REPO / name).read_bytes()
+            dest.write_bytes(files[dest])
+    design_smoke.check_editor_trials(root, tmp_path)
+    assert all(path.read_bytes() == data for path, data in files.items())
+    trials = list((tmp_path / "실행판 편집 검사").glob("design-edit-*/output"))
+    assert len(trials) == 2
+    # 원본 예제 경로에 접근할 수 없어도 저장한 폴더만 옮겨서 복원할 수 있어야 한다.
+    root.rename(tmp_path / "원본 보관")
+    for output in trials:
+        target = tmp_path / ("옮긴 도로" if (output / "road.json").is_file() else "옮긴 단지")
+        output.parent.rename(target)
+        doc, state, preview, _, _ = restore_history(target / "history.json")
+        assert doc.preview(state) == preview
+    road = tmp_path / "옮긴 도로" / "output"
+    path = road / "ledger.json"
+    original = path.read_bytes()
+    data = json.loads(original)
+    data["changes"]["totals"]["fill_m3"] = 0
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(RuntimeError, match="증감 수량"):
+        design_smoke._trial_ledger(road, (199, 247.5), (159.75, 319.5625))
+    path.write_bytes(original)
+    (road / "ledger_previous.json").write_bytes(b"{}")
+    with pytest.raises(RuntimeError, match="지문.*ledger_previous"):
+        design_smoke._trial_ledger(road, (199, 247.5), (159.75, 319.5625))
 
 
 @pytest.mark.parametrize("name", ["examples/other.py", "examples/design/private.json",

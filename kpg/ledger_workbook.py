@@ -123,13 +123,16 @@ class _Ledger:
         end = len(widths)-1
         tag = end if widths[-1]>=20 else end-1
         # 외부 입력은 모든 셀에서 명시적으로 문자로 기록한다.
-        self.merge(s, 0, 0, tag-1, f"{title}     /     {self.p['name']}", "title")
+        def heading(field):
+            text = " ".join(self.p[field].split())
+            return text if len(text) <= 90 else text[:87] + "..."
+        self.merge(s, 0, 0, tag-1, f"{title}     /     {heading('name')}", "title")
         review = self.r["status"] == "review"
         self.merge(s, 0, tag, end, self.p["revision"]+("   검토 필요" if review else "   산출"), "hold" if review else "tag")
-        line = ("도로" if self.p["kind"]=="road" else "단지")+"   ·   "+self.p["project_id"]+"     |     "+note
+        line = ("도로" if self.p["kind"]=="road" else "단지")+"   ·   "+heading("project_id")+"     |     "+note
         self.merge(s, 1, 0, end, line, "sub")
         s.set_row(1, max(24, 15*ceil(_width(line)/(sum(widths)*.86))))
-        s.set_row(0, max(31, 21*ceil(_width(title+self.p["name"]+"     /     ")/(sum(widths[:tag])*.63)),
+        s.set_row(0, max(31, 21*ceil(_width(title+heading("name")+"     /     ")/(sum(widths[:tag])*.63)),
                          16*ceil((_width(self.p["revision"])+14)/sum(widths[tag:]))))
         return s
 
@@ -459,6 +462,9 @@ class _Ledger:
                    ("기록","KPG 버전",self.r["version"]),("기록","입력 SHA-256",self.r["input_sha256"]),
                    ("기록","이전 결과 SHA-256",self.r["previous_sha256"] or "해당 없음"),
                    ("기록","결과 내용 지문",self.r["result_sha256"])]
+        for field, title in (("name", "과업명"), ("project_id", "과업 ID")):
+            if len(p[field]) > 90 or not p[field].isprintable():
+                entries.append(("과업", title, p[field]))
         for i,(group,label,value) in enumerate(entries,3):
             self.row(s,i,[(group,"id"),label,(value or "미검토","text" if value else "alert")])
         s = self.sheet("측점 근거",[18,16,10,14,14,14,14,43],"측점별 설계 근거",

@@ -1,0 +1,35 @@
+{
+  "schema_version": "KPG-site/1",
+  "name": "합성 단지 · 육각형 사면과 수직 경계",
+  "revision": "S01",
+  "length_unit": "m",
+  "horizontal_crs": "합성 직교좌표 E N",
+  "vertical_datum": "합성 임의 표고",
+  "terrain": {
+    "kind": "tin",
+    "path": "trial_points.csv",
+    "max_edge_m": 30,
+    "max_slope_deg": 70
+  },
+  "axis": {
+    "start": [0, 20], "end": [80, 20],
+    "interval_m": 10, "left_m": 28, "right_m": 24
+  },
+  "blocks": [
+    {
+      "id": "북측",
+      "boundary": [[10, 25], [60, 25], [60, 35], [50, 43], [20, 43], [10, 35]],
+      "elevation_m": 29,
+      "grade_e_pct": 0,
+      "grade_n_pct": 0,
+      "slope": {"cut_hv": 1, "fill_hv": 1.5, "max_width_m": 3}
+    },
+    {
+      "id": "남측",
+      "boundary": [[20, 0], [70, 0], [70, 15], [20, 15]],
+      "elevation_m": 30.85,
+      "grade_e_pct": 0,
+      "grade_n_pct": 2
+    }
+  ]
+}

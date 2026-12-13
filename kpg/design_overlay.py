@@ -47,6 +47,30 @@ def signed_value(value, decimals=4):
     return f"{value:+.{decimals}f}"
 
 
+def comparison_summary(info, *, site=False, reference=False, compact=False):
+    """그래프에 표시할 공통폭과 부호 있는 차이. 지반과 계획의 최대점은 서로 다를 수 있다."""
+    source = "야장" if reference else "편집 전"
+    title = "현재 - "+source
+    if "area_width_m" in info:
+        part = "부분 " if info["area_status"] == "부분 폭" else ""
+        title += f'    {part}공통폭 {info["area_width_m"]:.3f} m'
+    if info.get("axis_changed"):
+        title = "측선 변경 · 형상만 비교    "+title
+    peaks = []
+    for key, label in (("ground", "지반"), ("design", "계획" if site else "토공")):
+        value = info.get(key+"_peak_dz_m")
+        peaks.append(label + (" 미산정" if value is None else f" {signed_value(value, 3)} m"))
+    areas = []
+    for key, label in (("cut_m2", "절토"), ("fill_m2", "성토")):
+        if "delta_"+key in info:
+            value = signed_value(info["delta_"+key], 3)
+            if not compact:
+                value = f'{info["ref_"+key]:.3f} → {info["road_"+key]:.3f} ({value})'
+            areas.append(f"{label} {value} ㎡")
+    caption = "    ".join(areas) if areas else "면적 미산정 · "+info.get("area_status", info["status"])
+    return title, "최대차    "+"    ".join(peaks), caption
+
+
 def load_reference(path: Path | None):
     """야장이 없는 설계는 열 때의 단면만 대조할 수 있다."""
     return parse_fieldbook(path.read_text(encoding="utf-8-sig"), "REFERENCE") if path else ()
@@ -64,22 +88,87 @@ class Comparison:
     def __init__(self, baseline, reference=()):
         self.initial = {(row["station_m"], row["face"]): row for row in baseline["sections"]}
         self.reference = {(s.alignment_id, s.station_m, s.face): s for s in reference}
+        self.stations = {s for s, _ in self.initial}
+        self.ref_stations = {(route, s) for route, s, _ in self.reference}
 
-    def at(self, row, route, mode, *, with_paths=True):
+    def at(self, row, route, mode, *, with_paths=True, full_width=False):
         key = row["station_m"], row["face"]
         if mode == "reference":
             ref = self.reference.get((route, *key))
             if ref is None:
+                if (route, key[0]) in self.ref_stations:
+                    return {"status": "기준 야장과 일반·직전·직후 구분이 다릅니다"}, {}
                 return {"status": "기준 야장에 같은 노선·측점·구분이 없습니다"}, {}
         else:
             old = self.initial.get(key)
             if old is None:
+                if key[0] in self.stations:
+                    return {"status": "편집 전과 일반·직전·직후 구분이 다릅니다"}, {}
                 return {"status": "편집 전 같은 측점·구분이 없습니다"}, {}
             ref = Section(route, "", *key, "", _vertices(old, "ground"), _vertices(old, "design"))
         item, lines = _compare(row, ref)
         if mode == "before" and any(row.get(k) != old.get(k) for k in ("e_m", "n_m", "right_e", "right_n")):
             item["axis_changed"] = True
-        return item, _paths(lines, row, ref) if with_paths else {}
+        if not with_paths:
+            return item, {}
+        if full_width:
+            # 폭이 달라진 위치도 보이도록 편집 화면에서는 두 선의 실제 끝까지 그린다.
+            # 차이 산출은 여전히 공통폭에만 한정하며, 대조할 수 없는 선은 표시하지 않는다.
+            paths = {}
+            for role in _ROLES:
+                if item.get(role+"_width_m"):
+                    paths[role] = row[role]
+                    paths["ref_"+role] = [(p.offset_m, p.elevation_m) for p in getattr(ref, role)]
+            return item, paths
+        return item, _paths(lines, row, ref)
+
+
+class SiteComparison:
+    """단지의 같은 블록과 같은 측선만 대조한다. 외삽이나 인접 측점 대체를 하지 않는다."""
+
+    def __init__(self, baseline, project):
+        self.project = project
+        self.initial = {}
+        for row in baseline["rows"]:
+            block = self.initial.setdefault(row["block_id"], {})
+            block.setdefault(row["station_m"], {})[row["face"]] = row
+
+    def at(self, row, project):
+        for key, name in (("horizontal_crs", "좌표계"), ("vertical_datum", "표고 기준"),
+                          ("length_unit", "길이 단위")):
+            if self.project.get(key) != project.get(key):
+                return {"status": name+" 변경"}, None
+        if any(self.project["axis"][k] != project["axis"][k] for k in ("start", "end")):
+            return {"status": "기선 시점 또는 종점 변경", "axis_changed": True}, None
+        block = self.initial.get(row["block_id"])
+        if not block:
+            return {"status": "편집 전 같은 블록 ID가 없습니다"}, None
+        faces = block.get(row["station_m"])
+        if not faces:
+            return {"status": "편집 전 이 블록에 같은 측점이 없습니다"}, None
+        old = faces.get(row["face"])
+        if old is None:
+            return {"status": "일반·직전·직후 구분이 다릅니다"}, None
+        if any(row[k] != old[k] for k in ("e_m", "n_m", "right_e", "right_n")):
+            return {"status": "측선 위치 또는 방향 변경", "axis_changed": True}, None
+        for name, source in (("현재", row), ("편집 전", old)):
+            if source.get("issue"):
+                return {"status": name+" "+source["issue"]}, None
+            if not source["ground"] or not source["design"]:
+                return {"status": name+" 지반선 또는 계획선 결측"}, None
+            if any(source[key][0][0] >= source[key][-1][0] for key in _ROLES):
+                return {"status": name+" 경계 꼭짓점의 폭이 0 m입니다"}, None
+            if source.get("cut_m2") is None or source.get("fill_m2") is None:
+                return {"status": name+" 단면적 미산정"}, None
+        ref = Section(row["block_id"], "", row["station_m"], row["face"], "",
+                      _vertices(old, "ground"), _vertices(old, "design"))
+        item, _ = _compare(row, ref)
+        if "delta_cut_m2" not in item:
+            return {"status": "지반선과 계획선의 공통폭이 없습니다"}, None
+        # 전폭 면적은 원판과 현재 토적표에서 그대로 읽는다. 공통폭으로 잘라 적분한 값과 구별한다.
+        for key in ("cut_m2", "fill_m2"):
+            item["full_delta_"+key] = row[key]-old[key]
+        return item, old
 
 
 def _common(*lines):
