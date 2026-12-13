@@ -1,0 +1,5 @@
+KPG 0.48.3
+nodes / skipped faces / source m2 / rebuilt m2 / source section / rebuilt section
+full (9, 0, 25.0, 25.0, True, True)
+gap  (9, 2, 16.0, 25.0, False, True)
+same nodes.csv True
