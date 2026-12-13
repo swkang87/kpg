@@ -97,6 +97,7 @@ def write(folder, doc, project, record, revision, cfg, source_sha256):
     from .sheet_preview import render
 
     manifest = dict(format=_FORMAT, id=uuid4().hex, version=__version__, template=cfg,
+                    terrain_review=record.get("terrain_review"),
                     name=project["name"], revision=revision, kind="site" if doc.site else "road",
                     source_sha256=source_sha256, input_sha256=sorted(doc.tracked.values()),
                     status="calculated", issues=[], cut_m3=record["cut_m3"], fill_m3=record["fill_m3"])
@@ -235,5 +236,8 @@ def command(args):
         changed = sum(r["status"] == "changed" for r in rows)
         held = sum(r["status"] == "hold" for r in rows)
         print(f"DXF 검산 {len(rows)}단면  변경 {changed}  보류 {held}")
+    from .terrain_link import notice
+    if warning := notice(data.get("terrain_review")):
+        print(warning)
     print(f'검토 사항 {len(data["issues"])}건   {folder}')
     return 3 if data["status"] == "review" else 0

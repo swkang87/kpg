@@ -10,7 +10,7 @@ from designcore.project import parse_json
 from designcore.site import calculate
 
 from . import __version__
-from .terrain_link import describe
+from .terrain_link import describe, notice
 from . import terrain_span
 from .design_road import _label, _positive, _source, _terrain
 from .design_task import _digest, _file, _publish, _save, _verify_inputs
@@ -189,6 +189,9 @@ def _drawing(record, lines):
     for a, b in lines:
         model.add_line(a, b, dxfattribs={"layer": "SITE_STATION"})
     model.add_line(axis["start"], axis["end"], dxfattribs={"layer": "SITE_AXIS"})
+    warning = notice(record.get("terrain_review"))
+    if warning:
+        note(x0, y1+5*size, warning, size, 90*size)
     note(x0, y1+2*size, f'{data["name"]}  /  단지 평면  (m)', size*1.4, 90*size)
     for block in data["blocks"]:
         points = block["boundary"]

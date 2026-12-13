@@ -1,0 +1,8 @@
+{
+  "keeper": "합성 보관자",
+  "horizontal_crs": "합성 직교좌표 E N",
+  "vertical_datum": "합성 임의 표고",
+  "length_unit": "m",
+  "horizontal_m": 0.02,
+  "height_m": 0.02
+}

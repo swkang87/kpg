@@ -145,7 +145,10 @@ class _Drawing:
         self.line((x, m+22), (right, m+22), "frame")
         self.text(x, x+width*.24, top-8, cfg["title"], 4.6, "frame")
         self.text(x+width*.24, x+width*.76, top-8, self.meta["name"], 3.3)
-        self.text(x+width*.76, right, top-8, f'검토용     {page:02d} / {self.meta["pages"]:02d}', 3, "warning")
+        from .terrain_link import notice
+        warning = notice(self.meta.get("terrain_review"))
+        self.text(x+width*.76, right, top-8, f'{warning or "검토용"}    {page:02d} / {self.meta["pages"]:02d}',
+                  2.6 if warning else 3, "warning")
         self.line((x, m+14), (right, m+14))
         legend = [("ground", "원지반"), ("design", "토공선"), ("cut", "절토"), ("fill", "성토")]
         if self.meta.get("kind") == "road":

@@ -95,7 +95,7 @@ def samples(mesh, nodes, points, stage):
         if row["role"] in INDEPENDENT and distance <= mesh.tolerance and not row.get("pending"):
             raise ValueError(f"{row['id']} 독립 검증점의 위치가 지형 절점과 같습니다.")
         obs = dict(stage=stage, **row, nearest_m=float(distance), status="결측",
-                   face=None, max_edge_m=None, slope_deg=None, terrain_m=None,
+                   face=None, faces=[], max_edge_m=None, slope_deg=None, terrain_m=None,
                    delta_m=None, step_error_m=None)
         if row.get("pending"):
             obs.update(purpose="사용 보류", status="재관측 확인 전")
@@ -113,7 +113,8 @@ def samples(mesh, nodes, points, stage):
             dz = z-row["z_m"]
             if row["role"] in ("gcp", "ground"):
                 z, dz = _height_difference(vertices[i], row)
-            obs.update(face=j+1, max_edge_m=float(mesh.longest[j]), slope_deg=float(mesh.slope[j]),
+            obs.update(face=j+1, faces=sorted(int(ids[f])+1 for f in faces),
+                       max_edge_m=float(mesh.longest[j]), slope_deg=float(mesh.slope[j]),
                        terrain_m=z, delta_m=dz, status="절점" if distance <= mesh.tolerance else "보간")
         obs["purpose"] = ("독립 검증" if row["role"] in INDEPENDENT else
                           "보완 전용" if row["role"] == "patch" else "높이 기준 대조")

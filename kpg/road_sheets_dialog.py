@@ -270,8 +270,11 @@ class RoadSheetsDialog(QDialog):
         for n, name in enumerate(_FILTERS):
             self.filter.setItemText(n, f"{name}   ·   {counts[n]}건" if report else name)
         if report:
+            from .terrain_link import notice
+            warning = notice(report.get("terrain_review"))
             self._message(f'평면 {len(report["plan_pages"])}장   ·   종단 {len(report["profile_pages"])}장'
-                          f'   ·   횡단 {len(report["section_pages"])}장\n검토 사항 {counts[2]}건', bool(counts[2]))
+                          f'   ·   횡단 {len(report["section_pages"])}장\n검토 사항 {counts[2]}건   {warning}',
+                          bool(counts[2] or warning))
         self._pages()
         self._refresh()
 

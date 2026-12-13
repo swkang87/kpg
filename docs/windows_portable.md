@@ -2,6 +2,10 @@
 
 한국어 Windows 10·11 x64에서 사용한다. 실행 폴더에 CPython과 필요한 라이브러리가 들어 있어 압축을 푼 뒤 Python 설치, 관리자 권한, 패키지 다운로드 없이 실행할 수 있다.
 
+## 50차 합성 단지 검산
+
+압축을 풀고 KPG 폴더에서 명령 프롬프트를 연 뒤 `KPG-CLI.cmd design-trial demo --output "합성 단지 검산"`을 실행한다. `comparison.xlsx`의 북측 절토 870 ㎥, 남측 성토 750 ㎥를 확인한다. 합성 검산의 종료 코드 0은 실제 과업 승인과 구분한다. `KPG-CLI.cmd design-ground --project examples/design/ground.json --output "지표별 검토"`의 `influence_summary.csv`에는 초지 영향권 안 3점, 밖 0점과 미검증이 표시된다. `design-trial`은 현재 명령행에서 실행한다.
+
 ## 49차 지형 전달 예제
 
 한글 경로에 푼 KPG 폴더의 명령 프롬프트에서 `KPG-CLI.cmd design-widen --terrain-example --output "지형 검토"`를 실행한다. 결과의 `widen.json`을 현황도 위 도로 계획에서 다시 연다. 합성 A·B·D·E안은 40~50 m 결측으로 보류하며 C안만 전 구간 절토 150 ㎥를 표시한다. 이 예제의 종료 코드 3은 의도한 보류다.
@@ -12,7 +16,7 @@
 
 ## 처음 실행
 
-1. KPG-0.49.0-Windows-x64.zip을 직접 받은 경우 2단계로 이동한다. GitHub Actions에서 원하는 커밋의 **Windows portable** 실행이 성공했는지 확인하고 **KPG-Windows-x64** 아티팩트를 받는다. GitHub가 한 번 더 압축하므로 안쪽의 `KPG-Windows-x64.zip`까지 풀어야 한다. Actions 마지막 검사 단계에서 표시한 SHA-256은 안쪽 ZIP 기준이다.
+1. KPG-0.50.0-Windows-x64.zip을 직접 받은 경우 2단계로 이동한다. GitHub Actions에서 원하는 커밋의 **Windows portable** 실행이 성공했는지 확인하고 **KPG-Windows-x64** 아티팩트를 받는다. GitHub가 한 번 더 압축하므로 안쪽의 `KPG-Windows-x64.zip`까지 풀어야 한다. Actions 마지막 검사 단계에서 표시한 SHA-256은 안쪽 ZIP 기준이다.
 2. 폴더 전체를 짧은 로컬 경로에 푼다. 예를 들어 `C:\KPG` 아래에 `KPG.cmd`, `KPG-CLI.cmd`, `runtime` 폴더가 나란히 있어야 한다. 압축 탐색기 안에서 바로 실행하거나 실행 파일만 꺼내면 시작할 수 없다.
 3. **KPG.cmd**를 두 번 클릭하면 주 화면이 열린다. 프로젝트 파일을 이 실행 파일로 끌어다 놓아도 된다. 오류가 나면 콘솔 창에 표시된 내용을 확인한다.
 4. 명령행에서는 기존 문서의 `python -m kpg` 부분을 `.\KPG-CLI.cmd`로 바꾼다. 상대 경로는 명령을 실행한 폴더 기준이다.

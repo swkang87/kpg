@@ -1,0 +1,91 @@
+{
+  "field_id": "합성 단지",
+  "source": "사다리꼴 폭과 1대1 사면 해석해",
+  "kind": "site",
+  "mode": "synthetic",
+  "operator": "합성 입력자",
+  "adjusted": true,
+  "exposed": true,
+  "design": "trial_site.json",
+  "reference": "trial_reference.csv",
+  "conditions": "합성 평지와 종방향 단부 제외",
+  "standards": "예제 전용 내부 시험",
+  "min_checks": 3,
+  "limits": {
+    "extent_rate": 0.95,
+    "cut": {
+      "volume_rate": 0.95,
+      "max_abs_m3": 0.001
+    },
+    "fill": {
+      "volume_rate": 0.95,
+      "max_abs_m3": 0.001
+    }
+  },
+  "scope": {
+    "북측": [
+      {
+        "station_m": 10,
+        "face": "after",
+        "extent": null
+      },
+      {
+        "station_m": 20,
+        "face": "single",
+        "extent": 140
+      },
+      {
+        "station_m": 30,
+        "face": "single",
+        "extent": 180
+      },
+      {
+        "station_m": 40,
+        "face": "single",
+        "extent": 180
+      },
+      {
+        "station_m": 50,
+        "face": "single",
+        "extent": 180
+      },
+      {
+        "station_m": 60,
+        "face": "before",
+        "extent": 140
+      }
+    ],
+    "남측": [
+      {
+        "station_m": 20,
+        "face": "after",
+        "extent": null
+      },
+      {
+        "station_m": 30,
+        "face": "single",
+        "extent": 150
+      },
+      {
+        "station_m": 40,
+        "face": "single",
+        "extent": 150
+      },
+      {
+        "station_m": 50,
+        "face": "single",
+        "extent": 150
+      },
+      {
+        "station_m": 60,
+        "face": "single",
+        "extent": 150
+      },
+      {
+        "station_m": 70,
+        "face": "before",
+        "extent": 150
+      }
+    ]
+  }
+}

@@ -177,6 +177,10 @@ class RoadDialog(QDialog):
             reason = f'   {missing[0]["station_label"]}  {missing[0]["issue"]}' if missing else ""
             self.message(f"토공량 미산정   ·   결측 단면 {len(missing):,}개   ·   토적표를 만들지 않았습니다."
                          + reason, True)
+        from .terrain_link import notice
+        warning = notice(record.get("terrain_review"))
+        if warning:
+            self.message(self.notice.text() + "\n" + warning, True)
         if record.get("review_notice"):
             self.message(self.notice.text() + "\n" + record["review_notice"], True)
         has_overlay = (self.folder / "overlay.png").is_file()

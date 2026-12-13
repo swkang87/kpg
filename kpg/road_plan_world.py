@@ -55,7 +55,7 @@ def _verify(path, geometry):
             raise ValueError(f"실좌표 평면도 {layer}의 경계 좌표가 다릅니다")
 
 
-def write(path: Path, geometry: dict):
+def write(path: Path, geometry: dict, warning=""):
     """새 DXF의 평면선형·횡단·사면을 저장한 뒤 다시 읽어 도면 좌표를 대조한다."""
     doc = _drawing(ezdxf.units.M)
     doc.layers.add("SECTION", color=9, lineweight=13)
@@ -69,6 +69,10 @@ def write(path: Path, geometry: dict):
                 space.add_lwpolyline(segment[key], dxfattribs={"layer": layer})
     for station in geometry["stations"]:
         _mark(space, station)
+    if warning:
+        limits = [p for s in geometry["stations"] for p in _limits(s)]
+        text = space.add_text(warning, height=.5, dxfattribs={"layer": "NOTE", "style": "KPG"})
+        text.set_placement((min(p[0] for p in limits), max(p[1] for p in limits) + 3))
     with path.open("x", encoding="utf-8") as stream:
         doc.write(stream)
     _verify(path, geometry)

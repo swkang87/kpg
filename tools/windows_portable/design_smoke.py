@@ -41,6 +41,8 @@ def check_assets(repo, root):
                  ROAD_EDIT, "examples/design/road_edit_alignment.json", "examples/design/road_edit_points.csv",
                  SITE_PROJECT, "examples/design/site_points.csv", *LEDGER_PROJECTS,
                  *TRIAL_PROJECTS, "examples/design/trial_alignment.json", "examples/design/trial_points.csv",
+                 "examples/design/trial_registry.json", "examples/design/trial_protocol.json",
+                 "examples/design/trial_reference.csv", "examples/design/trial_time.json",
                  "examples/design/pipe.json", "examples/design/coverage.json", "examples/design/coverage_points.csv",
                  "examples/design/reconcile.json", "examples/design/audit_road.csv", "examples/design/ground.json", "examples/design/ground_survey.csv"):
         if (root / name).read_bytes() != (repo / name).read_bytes():
@@ -491,6 +493,13 @@ def check_review_examples(root, work, python):
     from openpyxl import load_workbook
     from PIL import Image
 
+    target = work/"합성 단지 검산"
+    subprocess.run([python, "-I", "-B", "-X", "utf8", "-m", "kpg", "design-trial",
+                    "demo", "--output", target], cwd=root, check=True)
+    summary, = target.glob("design-trial-*/trial.json")
+    trial = json.loads(summary.read_bytes())
+    if trial["field_approved"] or [r["kpg_m3"] for r in trial["summaries"]] != [870, 0, 0, 750]:
+        raise RuntimeError("합성 단지 원표 대조 결과가 다릅니다.")
     for name, code in (("pipe", 0), ("coverage", 3)):
         output = work / f"실행판 검산 {name}"
         args = ["-I", "-B", "-X", "utf8", "-m", "kpg", f"design-{name}",

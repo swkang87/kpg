@@ -150,9 +150,11 @@ def run(source: Path, output: Path, template: Path | None = None, previous: Path
         sections = design_sheets.write(folder/"sections", doc, project, record, revision, cross, inputs[source])
         rows = _rows(record, sections)
         data = geometry(rows, line, project["templates"])
-        road_plan_world.write(folder/"plan_world.dxf", data)
+        from .terrain_link import notice
+        road_plan_world.write(folder/"plan_world.dxf", data, notice(record.get("terrain_review")))
         issues = [*sections["issues"], *data["issues"]]
         manifest = dict(format="KPG-road-drawings/1", version=__version__, revision=revision,
+                        terrain_review=record.get("terrain_review"),
                         **identity, project_id=fingerprint(identity), source_sha256=inputs[source],
                         input_sha256=sections["input_sha256"], previous_sha256=inputs.get(previous),
                         layout_sha256=fingerprint([cfg, cross]), issues=issues,
@@ -173,6 +175,9 @@ def command(args):
     folder, data = run(args.project, args.output, args.template, args.previous, args.section_template)
     print(f'도로 설계도서 {len(data["stations"])}단면  평면 {len(data["plan_pages"])}장  '
           f'종단 {len(data["profile_pages"])}장  횡단 {len(data["section_pages"])}장')
+    from .terrain_link import notice
+    if warning := notice(data.get("terrain_review")):
+        print(warning)
     print(f'검토 사항 {len(data["issues"])}건   {folder}')
     if args.previous:
         print(f'이전 판과 다른 측점 {len(data["changes"])}건')

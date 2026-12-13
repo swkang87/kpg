@@ -35,3 +35,9 @@ inspect-layers-*/
 design-terrain-*/
 design-ground-*/
 관측이력/
+# 독립 시험 보관 대장과 현황 사본, 비공개 대조 결과
+*.sqlite*
+*.db
+*.db-*
+design-trial-*/
+design-handoff-*/

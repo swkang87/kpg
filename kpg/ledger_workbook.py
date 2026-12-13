@@ -130,6 +130,9 @@ class _Ledger:
         review = self.r["status"] == "review"
         self.merge(s, 0, tag, end, self.p["revision"]+("   검토 필요" if review else "   산출"), "hold" if review else "tag")
         line = ("도로" if self.p["kind"]=="road" else "단지")+"   ·   "+heading("project_id")+"     |     "+note
+        from .terrain_link import UNVERIFIED
+        if UNVERIFIED in self.p.get("source_issues", ()):
+            line = UNVERIFIED + "   |   " + line
         self.merge(s, 1, 0, end, line, "sub")
         s.set_row(1, max(24, 15*ceil(_width(line)/(sum(widths)*.86))))
         s.set_row(0, max(31, 21*ceil(_width(title+heading("name")+"     /     ")/(sum(widths[:tag])*.63)),

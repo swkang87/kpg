@@ -70,7 +70,9 @@ class Page:
         self.text(47, h-16.5, f"{index:02} / {total:02}     {title}", "TITLE", 4.2)
         self.text(w/2, h-16.5, f"{crs}     |     표고 기준   {cfg['datum'] or '미확인'}     |     단위  m")
         stamp = f"KPG   검토용   |   {revision}" if revision else "KPG     검토용 가변 서식"
-        self.text(w-55, h-16.5, stamp, "NOTE", 2.45 if revision else 3)
+        if cfg.get("warning"):
+            self.text(w-55, h-19.3, cfg["warning"], "NOTE", 2.45)
+        self.text(w-55, h-(14 if cfg.get("warning") else 16.5), stamp, "NOTE", 2.45 if revision else 3)
         # 최소 A3에서도 회사 20자, 공사명 30자, 도면번호 10자와 서명 6자가 들어간다.
         x = 10
         for label, value, size in (("회사명", cfg["company"], 76), ("공사명", cfg["project"], w-316),

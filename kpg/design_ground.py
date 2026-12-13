@@ -53,12 +53,17 @@ def _conditions(spec, design):
 
 def _policy(data):
     raw = data.get("policy", {})
-    _fields(raw, "", "min_samples min_checks block_m zone_spread_m review_m")
+    _fields(raw, "", "min_samples min_checks block_m zone_spread_m review_m gcp_radius_m surface_min_checks")
     policy = dict(min_samples=3, min_checks=3, block_m=5., zone_spread_m=.3) | raw
     for field in ("min_samples", "min_checks"):
         if type(policy[field]) is not int or not 3 <= policy[field] <= tin.MAX_CHECKS:
             raise ValueError(f"{field}에는 3~{tin.MAX_CHECKS} 사이의 정수를 입력하세요.")
-    for field in ("block_m", "zone_spread_m", "review_m"):
+    from .design_ground_stats import SURFACES
+    minima = policy.get("surface_min_checks", {})
+    if not isinstance(minima, dict) or not minima.keys() <= set(SURFACES) or any(
+            type(n) is not int or not policy["min_checks"] <= n <= tin.MAX_CHECKS for n in minima.values()):
+        raise ValueError("지표별 표본 하한은 전체 기본 하한 이상으로 지정하세요")
+    for field in ("block_m", "zone_spread_m", "review_m", "gcp_radius_m"):
         if field in policy:
             _positive(policy[field], field)
     return policy
@@ -211,7 +216,7 @@ def _transfer(path, nodes, logs, folder, tracked, hold, updated):
         return "input/" + draft.name, rows
 
 
-def _run(project, spec, tracked, folder):
+def _run(project, spec, tracked, folder, custody=None):
     _fields(spec, "schema_version design survey", "policy terrain_height survey_height patches raw_terrain "
             "camera_checks engine minutes observation_history")
     if spec["schema_version"] != "KPG-ground/1":
@@ -226,6 +231,8 @@ def _run(project, spec, tracked, folder):
     if not isinstance(terrain, dict) or terrain.get("kind") not in ("tin", "tin_link"):
         raise ValueError("설계 입력의 terrain.kind에 tin_link 또는 tin이 필요합니다.")
     hold = _conditions(spec, design)
+    if custody and hold:
+        raise ValueError("관측 기준 미확인으로 접수 보류 " + " / ".join(hold))
     obs_path, _ = _source(project.parent, spec["survey"], tracked)
     src_path, _ = _source(path.parent, terrain, tracked)
     points = survey_points(obs_path)
@@ -235,6 +242,14 @@ def _run(project, spec, tracked, folder):
         nodes = tin._csv(src_path, tin.MAX_NODES, None)
         mesh = _mesh(nodes, terrain)
     history = observation_history.prepare(project.parent, spec, points, tracked[obs_path], design, mesh, hold)
+    from .geometry_runtime import faces_sha256, versions
+    from .ground_influence import influence
+    link = mesh.link or {}
+    context = dict(terrain_sha256=tracked[src_path], faces_sha256=faces_sha256(mesh),
+                   origin_sha256=link.get("origin", {}).get("source_sha256", tracked[src_path]),
+                   grid_sha256=(link.get("grid") or {}).get("grid_reference_sha256"), policy=policy,
+                   patches=spec.get("patches", []), survey_reference=[spec["survey"].get(key) for key in
+                   ("horizontal_crs", "vertical_datum", "length_unit")])
     source = samples(mesh, nodes, points, "지면 분류 후")
     checks, blocked, warnings = height_checks(source, policy)
     hold.extend(warnings)
@@ -268,6 +283,8 @@ def _run(project, spec, tracked, folder):
     if not targets:
         hold.append("독립 검사점 또는 횡단 실측점 부족")
     for item in quality:
+        if item["valid"] < policy.get("surface_min_checks", {}).get(item["surface"], policy["min_checks"]):
+            item["review"] = "미검증"
         if item["stage"] != "원자료" and item["surface"] in targets and item["review"] == "미검증":
             hold.append(item["surface"] + " 독립 실측 표본 또는 단차 대조 부족")
     camera = None
@@ -289,8 +306,26 @@ def _run(project, spec, tracked, folder):
             updated.link["revisions"][-1]["observations"] = history[-1]["sha256"]
         result, sections = _transfer(path, revised, logs, folder, tracked, hold, updated)
 
+    context["eligible"] = bool(result and mesh.link)
+    receipt = None
+    if custody:
+        registry, bundle, proofs = custody
+        event = registry.accept(bundle, history, context, proofs)
+        receipt = dict(bundle=bundle, sequence=event["data"]["sequence"], received=event["received"],
+                       registry=registry.config["id"], sha256=event["sha256"])
+    registered = bool(receipt and result and mesh.link)
+    details, impacts = influence(mesh, logs, source, records[-1], policy, registered)
+    if details:
+        write_csv(folder / "influence.csv", tuple(details[0]), details)
+    summaries = [{**{k: v for k, v in item.items() if not isinstance(v, dict) and k != "gcp_stats"},
+                  **{stage+"_rmse_m": (item[stage] or {}).get("rmse_m")
+                     for stage in ("before", "after", "outside_stats", "gcp_stats")}}
+                 for item in impacts]
+    write_csv(folder / "influence_summary.csv", tuple(summaries[0]), summaries)
     observations = [point for stage in records for point in stage]
     for row in observations:
+        if not registered and row["purpose"] == "독립 검증":
+            row["purpose"] = "참고 대조 · 독립성 미확인"
         delta = row["delta_m"]
         row["candidate"] = ("결측" if delta is None else
                             "표고차 이상" if abs(delta) >= policy["block_m"] else
@@ -308,6 +343,9 @@ def _run(project, spec, tracked, folder):
                   input=spec, policy=policy, revision=design.get("revision"),
                   source_sha256={str(k): v for k, v in tracked.items()},
                   checks=checks, surfaces=quality, camera_checks=camera, edits=logs,
+                  receipt=receipt, terrain_context=context, runtime=versions(), influence=impacts,
+                  independence="독립 검증 후보" if registered else "독립성 미확인",
+                  omission_approved=False,
                   affected_sections=sum(r["changed"] for r in sections), sections=len(sections))
     from .design_ground_plot import draw
     draw(folder, report, mesh, records[-1], sections)
@@ -322,15 +360,25 @@ def _run(project, spec, tracked, folder):
     return report
 
 
-def run(project_path: Path, output: Path) -> tuple[Path, dict]:
+def run(project_path: Path, output: Path, *, registry=None, bundle=None, proofs=None) -> tuple[Path, dict]:
     project = _file(Path(project_path))
     raw = project.read_bytes()
     spec = parse_json(raw.decode("utf-8-sig"))
+    if registry is not None or bundle is not None or proofs is not None:
+        from .trial_register import transaction
+        if not registry or not bundle:
+            raise ValueError("독립 접수는 보관 대장과 발급된 묶음 ID를 함께 지정하세요")
+        with transaction(registry) as book:
+            return _publish(output, "design-ground", lambda folder: _run(
+                project, spec, {project: _digest(raw)}, folder, (book, bundle, proofs or {})))
     return _publish(output, "design-ground", lambda folder: _run(project, spec, {project: _digest(raw)}, folder))
 
 
 def command(args):
-    folder, result = run(args.project, args.output)
+    from .evidence import read_record
+    folder, result = run(args.project, args.output, registry=args.registry, bundle=args.bundle,
+                         proofs=read_record(args.proofs) if args.proofs else None)
+    print(result["independence"], "/ 실측 생략 승인 전")
     print(f"{result['assessment']}   {folder}")
     if result["transfer_ready"]:
         print(f"설계 입력  {folder / result['design']}")

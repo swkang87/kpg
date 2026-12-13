@@ -92,7 +92,7 @@ def _save(path, value):
                     encoding="utf-8", newline="\n")
 
 
-def _render(folder, project, sections, original, original_sha):
+def _render(folder, project, sections, original, original_sha, *, terrain_notice=""):
     from .design_workbook import write_table
 
     policy = project["quantity_policy"]
@@ -131,6 +131,9 @@ def _render(folder, project, sections, original, original_sha):
     record["revision_sha256"] = fingerprint(record)
     _save(folder / "result.json", record)
     _save(folder / "table.json", {"format": "KPG-earthwork-table/1", **asdict(table)})
+    if terrain_notice:
+        from dataclasses import replace
+        table = replace(table, name=terrain_notice + "   |   " + table.name)
     write_table(folder / "earthwork.xlsx", table)
     return record
 

@@ -127,7 +127,10 @@ def run(path, output, previous=None):
 
 def command(args):
     folder, report = run(args.project, args.output, args.previous)
+    from .terrain_link import UNVERIFIED
     print(f"관보 토적표  {folder / 'ledger.xlsx'}")
+    if UNVERIFIED in report["project"].get("source_issues", ()):
+        print(UNVERIFIED)
     for key, label in (("cut_m3", "절토"), ("fill_m3", "성토"), ("net_m3", "순토량(환산계수 미적용)")):
         value = report["display_totals"][key]
         print(label, "미산정" if value is None else f"{value:,.6f} ㎥")

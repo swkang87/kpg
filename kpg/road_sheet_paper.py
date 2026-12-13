@@ -76,7 +76,8 @@ def publish(folder, plans, profiles, cfg, manifest):
     title = _heading(cfg["project"] or manifest["name"], 30, "공사명", issues)
     datum = _heading(manifest["vertical_datum"], 20, "표고 기준", issues)
     revision = _heading(manifest["revision"], 30 if manifest["revision"].isascii() else 12, "판번호", issues)
-    frame = dict(cfg, project=title, datum=datum)
+    from .terrain_link import notice
+    frame = dict(cfg, project=title, datum=datum, warning=notice(manifest.get("terrain_review")))
     offset = 0
     for pages in (plans, profiles):
         if not pages or any(not p.origins for p in pages):

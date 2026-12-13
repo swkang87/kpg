@@ -195,6 +195,7 @@ def _differences(expected, actual, *, cross_version=False):
 
 def check(private, output, *, case=None, from_version=None):
     """두 번 모두 독립 실행하고 실패한 회차와 예상된 보류를 구별한다."""
+    from .geometry_runtime import versions
     version = __version__ if from_version is None else from_version
     digest, expected = _baseline(private, version)
     cases = _CASES if case is None else (case,)
@@ -229,7 +230,7 @@ def check(private, output, *, case=None, from_version=None):
     matched = sum(row["state"] == "matched" for row in attempts)
     passed = unchanged and matched == len(attempts) == 2 * len(cases)
     summary = dict(format="KPG-design-regression/1", version=__version__, from_version=version, baseline_sha256=digest,
-                   unchanged=unchanged, passed=passed, matched=matched, attempts=attempts)
+                   unchanged=unchanged, passed=passed, matched=matched, attempts=attempts, runtime=versions())
     (output / "check.json").write_bytes(json.dumps(summary, ensure_ascii=False, allow_nan=False, indent=2).encode())
     _require(passed, "입력 변경, 실행 실패 또는 결과 차이가 있습니다. check.json을 확인하세요.")
     return summary

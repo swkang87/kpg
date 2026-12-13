@@ -62,12 +62,12 @@ def draw(folder, report, mesh, samples, sections):
             color = red
             text(x+11, y, row["id"], 18, color, 100)
         d.ellipse((x-7, y-7, x+7, y+7), color, "#ffffff", 2)
-    for i, (name, color) in enumerate((("높이 대조", green), ("독립 실측", blue), ("보완 범위·점", orange),
+    for i, (name, color) in enumerate((("높이 대조", green), ("검사점·횡단", blue), ("보완 범위·점", orange),
                                        ("변경 측점", "#713d9a"), ("결측·이상", red))):
         text(84+210*i, 723, "●  "+name, 22, color)
     d.rounded_rectangle((33, 786, 1167, 1150), 16, "#ffffff")
     last = report["surfaces"][-4:]
-    text(62, 828, last[0]["stage"]+"   /   독립 실측과 지형의 표고차", 27)
+    text(62, 828, last[0]["stage"]+"   /   검사점·횡단 표고차   ·   "+report["independence"], 27)
     for i, (key, title) in enumerate((("surface", "지표"), ("count", "유효 / 대상"), ("bias_m", "편향 (m)"),
                                      ("rmse_m", "RMSE (m)"), ("max_abs_m", "최대 절대차 (m)"),
                                      ("max_step_abs_m", "단차 오차 (m)"))):

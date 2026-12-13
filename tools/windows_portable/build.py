@@ -21,6 +21,8 @@ EXAMPLES = ("examples/design/design.json", "examples/design/fieldbook.csv",
             "examples/design/ledger.json", "examples/design/ledger_next.json",
             "examples/design/trial_road.json", "examples/design/trial_site.json",
             "examples/design/trial_alignment.json", "examples/design/trial_points.csv",
+            "examples/design/trial_registry.json", "examples/design/trial_protocol.json",
+            "examples/design/trial_reference.csv", "examples/design/trial_time.json",
             "examples/design/pipe.json", "examples/design/coverage.json", "examples/design/coverage_points.csv",
             "examples/design/reconcile.json", "examples/design/audit_road.csv", "examples/design/ground.json", "examples/design/ground_survey.csv")
 SCHEMAS = ("designcore/schema/design-v1.schema.json", "designcore/schema/design-v2.schema.json",

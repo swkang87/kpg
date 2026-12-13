@@ -43,7 +43,8 @@ def _road_preview(data, line, interval, terrain, boundary, previous=None, *, sec
     road._assign_quantities(rows, ({k: getattr(r, k) for k in fields} for r in result.rows))
     last = result.rows[-1]
     complete = last.cumulative_cut_m3 is not None and not any(map(road.terrain_span.blocked, rows))
-    return dict(sections=rows, plan_xy=_plan(line), reviews=design_checks.review_rows(data, line, rows, previous),
+    from .terrain_link import describe
+    return dict(terrain_review=describe(terrain), sections=rows, plan_xy=_plan(line), reviews=design_checks.review_rows(data, line, rows, previous),
                 quantity_complete=complete,
                 cut_m3=last.cumulative_cut_m3 if complete else None, fill_m3=last.cumulative_fill_m3 if complete else None)
 

@@ -207,7 +207,8 @@ def _runtime():
              code.parent / "designcore/project.py", code.parent / "designcore/work_items.py",
              code.parent / "designcore/schema/preflight-v1.schema.json"]
     hashes = {p.name: hashlib.sha256(p.read_bytes().replace(b"\r\n", b"\n")).hexdigest() for p in files}
-    return dict(kind="windows" if embedded else "development", os=os.name, platform=sys.platform,
+    from .geometry_runtime import versions
+    return dict(geometry=versions(), kind="windows" if embedded else "development", os=os.name, platform=sys.platform,
                 executable_sha256=sha256(exe), launcher_sha256=sha256(launcher) if embedded else None,
                 code_sha256=base._digest(hashes), version=__version__, python=sys.version.split()[0])
 

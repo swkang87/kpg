@@ -340,7 +340,7 @@ def _design(data):
     return parse_project(json.dumps(spec, ensure_ascii=False))
 
 
-def _output(folder, sections, rows, project):
+def _output(folder, sections, rows, project, warning=""):
     if all(s.ground for s in sections) and not any(map(terrain_span.blocked, rows)):
         # 이후 design-run에서 같은 계산을 재현할 수 있도록 저장한 야장을 다시 읽어 계산한다.
         write_csv(folder / "fieldbook.csv", COLUMNS, _fieldbook(sections))
@@ -348,7 +348,7 @@ def _output(folder, sections, rows, project):
         path = folder / "design.json"
         _save(path, project)
         original, parsed, tracked = _inputs(path)
-        result = _render(folder, resolve(original), parsed, original, tracked[path])
+        result = _render(folder, resolve(original), parsed, original, tracked[path], terrain_notice=warning)
         calculated = result["rows"]
         totals = result["summaries"]
     else:
@@ -428,14 +428,16 @@ def run(project_path, output):
                                           if r["manual"] and not r["stale"] and not r["problem"]]
         if reviews or data.get("geometry_reviews"):
             design_checks.report(folder, reviews, data.get("geometry_reviews", []))
-        totals = _output(folder, sections, rows, project)
+        from .terrain_link import describe, notice
+        review = describe(terrain)
+        warning = notice(review)
+        totals = _output(folder, sections, rows, project, warning)
         record = {
             "format": "KPG-road-result/1", "kpg_version": __version__,
             "input": data, "source_sha256": hashes,
             "sections": rows, "reviews": reviews, "summaries": totals, "quantity_complete": bool(totals),
         }
-        from .terrain_link import describe
-        record["terrain_review"] = describe(terrain)
+        record["terrain_review"] = review
         terrain_span.write(folder, record, rows)
         if boundary and "purpose" not in data["pavement_boundary"]:
             record["boundary_migration"] = {"from": "KPG-road/1", "purpose": "planned_target",
@@ -450,14 +452,14 @@ def run(project_path, output):
             from .design_item_table import write_items
 
             record["work_item_notes"] = list(items.review_notes)
-            record["work_item_totals"] = write_items(folder, rows, items.review_notes) if totals else None
+            record["work_item_totals"] = write_items(folder, rows, tuple(filter(None, (warning, *items.review_notes)))) if totals else None
         if reference is not None:
             from .design_overlay import draw_comparison
 
             draw_comparison(folder, reference, data["alignment_id"], rows)
         fields = [k for k, v in rows[0].items() if not isinstance(v, (list, dict))]
         write_csv(folder / "profile.csv", fields, rows)
-        draw(folder, rows)
+        draw(folder, rows, warning)
         _save(folder / "road.json", record)
         _verify_inputs(inputs)
         return record

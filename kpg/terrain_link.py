@@ -232,12 +232,19 @@ def _restore(data):
     return nodes, mesh, summary
 
 
+UNVERIFIED = "원본 유효면 미확인"
+
+
+def notice(review):
+    return UNVERIFIED if review and review.get("status") == UNVERIFIED else ""
+
+
 def describe(terrain):
     mesh = getattr(terrain, "mesh", None)
     if mesh is None:
         return {"source": "DXF 지형선"}
     if not mesh.link:
-        return {"source": "절점 CSV", "status": "원본 유효면 미확인"}
+        return {"source": "절점 CSV", "status": UNVERIFIED}
     data = mesh.link
     return dict(
         status="저장된 면 사용",

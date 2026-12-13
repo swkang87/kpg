@@ -95,7 +95,11 @@ def _convert(record):
             raise ValueError(f"{line} 노선에 양의 길이 구간이 없어 수량표를 만들 수 없습니다")
     kind = "road" if road else "site" if site else meta["mode"]
     rows = record["sections" if road else "rows"]
+    from .terrain_link import notice
     sections, issues = [], []
+    warning = notice(record.get("terrain_review"))
+    if warning:
+        issues.append(warning)
     if not complete:
         issues.append("원판에 미산정 구간이 있습니다. 결측을 0으로 처리하지 않습니다.")
     if record.get("review_notice"):

@@ -67,7 +67,7 @@ def _cross_bounds(row):
     return _bounds(p for key in _LINES for p in row[key])
 
 
-def _drawing(sections):
+def _drawing(sections, warning=""):
     doc = ezdxf.new("R2010", units=ezdxf.units.M)
     doc.styles.add("KPG_KR", font="malgun.ttf")
     for layer, color in (("종단_계획", 1), ("종단_지반", 3), ("기준선", 8), ("주기", 7), ("미산정", 30)):
@@ -98,6 +98,8 @@ def _drawing(sections):
     for key, layer in (("ground_z_m", "종단_지반"), ("design_z_m", "종단_계획")):
         for path in _profile(sections, key):
             line(layer, path)
+    if warning:
+        note(x0, high+9*h, warning, h)
     note(x0, high+6*h, "KPG   |   종단면   ·   누가거리 / 표고 (m)   ·   높이 배율 1", h*1.4)
     note(x0, high+3*h, "입력 단면 중심을 직선으로 연결   /   지반 결측은 연결하지 않음", h)
     base = floor(low) - 3*h
@@ -248,7 +250,7 @@ def _preview(sections):
     return image
 
 
-def draw(folder: Path, sections: list[dict]) -> None:
+def draw(folder: Path, sections: list[dict], warning="") -> None:
     """기존 파일을 보존하고 두 파일이 모두 작성될 때만 결과를 남긴다."""
     if not sections:
         raise InputError("도로 도면에 표시할 단면이 없습니다")
@@ -258,7 +260,7 @@ def draw(folder: Path, sections: list[dict]) -> None:
     try:
         with dxf.open("x", encoding="utf-8") as stream:
             created.append(dxf)
-            _drawing(sections).write(stream)
+            _drawing(sections, warning).write(stream)
         info = PngImagePlugin.PngInfo()
         info.add_itxt("Title", "도로 종단과 횡단 표본 검토")
         with png.open("xb") as stream:

@@ -5,6 +5,8 @@ from .config import InputError
 
 
 def add_operations(commands):
+    from .trial_cli import add_trial
+    add_trial(commands)
     link = commands.add_parser("design-terrain", help="선택한 제약 삼각망을 도로·단지 설계 사본에 연결")
     link.add_argument("--source", type=Path, required=True, help="TIN 결과 폴더 또는 terrain.kpgtin")
     link.add_argument("--project", type=Path, required=True, help="도로 또는 단지 입력 JSON")
@@ -55,6 +57,10 @@ def add_operations(commands):
         task.add_argument("--project", type=Path, required=True, help="입력 JSON 파일")
         task.add_argument("--output", type=Path, required=True, help="결과를 둘 상위 폴더")
         task.set_defaults(operation=action)
+        if name == "design-ground":
+            task.add_argument("--registry", type=Path, help="보관자 관측 대장")
+            task.add_argument("--bundle", help="보관자가 발급한 묶음 ID")
+            task.add_argument("--proofs", type=Path, help="보관자가 검토한 재관측 증빙 JSON")
         if name == "design-drawings":
             task.add_argument("--template", type=Path, help="평면·종단 출력 서식 JSON")
             task.add_argument("--section-template", type=Path, help="횡단면도 출력 서식 JSON")

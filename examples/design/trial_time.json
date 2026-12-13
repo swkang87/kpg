@@ -1,0 +1,28 @@
+{
+  "experience": "합성 숙련자",
+  "prior_knowledge": "예제 숙지",
+  "sequence": "수작업 후 KPG",
+  "intervals": [
+    {
+      "method": "수작업",
+      "stage": "종횡단",
+      "activity": "작업",
+      "start_min": 0,
+      "end_min": 30
+    },
+    {
+      "method": "KPG",
+      "stage": "종횡단",
+      "activity": "기계대기",
+      "start_min": 0,
+      "end_min": 10
+    },
+    {
+      "method": "KPG",
+      "stage": "검수",
+      "activity": "작업",
+      "start_min": 5,
+      "end_min": 20
+    }
+  ]
+}
