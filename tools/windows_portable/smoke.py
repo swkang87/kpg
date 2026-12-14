@@ -295,9 +295,42 @@ def mass_tools_smoke(root, review, book):
     if ([r["interval_status"] for r in checked["rows"]] != ["start","start","same"]
             or not (out/"sheets.pdf").is_file() or record["cut_m3"] is not None):
         raise RuntimeError("선택 횡단면도와 누락 구간 확인 실패")
+    selection_smoke(root, book, sections, out)
     for view in (editor, d, tools, form, sections):
         view.close()
     print("66~70차 한글 경로 엑셀 입출력, 구간 보조기능, 설계변경, 양식과 선택 도면 검산 확인", flush=True)
+
+
+def selection_smoke(root, book, sections, out):
+    from shutil import copytree
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from kpg import design_sheets
+    from kpg.sheet_dialog import SheetDialog
+
+    moved = copytree(out, root/"다음 날"/"선택 횡단")
+    sections.load_folder(moved)
+    drawing = ezdxf.readfile(moved/"sheets.dxf")
+    panel = next(e for e in drawing.modelspace().query("LWPOLYLINE") if e.has_xdata("KPG_XS")
+                 and [t.value for t in e.get_xdata("KPG_XS")][1:] == ["S0002", "design"])
+    panel[1] = (panel[1][0], panel[1][1]-.2)
+    copy = root/"선택 횡단 직후 수정.dxf"
+    drawing.saveas(copy)
+    dialog = SheetDialog(sections)
+    dialog.connect_book(book, None, selection=sections.link)
+    dialog.drawing.setText(str(copy))
+    dialog.results[1] = design_sheets.check(dialog.original, copy, root)
+    dialog._display()
+    dialog.filter.setCurrentIndex(1)
+    QTest.keyClick(dialog.table, Qt.Key_Return)
+    rows = dialog.report["rows"]
+    if (not dialog.return_station or dialog.return_station["sheet_id"] != "S0006"
+            or dialog.return_station["face"] != "after" or len(dialog.model.rows) != 2
+            or abs(rows[1]["delta_fill_m2"]+.012875) > 1e-9
+            or abs(rows[2]["delta_fill_m3"]+.064375) > 1e-9):
+        raise RuntimeError("선택 도면 검산과 원 단면 복귀 실패")
+    dialog.close()
+    print("71차 한글 경로 발췌 도면 재개방, 수정 검산과 직후 원 단면 복귀 확인", flush=True)
 
 
 def office_smoke():

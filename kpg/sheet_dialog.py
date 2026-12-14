@@ -90,7 +90,7 @@ class SheetDialog(QDialog):
         super().__init__(parent)
         self.job = self.folder = self.report = None
         self.results = [None, None]
-        self.book = self.return_station = None
+        self.book = self.selection = self.return_station = None
         self.setWindowTitle("KPG   |   횡단면도 작성 및 DXF 검산")
         self.resize(1100, 735)
         box = QVBoxLayout(self)
@@ -169,6 +169,10 @@ class SheetDialog(QDialog):
         self.preview = _Preview()
         area.addWidget(self.preview, 6)
         box.addLayout(area, 1)
+        self.origin = label("", "reading")
+        self.origin.setWordWrap(True)
+        self.origin.hide()
+        box.addWidget(self.origin)
         self.reason = QPlainTextEdit()
         self.reason.setReadOnly(True)
         self.reason.setAccessibleName("선택한 단면의 검토 사유")
@@ -204,20 +208,27 @@ class SheetDialog(QDialog):
         self.tabs.currentChanged.connect(self._display)
         self._display()
 
-    def connect_book(self, book, station):
-        self.book = book
+    def connect_book(self, book, station, *, selection=None):
+        self.book, self.selection = book, selection
         self.table.enter.connect(self.edit_selected)
-        self.target_id = station["sheet_id"]
-        self.original = book.folder/"sections"/"sheets.json"
-        self.original_digest = sha256(self.original)
+        if selection:
+            self.setWindowTitle("KPG   |   선택 횡단면도 수정 사본 검산")
+            self.target_id = None
+            self.original = selection.path
+            self.original_digest = selection.digest
+        else:
+            self.target_id = station["sheet_id"]
+            self.original = book.folder/"sections"/"sheets.json"
+            self.original_digest = sha256(self.original)
+            self.drawing.setText(str(self.original.with_suffix(".dxf")))
         self.manifest.setText(str(self.original))
-        self.drawing.setText(str(self.original.with_suffix(".dxf")))
         self.output.setText(str(book.folder.parent))
         self.tabs.setCurrentIndex(1)
         self.tabs.setTabEnabled(0, False)
         self.back.show()
         self._display()
-        self._message(f'{station["sheet_label"]}   ·   검산할 DXF만 편집한 사본으로 바꾸세요.')
+        if not selection:
+            self._message(f'{station["sheet_label"]}   ·   검산할 DXF만 편집한 사본으로 바꾸세요.')
 
     def edit_selected(self):
         index = self.table.currentIndex()
@@ -226,7 +237,16 @@ class SheetDialog(QDialog):
             if not index.isValid() or not self.report or self.report["manifest_sha256"] != self.original_digest:
                 raise ValueError("같은 도서의 검산 결과에서 단면을 선택하세요.")
             row = self.model.rows[index.row()]
-            station = self.book.by_id.get(row.get("id"))
+            if self.selection:
+                self.selection.verify(self.book.edition)
+                if (self.report["manifest_id"] != self.selection.drawing_id
+                        or sha256(Path(self.drawing.text().strip())) != self.report["drawing_sha256"]):
+                    raise ValueError("수정 사본이 바뀌었습니다. 다시 검산하세요.")
+                if row.get("held"):
+                    raise ValueError("식별 또는 검산을 보류한 단면입니다. 원래 발췌 도면의 사본을 확인하세요.")
+                station = self.selection.stations.get(row.get("id"))
+            else:
+                station = self.book.by_id.get(row.get("id"))
             if not station or (row.get("station_m"), row.get("face")) != (station["station_m"], station["face"]):
                 raise ValueError("설계판의 측점·전후 구분을 확인할 수 없습니다.")
             self.return_station = station
@@ -291,6 +311,8 @@ class SheetDialog(QDialog):
             self.back.setEnabled(bool(mode and self.report))
         self.hint.setText("차이는 검산 도면에서 원판 수량을 뺀 값입니다. ㎥는 이전 단면부터의 구간 차이입니다. 설계 원본은 유지합니다."
                           if mode else "설계 입력이나 저장한 판을 선택하세요. CAD 편집은 DXF 사본에서 진행하세요.")
+        if self.selection:
+            self.hint.setText(f"선택 횡단   /   {self.original.parent.name}    ·    행을 선택하고 Enter를 누르면 원 단면을 엽니다. 도형 차이는 자동 반영하지 않습니다.")
         self.generate.setText("검산 실행" if mode else "도면 작성")
         self.location.setText(str(self.folder) if self.folder else "")
         self.preview.setVisible(not mode)
@@ -334,6 +356,10 @@ class SheetDialog(QDialog):
         self._message(f"{summary}   ·   검토 사항 {total}건", self.report["status"] == "review")
 
     def _refresh(self):
+        self.origin.hide()
+        self.origin.clear()
+        if self.selection:
+            self.back.setEnabled(False)
         self.reason.hide()
         self.reason.clear()
         mode = self.tabs.currentIndex()
@@ -350,6 +376,10 @@ class SheetDialog(QDialog):
                     _check_row(row, item)
                     if self.book:
                         item.update(id=row["id"], station_m=row["station_m"], face=row["face"])
+                    if self.selection:
+                        item["held"] = row["status"] == "hold"
+                        if row["status"] == "same" and row["interval_status"] == "changed":
+                            item["state"] = "구간 영향"
                 else:
                     item["bbox"] = row["bbox"]
                 if not self.filter.currentIndex() or item["issue"] or row.get("status", "same") != "same":
@@ -364,7 +394,7 @@ class SheetDialog(QDialog):
         self.zoom.setEnabled(not mode and bool(rows) and "bbox" in rows[0])
         if rows:
             first = next((i for i, row in enumerate(rows) if row["issue"]), 0) if mode else 0
-            if self.book:
+            if self.book and self.target_id:
                 first = next((i for i, r in enumerate(rows) if r.get("id") == self.target_id), None)
             if first is not None:
                 self.table.selectRow(first)
@@ -376,10 +406,22 @@ class SheetDialog(QDialog):
 
     def _select(self, index):
         if not index.isValid():
+            if self.selection:
+                self.origin.hide()
+                self.back.setEnabled(False)
             return
         row = self.model.rows[index.row()]
         if self.book and "id" in row:
             self.target_id = row["id"]
+        if self.selection and "id" in row:
+            source = self.selection.stations.get(row["id"])
+            self.back.setEnabled(bool(source) and not row["held"])
+            if source:
+                page = Path(source["section_page"]).stem.removeprefix("sheet-")
+                self.origin.setText(f'{source["sheet_label"]}    /    발췌 {row["id"]} · 횡단 {row["sheet"]:03d}'
+                                    f'    →    원 단면 {source["sheet_id"]} · 횡단 {page}'
+                                    + ("    /    편집 복귀 보류" if row["held"] else ""))
+                self.origin.show()
         self.reason.setPlainText(row["issue"])
         self.reason.setVisible(bool(row["issue"]))
         if "sheet" in row and not self.tabs.currentIndex():
@@ -451,6 +493,9 @@ class SheetDialog(QDialog):
         if self.book:
             try:
                 self.book._active()
+                if self.selection:
+                    self.selection.verify(self.book.edition)
+                    outside(output, self.original.parent)
                 if not mode or first != self.original or sha256(first) != self.original_digest:
                     raise ValueError("현재 도서의 원본 검산 기록을 확인하세요.")
                 outside(output, self.book.editor.saved_folder, self.book.folder)
@@ -468,7 +513,11 @@ class SheetDialog(QDialog):
         job.deleteLater()
         self._busy(False)
         if job.error:
-            self._message(str(job.error), True)
+            hint = "    발췌 폴더와 그 안의 sheets.dxf에서 만든 사본을 확인하세요." if self.selection else ""
+            self._message(str(job.error)+hint, True)
+            return
+        if self.selection and job.result[1]["manifest_sha256"] != self.original_digest:
+            self._message("발췌 기록이 변경되었습니다. 원래 발췌 폴더를 다시 여세요.", True)
             return
         self.results[self.tabs.currentIndex()] = job.result
         self._display()

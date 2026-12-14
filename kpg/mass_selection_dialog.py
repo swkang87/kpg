@@ -1,7 +1,9 @@
-"""같은 발행판에서 측점과 직전·직후를 골라 부분 도서를 만든다."""
+"""같은 발행판에서 단면을 골라 출력하고, 발췌 도면의 수정 사본을 검산한다."""
+from pathlib import Path
+
 from PySide6.QtCore import QSignalBlocker, Qt, QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QAbstractItemView, QDialog, QDoubleSpinBox, QHBoxLayout,
+from PySide6.QtWidgets import (QAbstractItemView, QDialog, QDoubleSpinBox, QFileDialog, QHBoxLayout,
                                QHeaderView, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout)
 from . import mass_selection
 from .desktop_widgets import button, label
@@ -11,7 +13,7 @@ class SelectionDialog(QDialog):
     def __init__(self, parent, edition, data, current):
         super().__init__(parent)
         self.edition, self.rows = edition, data["stations"]
-        self.job = self.output = None
+        self.job = self.output = self.link = self.return_station = None
         self.setWindowTitle("횡단면도    |    선택 단면 출력")
         self.resize(850, 645)
         box = QVBoxLayout(self)
@@ -60,9 +62,13 @@ class SelectionDialog(QDialog):
         box.addWidget(self.status)
         foot = QHBoxLayout()
         box.addLayout(foot)
+        self.reopen = button("발췌 폴더 열기", "folder-open-outline", self.pick_folder,
+                             tooltip="이 도서에서 이전에 선택 출력한 폴더를 엽니다.")
+        foot.addWidget(self.reopen)
         self.open = button("저장 폴더", "", self.open_folder)
-        self.open.setEnabled(False)
         foot.addWidget(self.open)
+        self.audit = button("수정 사본 검산", "compare", self.verify_copy)
+        foot.addWidget(self.audit)
         foot.addStretch()
         foot.addWidget(button("닫기", "", self.reject))
         self.apply = button("선택 DXF · PDF 출력", "play", self.run, "primary")
@@ -86,12 +92,15 @@ class SelectionDialog(QDialog):
                     if self.table.item(n,0).checkState() == Qt.Checked]
         self.apply.setEnabled(bool(self.ids))
         self.status.setText(f"출력 {len(self.ids)} / 전체 {len(self.rows)}단면    ·    전체 토량은 원 도서를 확인하세요.")
+        self.link = self.output = None
         self.open.setEnabled(False)
+        self.audit.setEnabled(False)
 
     def run(self):
         from .desktop import Job
         if self.job or not self.ids:
             return
+        self.count()
         ids = tuple(self.ids)
         edition = self.edition
         self.job = Job(lambda _: mass_selection.publish(edition,ids,edition.path.parent.parent), self)
@@ -107,9 +116,48 @@ class SelectionDialog(QDialog):
         if job.error:
             self.status.setText("출력 보류    "+str(job.error))
             return
-        self.output, info = job.result
+        folder, info = job.result
+        self.load_folder(folder, f"{info['pages']}장  /  확인 {len(info['issues'])}건")
+
+    def pick_folder(self):
+        name = QFileDialog.getExistingDirectory(self, "선택 출력한 발췌 폴더", str(self.edition.path.parent.parent))
+        if name:
+            self.load_folder(Path(name))
+
+    def load_folder(self, folder, detail="이전 발췌본"):
+        try:
+            link = mass_selection.link(self.edition, folder)
+        except (ValueError, OSError, KeyError, TypeError) as exc:
+            self.count()
+            self.status.setText(f"연결 보류    {exc}    발췌 폴더 열기에서 원래 폴더를 고르세요.")
+            return
+        self.select_ids({s["sheet_id"] for s in link.stations.values()})
+        i = self.table.currentRow()
+        if i < 0 or self.rows[i]["sheet_id"] not in self.ids:
+            self.table.selectRow(next(n for n,s in enumerate(self.rows) if s["sheet_id"] == self.ids[0]))
+        self.link, self.output = link, folder
         self.open.setEnabled(True)
-        self.status.setText(f"선택 {len(self.ids)}단면  /  {info['pages']}장  /  확인 {len(info['issues'])}건    {self.output}")
+        self.audit.setEnabled(True)
+        self.status.setText(f"선택 {len(self.ids)}단면  /  {detail}    {folder}")
+
+    def verify_copy(self):
+        from .sheet_dialog import SheetDialog
+        if not self.link or self.job:
+            return
+        path = QFileDialog.getOpenFileName(self, "수정한 발췌 DXF 사본 선택", str(self.output), "DXF (*.dxf)")[0]
+        if not path:
+            return
+        dialog = SheetDialog(self)
+        try:
+            dialog.connect_book(self.parent(), None, selection=self.link)
+            dialog.drawing.setText(path)
+            dialog.start()
+            dialog.exec()
+            if dialog.return_station:
+                self.return_station = dialog.return_station
+                self.accept()
+        finally:
+            dialog.deleteLater()
 
     def open_folder(self):
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.output)))

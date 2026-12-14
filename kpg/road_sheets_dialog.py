@@ -313,11 +313,14 @@ class RoadSheetsDialog(QDialog):
 
     def return_to_editor(self):
         try:
-            self._active()
-            self.return_index = match_index(self.editor.model.rows, self._station())
-            self.accept()
+            self._return_station(self._station())
         except (ValueError, OSError) as exc:
             self._message(str(exc), True)
+
+    def _return_station(self, station):
+        self._active()
+        self.return_index = match_index(self.editor.model.rows, station)
+        self.accept()
 
     def verify_copy(self):
         from .sheet_dialog import SheetDialog
@@ -327,9 +330,7 @@ class RoadSheetsDialog(QDialog):
             dialog.connect_book(self, self._station())
             dialog.exec()
             if dialog.return_station:
-                self._active()
-                self.return_index = match_index(self.editor.model.rows, dialog.return_station)
-                self.accept()
+                self._return_station(dialog.return_station)
         except (ValueError, OSError) as exc:
             self._message(str(exc), True)
         finally:
@@ -341,8 +342,12 @@ class RoadSheetsDialog(QDialog):
             data = self._active()
             current = self._station()["sheet_id"]
             dialog = SelectionDialog(self, self.edition, data, current)
-            dialog.exec()
-            dialog.deleteLater()
+            try:
+                dialog.exec()
+                if dialog.return_station:
+                    self._return_station(dialog.return_station)
+            finally:
+                dialog.deleteLater()
         except (ValueError, OSError) as exc:
             self._message(str(exc), True)
 

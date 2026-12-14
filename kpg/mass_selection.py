@@ -1,11 +1,74 @@
 """발행한 공종별 도서에서 선택 단면만 다시 배치한다. 생략한 구간은 연결하지 않는다."""
+from dataclasses import dataclass
 from math import isfinite, remainder
+from pathlib import Path
 
 from designcore.project import parse_json
 from . import design_sheets, mass_drawings, sheet_template
-from .design_task import _publish, _verify_inputs
+from .design_task import _file, _publish, _verify_inputs
+from .report import sha256, write_csv
 from .road_link import outside
-from .report import write_csv
+
+
+@dataclass(frozen=True)
+class SelectionLink:
+    """발췌 단면 번호에서 검증한 원 도서의 측점으로 돌아간다."""
+    path: Path
+    digest: str
+    drawing_id: str
+    source_digest: str
+    stations: dict
+
+    def verify(self, edition):
+        stamp = _file(self.path.with_name("sheets.sha256"))
+        if (edition.digest != self.source_digest or sha256(_file(self.path)) != self.digest
+                or stamp.stat().st_size > 80 or stamp.read_text(encoding="ascii").strip() != self.digest):
+            raise ValueError("도서 또는 발췌 기록이 바뀌었습니다. 발췌 폴더를 다시 여세요.")
+
+
+def _reference(station):
+    return dict(source_id=station["sheet_id"], page=station["section_page"],
+                label=station["sheet_label"], station_id=station["station_id"],
+                face=station["face"], station_m=station["station_m"])
+
+
+def link(edition, folder):
+    """발행 당시 JSON과 원 도서로만 연결한다. 표시용 CSV와 발췌 순번은 검색 키로 쓰지 않는다."""
+    path = _file(folder/"sheets.json")
+    digest = sha256(path)
+    data = design_sheets._read(path, _file(folder/"sheets.sha256"))
+    original = edition.read()
+    source = data.get("selection")
+    if (not isinstance(source, dict) or "basis" not in original
+            or source.get("source_sha256") != edition.digest
+            or source.get("source_drawing") != original["section_id"]
+            or data.get("source_sha256") != original["snapshot_sha256"]
+            or data.get("revision") != original["revision"] or data["id"] == original["section_id"]):
+        raise ValueError("현재 도서에서 선택 출력한 발췌본이 아닙니다. 원 도서를 다시 확인하세요.")
+    refs = source.get("stations")
+    if not isinstance(refs, list) or len(refs) != len(data["sections"]):
+        raise ValueError("발췌 기록과 원 단면 대응 개수가 다릅니다.")
+    stations = original["stations"]
+    indices = {s["sheet_id"]: i for i, s in enumerate(stations)}
+    if len(indices) != len(stations):
+        raise ValueError("원 도서의 단면 번호가 중복됩니다.")
+    matched = {}
+    last = -2
+    for entry, ref in zip(data["sections"], refs, strict=True):
+        key = ref.get("source_id") if isinstance(ref, dict) else None
+        i = indices.get(key) if isinstance(key, str) else None
+        if i is None or i <= last:
+            raise ValueError("발췌 기록의 원 단면 번호 또는 순서가 다릅니다.")
+        station = stations[i]
+        length = station["length_m"] if i == last+1 else None
+        if (ref != _reference(station) or entry["length_m"] != length
+                or any(entry.get(k) != ref[k] for k in ("station_id", "station_m", "face", "label"))):
+            raise ValueError(f'{entry["id"]}의 원 측점, 직전·직후 또는 앞 구간이 다릅니다.')
+        matched[entry["id"]] = station
+        last = i
+    result = SelectionLink(path, digest, data["id"], edition.digest, matched)
+    result.verify(edition)
+    return result
 
 
 def interval_ids(stations, step):
@@ -36,9 +99,7 @@ def _subset(rows, stations, ids):
                                   deduction=None, deducted=None)
         item["selection_run"] = f"발췌 {run}"
         parts.append(item)
-        mapping.append(dict(source_id=station["sheet_id"], page=station["section_page"],
-                            label=station["sheet_label"], station_id=station["station_id"],
-                            face=station["face"], station_m=station["station_m"]))
+        mapping.append(_reference(station))
         last = i
     return parts, mapping
 
