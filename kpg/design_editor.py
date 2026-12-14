@@ -293,6 +293,8 @@ class DesignEditor(QDialog):
             dialog.exec()
             self.select(dialog.index)
             dialog.deleteLater()
+            if dialog.open_book:
+                self.open_book()
 
     def edit_section(self):
         from .design_edit_dialogs import SectionDialog
@@ -486,6 +488,7 @@ class DesignEditor(QDialog):
             self._start("open", load_document)
 
     def _mount(self, document, restored=None):
+        self.ground_inputs = None
         self.quick_start = self.quick_output = None
         self.impact.setVisible(not document.site)
         self.edition = self.saved_digest = None

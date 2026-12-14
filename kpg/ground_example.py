@@ -34,10 +34,10 @@ def example(folder):
                terrain=dict(kind="tin_link", stage="pre_demo", reviewer="합성 시험", reason="관측과 보간 구분"),
                layer="기존 중심", reverse=False, interval=10., left=3., right=3., start_z=30.15,
                end_z=30.55, cross=-2., pavement=.35)
-    rows = [dict(id=f"S{s}-{j}", e_m=s, n_m=y, z_m=30+.004*s+.012*y-d, role="section",
+    rows = [dict(id=f"S{s}-{j}", observation_id=f"OBS{s}-{j}", e_m=s, n_m=y, z_m=30+.004*s+.012*y-d, role="section",
                  zone="본선", surface=kind, step_id=f"D{s}" if j < 2 else "")
             for s in range(0, 101, 10)
             for j, (y, d, kind) in enumerate([(-1.75, 0., "포장"), (-2.25, .24, "포장"),
                                                (0., 0., "포장"), (1.25, 0., "나지")])]
-    write_csv(folder/"검산.csv", COLUMNS, rows)
+    write_csv(folder/"검산.csv", COLUMNS+("observation_id",), rows)
     return design_start.create(folder, BaseMap(folder/"base.dxf"), surface, cfg)

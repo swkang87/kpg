@@ -28,20 +28,12 @@ def _load(folder):
     return entries
 
 
-def prepare(root, spec, points, source, design, mesh, hold):
-    cfg = spec.get("observation_history")
-    if cfg is None:
-        if mesh.link:
-            raise ValueError("연결 지형에는 설계판 밖의 observation_history를 지정하세요")
-        return None
-    _fields(cfg, "path", "initialize remeasurements")
-    folder = root / Path(cfg["path"])
-    if folder.is_symlink() or type(cfg.get("initialize", False)) is not bool:
-        raise ValueError("관측 이력 폴더와 최초 등록 여부를 확인하세요")
-    if not folder.is_dir() and not cfg.get("initialize"):
-        raise ValueError("관측 사용 이력을 찾을 수 없습니다")
+def index_history(folder, design, mesh, initialize=False):
+    """검증 대장과 설계 화면이 동일한 이력 지문·좌표 기준을 사용한다."""
+    if folder.is_symlink():
+        raise ValueError("관측 이력 폴더의 바로가기를 사용할 수 없습니다")
     entries = _load(folder)
-    if not entries and not cfg.get("initialize"):
+    if not entries and not initialize:
         raise ValueError("처음 등록할 때만 initialize를 지정하세요")
     coord = [design["horizontal_crs"], design["vertical_datum"]]
     seen = {}
@@ -56,6 +48,22 @@ def prepare(root, spec, points, source, design, mesh, hold):
             places[tuple(r["xyz"][:2])].append(r)
     if mesh.link and any(rev.get("observations") not in history for rev in mesh.link["revisions"]):
         raise ValueError("이 지형의 보완 관측 이력이 누락되었습니다")
+    return entries, coord, seen, places
+
+
+def prepare(root, spec, points, source, design, mesh, hold):
+    cfg = spec.get("observation_history")
+    if cfg is None:
+        if mesh.link:
+            raise ValueError("연결 지형에는 설계판 밖의 observation_history를 지정하세요")
+        return None
+    _fields(cfg, "path", "initialize remeasurements")
+    folder = root / Path(cfg["path"])
+    if folder.is_symlink() or type(cfg.get("initialize", False)) is not bool:
+        raise ValueError("관측 이력 폴더와 최초 등록 여부를 확인하세요")
+    if not folder.is_dir() and not cfg.get("initialize"):
+        raise ValueError("관측 사용 이력을 찾을 수 없습니다")
+    entries, coord, seen, places = index_history(folder, design, mesh, cfg.get("initialize", False))
     decisions = cfg.get("remeasurements", {})
     if not isinstance(decisions, dict):
         raise ValueError("재관측 확인은 최초 관측 ID별로 입력하세요")

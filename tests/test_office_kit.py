@@ -44,6 +44,10 @@ def test_inventory(tmp_path):
     assert str(tmp_path) not in json.dumps(result, ensure_ascii=False)
     wb = load_workbook(folder/"inventory.xlsx")
     assert wb["작업 대응"]["L2"].value == "미확인"
+    assert wb["첫 과업"]["G2"].value.startswith("=IF(AND(COUNT(D2:F2)=3")
+    assert wb["첫 과업"].max_row == 25
+    assert wb["도서 실기"]["H2"].value == "미확인"
+    assert wb["독립 시험"].max_row == 9
     assert next(c for c in wb["자료 목록"]["C"] if c.value == "=3+2.xlsx").data_type == "s"
     assert read_record(folder/"inventory.json") == result
     assert (matic/"EXE.DLL").read_bytes() == b"no-read"

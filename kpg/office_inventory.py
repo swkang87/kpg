@@ -124,9 +124,37 @@ def inventory(output, matic=None, rp=None, cancel=None, progress=None):
                   ((p, "선택" if p in roots else "미선택", "", "", "", "", "") for p in STEPS), editable=range(2, 7))
             table(book, "자료 목록", "제품|분류|조사 폴더 기준 상대 경로|확장자|크기 (byte)",
                   (r.values() for r in files), cancel=cancel)
+            first = table(book, "첫 과업", "과업 코드|방식|작업|시작 시각|종료 시각|대기 분|실작업 분|도움 횟수|재선택 횟수|측점 재입력|처음 막힌 조작|출력 누락·차이|결과",
+                          ([None, method, title]+[None]*10
+                           for method in ("RP", "KPG 첫 시도", "KPG 재시도")
+                           for title, *_ in STEPS["RP"]), editable=(0, 3, 4, 5, *range(7, 13)))
+            choices(first, "M", ["미확인", "직접 완료", "도움 후 완료", "미완료"])
+            for n in range(2, first.max_row+1):
+                first.cell(n, 7).value = (f'=IF(AND(COUNT(D{n}:F{n})=3,E{n}>=D{n},F{n}>=0,'
+                                          f'ROUND((E{n}-D{n})*1440,6)>=F{n}),ROUND((E{n}-D{n})*1440-F{n},3),"")')
+                for c in (4, 5):
+                    first.cell(n, c).number_format = "yyyy-mm-dd hh:mm:ss"
+            checks = table(book, "도서 실기", "과업 코드|구분|검토 항목|판·측점·면|공종·단위|원표 또는 기대값|실제값|확인 결과|근거",
+                           ([None, kind, task, None, None, None, None, "미확인", None]
+                            for kind in ("도로", "단지")
+                            for task in ("측선 위치·방향", "사면 끝·소단·측구", "수동 0·삭제·복원", "앞뒤 구간과 누계",
+                                         "철거 공제·폐기물 분리", "엑셀·도면 단면 번호", "한글·해칭 수정 후 재열기",
+                                         "출력 가로 길이 mm", "출력 세로 길이 mm")), editable=(0, *range(3, 9)))
+            choices(checks, "H", ["미확인", "일치", "차이 있음", "해당 없음"])
+            table(book, "독립 시험", "구분|관찰 조건|과업 코드|확인 기록|근거",
+                  ([name, rule, None, None, None] for name, rule in (
+                      ("현장", "조정에 쓰지 않은 신규 과업을 사용"),
+                      ("역할", "입력자와 원표 보관자를 분리"),
+                      ("허용값", "대조 전에 담당자가 기준과 근거를 기록"),
+                      ("첫 과업", "자료와 필요한 성과품만 제공하고 재시도 전까지 조작 안내 보류"),
+                      ("제출", "원표 공개 전 KPG 입력·산출물 지문과 제출 시각 기록"),
+                      ("동일 지반", "측선·계획·공제·절사 조건을 고정하고 RP와 비교"),
+                      ("지반선", "동시기 지형과 독립 횡단을 사용하고 보완점 제외"),
+                      ("CAD", "직접 편집·재저장·출력 길이를 확인"))), editable=(2, 3, 4))
             table(book, "읽는 법", "구분|내용", [
                 ("노란 칸", "실제 화면과 결과를 보면서 입력하세요. 첫 시트의 순서는 관찰을 위한 초안입니다."),
                 ("형식 후보 수", "같은 종류 파일 수입니다. 메뉴 제공 여부나 수량 일치, 사용 권한을 뜻하지 않습니다."),
+                ("첫 과업", "관찰자만 기록합니다. 날짜와 시각, 대기 분을 모두 입력하세요. 대기가 없으면 0입니다. 실작업 분은 자동 계산합니다."),
                 ("보관", "목록에 현장명과 파일명이 포함될 수 있습니다. 사내에 보관하세요."),
                 *((p, f"{kind} {count}개 생략") for p, counts in skipped.items() for kind, count in counts.items())])
         return export(folder, "inventory", record, render, cancel)

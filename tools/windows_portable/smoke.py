@@ -525,7 +525,7 @@ def ground_smoke():
     from kpg.design_editor import DesignEditor
     from kpg.design_history import open_folder
     from kpg.ground_example import example
-    from kpg.ground_review import independent, reference
+    from kpg.ground_review import reference
     from kpg.ground_review_dialog import GroundDialog
     from kpg.report import sha256
     from kpg.site_review_dialog import remember
@@ -540,7 +540,8 @@ def ground_smoke():
     editor._mount(restored[0], (moved, restored))
     view = GroundDialog(editor)
     view.ref = reference(editor.doc, editor.state, editor.doc.files["alignment"], "지형선", 3.)
-    view.points, _ = independent(root/"검산.csv", editor.doc.terrain.mesh)
+    view.set_survey(root/"검산.csv")
+    view.reference_file = (editor.doc.files["alignment"], "지형선", 3., sha256(editor.doc.files["alignment"]))
     view.move(0)
     data = view.chart.data
     if (view.index != 3 or view.grab().isNull() or len(data["samples"]) != 4
@@ -548,8 +549,24 @@ def ground_smoke():
             or abs(data["samples"][-1]["dxf_error_m"]-.24) > 1e-6
             or abs(data["samples"][-1]["tin_error_m"]) > 1e-6):
         raise RuntimeError("한글 경로에서 지반선·측구 대조 실패")
+    from kpg.ground_range import compare
+    from kpg.ground_book import publish
+    from kpg.ground_range_dialog import RangeDialog
+    batch = RangeDialog(view)
+    batch.result = compare(view.engine, view.rows, 0, 10, view.ref, view.points)
+    batch.show_rows()
+    output = publish(root, batch.result, view.sources(), verify=view.verify)
+    book = openpyxl.load_workbook(output/"ground_review.xlsx", read_only=True)
+    try:
+        if (batch.table.rowCount() != 11 or book["실측 대조"].max_row != 45
+                or abs(book["검토 요약"]["B6"].value-126.10086135) > 1e-6):
+            raise RuntimeError("선택 측선 구간 대조 실패")
+    finally:
+        book.close()
+    batch.reject()
     view.accept()
     editor.close()
+    print("KPG range review OK / 11 sections / 44 common points")
     print("KPG ground review OK / 30 m / 0.24 m")
 
 

@@ -10,6 +10,9 @@ from PySide6.QtWidgets import (QDialog, QFileDialog, QHBoxLayout, QInputDialog, 
 from . import ground_review as review
 from .desktop_widgets import button, label
 from .design_start import read_surface
+from .design_task import _verify_inputs
+from .evidence import fingerprint
+from .observation_history import index_history
 
 COLORS = {"관측 격자 기반": "#5adcca", "보간 칸 영향": "#ffac57", "보완 실측 영향": "#eb96d8",
           "절점 편집": "#ccadfd", "관측 미확인": "#aec7d0", "혼합 경계": "#ffac57",
@@ -23,6 +26,31 @@ def number(x):
 
 class GroundChart(QWidget):
     data = None
+
+    def mouseMoveEvent(self, event):
+        from PySide6.QtWidgets import QToolTip
+        if not self.data:
+            return
+        width = self.width()-122
+        t = (event.position().x()-94)/width
+        if t < 0 or t > 1:
+            QToolTip.hideText()
+            return
+        lo, hi = self.row["design"][0][0], self.row["design"][-1][0]
+        x = lo+t*(hi-lo)
+        markers = [p for p in self.data["samples"] if abs(p["offset_m"]-x)*width/(hi-lo) <= 5]
+        if markers:
+            x = min(markers, key=lambda p: abs(p["offset_m"]-x))["offset_m"]
+        tags = sorted({kind for a, b, kind in self.data["tin"] if a[0] <= x <= b[0]})
+        lines = [f'횡거리 {x:+.3f} m   /   '+(" · ".join(tags) or "지반 결측")]
+        for key, name in (("tin", "삼각망"), ("dxf", "현황선")):
+            if self.data[key]:
+                z = review._z(self.data[key], x)
+                lines.append(name+"   "+(number(z)+" m" if z is not None else "결측"))
+        for p in markers:
+            if p["offset_m"] == x:
+                lines.append(f'실측   {p["survey_m"]:.3f} m   '+p.get("hold", p["surface"]))
+        QToolTip.showText(event.globalPosition().toPoint(), "\n".join(lines), self)
 
     def paintEvent(self, event):
         if self.data is None:
@@ -91,12 +119,15 @@ class GroundChart(QWidget):
 class GroundDialog(QDialog):
     job = ref = None
     points = ()
+    open_book = False
 
     def __init__(self, editor):
         super().__init__(editor)
         self.editor = editor
+        self.reference_file = self.survey_path = self.history_path = None
+        self.screened = None
         self.setWindowTitle("지반선 확인   |   KPG")
-        self.resize(1040, 650)
+        self.resize(1120, 690)
         self.rows = editor.model.rows
         self.index = editor.index
         self.engine = review.GroundReview(editor.doc.terrain)
@@ -116,12 +147,17 @@ class GroundDialog(QDialog):
         nav.addWidget(button("실측 횡단 CSV", "folder-outline", self.survey))
         self.csv = button("대조표 저장", "download", self.save)
         nav.addWidget(self.csv)
+        self.batch = button("구간 대조", "table", self.show_range, "primary")
+        nav.addWidget(self.batch)
+        self.batch.setEnabled(False)
+        self.batch.setToolTip("현황 지형선을 대조한 뒤 선택 구간의 결과를 엑셀에 저장합니다.")
         layout.addWidget(label(f'{info["source"]}    /    {project["horizontal_crs"]}    /    '
                                f'{project["vertical_datum"]}    /    m     ·     삼각망 절단선과 지면 출처   '
                                '빨간 띠는 결측', "muted"))
         self.source = label("현황도·실측 대조는 검토용입니다. 설계 지형과 토적표는 유지됩니다.", "muted")
         layout.addWidget(self.source)
         self.chart = GroundChart()
+        self.chart.setMouseTracking(True)
         self.chart.setMinimumSize(690, 240)
         layout.addWidget(self.chart, 1)
         self.widths, self.amounts, self.stats = label(), label(), label()
@@ -130,10 +166,79 @@ class GroundDialog(QDialog):
             layout.addWidget(w)
         footer = QHBoxLayout()
         layout.addLayout(footer)
-        self.note = label("지면점이 드문 곳은 원자료와 보완측량으로 확인하세요.", "muted")
+        self.note = label("그래프 위에서 마우스를 움직여 지면 근거와 표고를 확인하세요.", "muted")
+        self.note.setWordWrap(True)
         footer.addWidget(self.note, 1)
+        self.history_button = button("관측 이력 연결", "history", self.load_history)
+        self.history_button.setEnabled(False)
+        footer.addWidget(self.history_button)
+        self.drawings = button("도로 도서", "book-open-outline", self.to_book)
+        self.drawings.setEnabled(editor.book.isEnabled())
+        self.drawings.setToolTip("현재 단면으로 도서 열기 · 설계판 저장 후 사용")
+        footer.addWidget(self.drawings)
         footer.addWidget(button("이 단면으로 돌아가기", "arrow-right", self.accept, "primary"))
+        saved = getattr(editor, "ground_inputs", None)
+        if saved and saved["doc"] is editor.doc:
+            self._restore(saved)
         self.move(0)
+
+    def _restore(self, saved):
+        if saved["survey"]:
+            try:
+                self.set_survey(saved["survey"], saved["history"], saved["digest"], saved["head"])
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                self.note.setText("실측 재선택 필요   "+str(exc))
+        if saved["file"] and saved["record"] is self.editor.record:
+            try:
+                path, layer, gap, digest = saved["file"]
+                _verify_inputs({path: digest})
+                self.reference_file = saved["file"]
+                self.ref = saved["ref"]
+                self.source.setText(saved["title"])
+                self.batch.setEnabled(True)
+            except (OSError, ValueError):
+                self.source.setText("현황도가 변경되었습니다. 지형선을 다시 선택하세요.")
+        elif saved["file"]:
+            self.source.setText("설계 변경 · 현황 지형선 대조에서 같은 입력으로 다시 계산할 수 있습니다.")
+
+    def verify(self):
+        doc = self.editor.doc
+        files = dict(doc.tracked)
+        if self.reference_file:
+            path, _, _, digest = self.reference_file
+            _verify_inputs({path: digest})
+        if self.survey_path:
+            _verify_inputs({self.survey_path: self.screened["digest"]})
+        _verify_inputs(files)
+        if self.history_path:
+            entries, *_ = index_history(self.history_path, self.editor.state.project, doc.terrain.mesh)
+            if entries[-1]["sha256"] != self.screened["history"]:
+                raise ValueError("관측 이력이 변경되었습니다. 이력을 다시 연결하세요.")
+
+    def sources(self):
+        path, layer, gap, digest = self.reference_file
+        state = self.editor.state
+        data = state.project
+        survey = self.screened or {}
+        return dict(alignment_id=data["alignment_id"], revision=data["revision"],
+                    design_sha256=fingerprint([data, state.alignment]), horizontal_crs=data["horizontal_crs"],
+                    vertical_datum=data["vertical_datum"], terrain_sha256=self.editor.doc.tracked[self.editor.doc.files["terrain"]],
+                    dxf=path.name, dxf_sha256=digest, layer=layer, max_gap_m=gap,
+                    survey=self.survey_path.name if self.survey_path else None, survey_sha256=survey.get("digest"),
+                    history=survey.get("history"), excluded=survey.get("excluded", []))
+
+    def to_book(self):
+        self.open_book = True
+        self.accept()
+
+    def show_range(self):
+        from .ground_range_dialog import RangeDialog
+        dialog = RangeDialog(self)
+        dialog.run()
+        dialog.exec()
+        if dialog.target is not None:
+            self.move(dialog.target-self.index)
+        dialog.deleteLater()
 
     def keyPressEvent(self, event):
         if event.key() in (Qt.Key_PageUp, Qt.Key_PageDown):
@@ -183,8 +288,14 @@ class GroundDialog(QDialog):
                                     QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes
 
     def compare(self):
-        from .desktop import Job
         doc = self.editor.doc
+        saved = getattr(self.editor, "ground_inputs", None)
+        if saved and saved["doc"] is doc and saved["file"] and not self.ref:
+            path, layer, gap, digest = saved["file"]
+            if path.is_file() and review.sha256(path) == digest and QMessageBox.question(
+                    self, "현황도", f"{path.name} / {layer} / {gap:g} m 조건으로 재계산하시겠습니까?") == QMessageBox.Yes:
+                self.start_reference(path, layer, gap, digest)
+                return
         path = getattr(doc, "background", None) or doc.files.get("alignment")
         if not path or path.suffix.lower() != ".dxf" or QMessageBox.question(
                 self, "현황도", "설계에 사용한 현황도를 그대로 대조하시겠습니까?\n"+path.name) != QMessageBox.Yes:
@@ -206,11 +317,16 @@ class GroundDialog(QDialog):
             return
         if not ok or not self.confirmed():
             return
-        state = self.editor.state
+        self.start_reference(path, layer, gap, source.digest)
+
+    def start_reference(self, path, layer, gap, digest):
+        from .desktop import Job
+        doc, state = self.editor.doc, self.editor.state
+        self.pending_file = (path, layer, gap, digest)
         self.pending = f"현황   {path.name}   /   {layer}   /   교점 최대 간격 {gap:g} m"
         self.note.setText("같은 측선과 계획으로 재계산 중…")
         self.setEnabled(False)
-        self.job = Job(lambda job: review.reference(doc, state, path, layer, gap), self)
+        self.job = Job(lambda job: review.reference(doc, state, path, layer, gap, expected=digest), self)
         self.job.finished.connect(self._finish)
         self.job.start()
 
@@ -223,18 +339,42 @@ class GroundDialog(QDialog):
             QMessageBox.warning(self, "현황도 대조 실패", str(job.error))
             return
         self.ref = job.result
+        self.reference_file = self.pending_file
+        self.batch.setEnabled(True)
         self.source.setText(self.pending)
         self.move(0)
+
+    def set_survey(self, path, history=None, digest=None, head=None):
+        result = review.screen_survey(path, self.editor.doc.terrain.mesh, self.editor.state.project, history)
+        if digest and (result["digest"] != digest or result["history"] != head):
+            raise ValueError("실측 자료 또는 이력 지문 변경")
+        self.survey_path, self.history_path = path, history
+        self.screened, self.points = result, result["points"]
+        self.history_button.setEnabled(True)
+        status = "이력 대조" if history else "이력 미연결 · 예비"
+        self.note.setText(f'{path.name}   /   {status}   /   {len(self.points)}점 · 제외 {len(result["excluded"])}점')
+
+    def load_history(self):
+        path = QFileDialog.getExistingDirectory(self, "design-ground 관측 사용 이력 폴더")
+        if path:
+            self._survey(self.survey_path, Path(path))
 
     def survey(self):
         path = QFileDialog.getOpenFileName(self, "독립 횡단 실측점", "", "CSV (*.csv)")[0]
         if path and self.confirmed():
-            try:
-                self.points, excluded = review.independent(Path(path), self.editor.doc.terrain.mesh)
-                self.note.setText(f"{Path(path).name}   ·   {len(self.points)}점 중 현재 측선만 표시   ·   제외 {excluded}점")
-                self.move(0)
-            except (ValueError, OSError) as exc:
-                QMessageBox.warning(self, "실측 횡단", str(exc))
+            self._survey(Path(path), self.history_path)
+
+    def _survey(self, path, history):
+        try:
+            self.set_survey(path, history)
+        except (ValueError, OSError, KeyError, TypeError) as exc:
+            self.points = ()
+            self.screened = None
+            self.survey_path = self.history_path = None
+            self.history_button.setEnabled(False)
+            self.note.setText("실측 대조 보류 · 자료를 다시 선택하세요.")
+            QMessageBox.warning(self, "실측 횡단", str(exc))
+        self.move(0)
 
     def save(self):
         path = QFileDialog.getSaveFileName(self, "선택 측선의 대조표", "지반선 대조.csv", "CSV (*.csv)")[0]
@@ -242,6 +382,7 @@ class GroundDialog(QDialog):
             try:
                 if Path(path).exists():
                     raise ValueError("원자료 보존을 위해 새 파일명을 지정하세요.")
+                self.verify()
                 review.export(Path(path), self.rows[self.index], self.chart.data)
                 self.note.setText("선택 측선 대조표 저장 완료    "+Path(path).name)
             except (ValueError, OSError) as exc:
@@ -249,4 +390,9 @@ class GroundDialog(QDialog):
 
     def done(self, result):
         if not self.job:
+            screened = self.screened or {}
+            self.editor.ground_inputs = dict(doc=self.editor.doc, record=self.editor.record,
+                                             survey=self.survey_path, history=self.history_path,
+                                             digest=screened.get("digest"), head=screened.get("history"),
+                                             file=self.reference_file, ref=self.ref, title=self.source.text())
             super().done(result)
