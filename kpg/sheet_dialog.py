@@ -327,6 +327,8 @@ class SheetDialog(QDialog):
             cfg, count = self.report["template"], self.report["pages"]
             summary = (f'{cfg["paper"]}    가로 1:{cfg["scale_x"]:g}   세로 1:{cfg["scale_y"]:g}'
                        f'   ·   {len(self.report["sections"])}단면   ·   {count}장')
+        if mode and "basis" in self.report:
+            summary += "\n도형 적분 기준 · 공종별 채택량은 유지합니다."
         self._message(f"{summary}   ·   검토 사항 {total}건", self.report["status"] == "review")
 
     def _refresh(self):

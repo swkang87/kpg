@@ -7,7 +7,7 @@ from designcore.road_mass import CUT
 _FACES = {"single": "일반", "before": "직전", "after": "직후"}
 
 
-def write(path, result):
+def write(path, result, drawings=None):
     rows, data = result["sections"], result["input"]
     total, = result["summaries"]
     policy = data["policy"]
@@ -151,3 +151,22 @@ def write(path, result):
             "입력 판 지문 SHA-256   " + result["project_sha256"]]
         for i, text in enumerate(messages, 17):
             summary.merge_range(i, 0, i, 8, text, sub)
+
+        if drawings:
+            from .road_drawing_changes import _pages
+            index = page("도면 찾기", "06    도면 찾기    /    " + drawings["revision"],
+                         drawings["basis"] + "   ·   대조 번호 " + drawings["section_id"][:10].upper(),
+                         ["단면", "측점", "표준횡단", "수록 장", "도형 절토\n㎡", "도형 성토\n㎡",
+                          "채택 절토\n㎡", "채택 성토\n㎡", "수동 · 확인 사항"],
+                         [10, 22, 14, 38, 15, 15, 15, 15, 36])
+            for i, r in enumerate(drawings["stations"], 3):
+                d = r["ledger"]
+                flags = [f"{ITEMS[k]} {v:g}㎡" for k, v in d["manual_m2"].items()] + d["warnings"]
+                f = values[i % 2]
+                index.write_row(i, 0, [r["sheet_id"], r["sheet_label"], d["template"], _pages(r),
+                                        d["geometry_cut_m2"], d["geometry_fill_m2"], r["cut_m2"], r["fill_m2"]], f)
+                index.write(i, 8, " / ".join(flags), warn if flags else f)
+                if flags:
+                    index.set_row(i, 42)
+                area.write_url(i, 0, f"internal:'도면 찾기'!A{i+1}", f, str(r["station_m"]))
+                area.write_number(i, 0, r["station_m"], f)

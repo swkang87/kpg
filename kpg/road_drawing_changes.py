@@ -18,7 +18,7 @@ _DIRECT = {"station_m": "측점 위치", "e_m": "동좌표", "n_m": "북좌표",
 _INTERVAL = {"length_m": "구간 거리", "cut_m3": "구간 절토량", "fill_m3": "구간 성토량"}
 
 
-def _read(path):
+def _read(path, *, reopen=False):
     """원본 폴더에 추가한 메모는 무시하되 발행한 파일은 사본으로 대체할 수 없다."""
     path = _file(Path(path))
     checks = _file(path.with_name("road_sheets.sha256"))
@@ -27,7 +27,7 @@ def _read(path):
     seen = set()
     raw = None
     for line in checks.read_text(encoding="utf-8-sig").splitlines():
-        match = re.fullmatch(r"([0-9a-f]{64})  ((?:(?:plan|profile|sections)/)?[\w-][\w.-]*)", line)
+        match = re.fullmatch(r"([0-9a-f]{64})  ((?:(?:plan|profile|sections|input)/)?[\w-][\w.-]*)", line)
         if not match or match[2] in seen:
             raise ValueError("이전 도서의 지문 목록 경로 또는 중복 항목을 확인하세요")
         expected, name = match.groups()
@@ -47,6 +47,24 @@ def _read(path):
     data = parse_json(raw.decode("utf-8-sig"))
     if not isinstance(data, dict) or data.get("format") != "KPG-road-drawings/1":
         raise ValueError("이전 도서의 발행 형식을 확인하세요")
+    if (reopen or "basis" in data) and not {"sections/sheets.json", "sections/sheets.sha256"} <= seen:
+        raise ValueError("기존 도서의 sections/sheets.json과 sheets.sha256이 필요합니다")
+    if "basis" in data and not {"earthwork.xlsx", "cumulative.csv", "input/project.json",
+                                "template.json", "sections/template.json"} <= seen:
+        raise ValueError("공종별 원판의 토적표 또는 도면 기록 지문이 누락되었습니다")
+    if "basis" in data:
+        source = path.parent/"input/project.json"
+        if sha256(source) != data.get("snapshot_sha256"):
+            raise ValueError("도서에 보관한 입력 사본이 다릅니다")
+        project = parse_json(source.read_text(encoding="utf-8"))
+        for key in ("terrain", "alignment"):
+            name = project[key].get("path")
+            if name is not None and (not name.startswith(key+".") or "input/"+name not in seen
+                                     or sha256(source.parent/name) != project[key]["sha256"]):
+                raise ValueError("도서에 보관한 원자료의 지문을 확인하세요")
+        sections = parse_json((path.parent/"sections/sheets.json").read_text(encoding="utf-8"))
+        if sections["id"] != data.get("section_id") or sections["source_sha256"] != data["source_sha256"]:
+            raise ValueError("도서와 횡단면도의 대조 번호 또는 입력 지문이 다릅니다")
     for kind in ("plan", "profile", "section"):
         for page in data[kind+"_pages"]:
             name = "sections/"+page if kind == "section" else kind+"/"+page["preview"]
@@ -95,7 +113,7 @@ def _classify(a, b, left, right, layout):
         elif left["fingerprint"] != right["fingerprint"]:
             interval.append("직전 단면")
         if a["interval_fingerprint"] != b["interval_fingerprint"]:
-            interval.append("구간 선형")
+            interval.append("구간 선형·수량 조건" if "ledger" in a else "구간 선형")
     display = ["도면 서식"] if layout else []
     if _pages(a) != _pages(b):
         display.append("수록 장")
@@ -145,6 +163,25 @@ def compare(previous: Path, manifest: dict) -> list[dict]:
         if not before["project_id"] or before["project_id"] != manifest["project_id"]:
             raise ValueError("같은 과업명, 노선, 평면 좌표계와 표고 기준의 도서를 선택하세요")
         layout = before["layout_sha256"] != manifest["layout_sha256"]
-        return list(_changes(_index(before), _index(manifest), layout))
+        if before.get("basis") != manifest.get("basis"):
+            raise ValueError("같은 계산 방식의 이전 도서를 선택하세요")
+        old, new = _index(before), _index(manifest)
+        if "basis" in manifest:
+            manifest["previous_revision"] = before["revision"]
+            for key in old.keys() & new.keys():
+                (a, left), (b, right) = old[key], new[key]
+                if a["station_m"] == b["station_m"]:
+                    fields = ("e_m", "n_m", "direction", "axis_station_m")
+                    if all(a[k] == b[k] for k in fields):
+                        b["previous"] = {k: a[k] for k in ("design", "cut_m2", "fill_m2", "cut_m3", "fill_m3",
+                                                         "length_m", "cumulative_m3")}
+                        if not (left and right and all(left[k] == right[k] for k in
+                                ("station_id", "face", "station_m", *fields)) and a["length_m"] == b["length_m"]):
+                            b["previous"].update(cut_m3=None, fill_m3=None)
+                    prior = a["cumulative_m3"]
+                    b["previous_cumulative_m3"] = prior
+                    if prior is not None and b["cumulative_m3"] is not None:
+                        b["delta_cumulative_m3"] = b["cumulative_m3"] - prior
+        return list(_changes(old, new, layout))
     except (TypeError, KeyError, IndexError, AttributeError, OverflowError) as exc:
         raise ValueError("이전 도서의 필수 항목과 측점 기록을 확인하세요") from exc

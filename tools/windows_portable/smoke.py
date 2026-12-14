@@ -140,6 +140,12 @@ def road_smoke():
     book = RoadSheetsDialog(editor)
     book.connect_editor(editor)
     book.display(*run(Path(book.source.text()), Path(book.output.text())))
+    archived = copytree(book.folder, root/"재개방"/"도로 도서")
+    book.close()
+    editor.edition = None
+    book = RoadSheetsDialog(editor)
+    book.connect_editor(editor)
+    book.reopen(archived)
     data = book._active()
     page = publish(root, editor, i, data)
     folder = book.folder / "sections"
@@ -174,7 +180,47 @@ def mass_smoke():
             or abs(result["summaries"][0]["cut_m3"] - 1250.1) > 1e-6
             or abs(result["summaries"][0]["fill_m3"] - again["summaries"][0]["fill_m3"] - 8.3) > 1e-6):
         raise RuntimeError("공종별 사본과 수동 보정값 확인 실패")
+    drawing_smoke(root, folder, saved)
     print("63차 한글 경로 공종별 토적표, 직후 수동 0과 재계산 확인", flush=True)
+
+
+def drawing_smoke(root, folder, saved):
+    from shutil import copytree
+    from kpg import design_road, design_sheets, road_sheets
+    from kpg.mass_review_page import publish
+    from kpg.road_mass_review import MassReview
+    from kpg.road_sheets_dialog import RoadSheetsDialog
+    from kpg.sheet_dialog import SheetDialog
+
+    base, _ = road_sheets.run(folder/"input/project.json", root)
+    revised, _ = road_sheets.run(saved/"input/project.json", root, previous=base/"road_sheets.json")
+    moved = copytree(revised, root/"다음 날"/"직후 도서")
+    result, record = design_road.run(moved/"input/project.json", root)
+    review = MassReview(None, result, record, record["sections"][5])
+    book = RoadSheetsDialog(review)
+    book.connect_editor(review)
+    book.reopen(moved)
+    data = book._active()
+    page = publish(root, review, 5, data)
+    dlg = SheetDialog(book)
+    dlg.connect_book(book, book._station())
+    drawing = ezdxf.readfile(dlg.original.with_suffix(".dxf"))
+    panel = next(e for e in drawing.modelspace().query("LWPOLYLINE") if e.has_xdata("KPG_XS")
+                 and [t.value for t in e.get_xdata("KPG_XS")][1:] == ["S0006", "design"])
+    panel[1] = (panel[1][0], panel[1][1]-.2)
+    drawing.saveas(root/"수정 사본.dxf")
+    dlg.results[1] = design_sheets.check(dlg.original, root/"수정 사본.dxf", root)
+    dlg._display()
+    dlg.edit_selected()
+    editor = review.editor()
+    if (not dlg.return_station or dlg.return_station["face"] != "after" or
+            dlg.report["rows"][5]["status"] != "changed" or editor.section.currentIndex() != 5 or
+            float(editor.manual["subgrade"][2].text()) != 0 or not (page/"review.pdf").is_file() or
+            abs(data["stations"][6]["delta_cumulative_m3"] - 8.30) > 1e-6):
+        raise RuntimeError("공종별 도서 재개방과 검산·복귀 확인 실패")
+    for win in (editor, dlg, book, review):
+        win.close()
+    print("64차 한글 경로 두 계산판 재개방, 직후 단면 수정 검산, 토적표 복귀와 비교표 확인", flush=True)
 
 
 def office_smoke():

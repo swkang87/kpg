@@ -122,6 +122,8 @@ def build(temp):
     copy_sources(root)
     shutil.copyfile(TOOLS / "sitecustomize.py", runtime / "sitecustomize.py")
     shutil.copyfile(REPO / "docs/windows_portable.md", root / "README.txt")
+    shutil.copyfile(REPO / "docs/road_mass_drawings.md", root / "도로 도서 안내.txt")
+    shutil.copyfile(REPO / "docs/road_mass_time.csv", root / "road_mass_time.csv")
     command(root, "KPG.cmd", "kpg.desktop")
     command(root, "KPG-CLI.cmd", "kpg")
     manifest(root, packages, temp / "python-embed.zip")

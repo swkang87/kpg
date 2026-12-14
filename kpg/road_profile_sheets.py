@@ -66,6 +66,8 @@ def _radius(line, axis):
         if curve.bc_m <= axis <= curve.ec_m:
             side = "좌" if curve.direction == "left" else "우"
             return side + " " + _number(curve.radius_m, 3).rstrip("0").rstrip(".")
+        if hasattr(curve, "ts_m") and curve.ts_m <= axis <= curve.st_m:
+            return "완화"
     return "직선"
 
 

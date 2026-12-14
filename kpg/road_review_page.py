@@ -81,11 +81,11 @@ def _lines(editor, index):
 
 
 class _Page:
-    def __init__(self, painter):
+    def __init__(self, painter, height=_H):
         self.p = painter
         painter.setRenderHint(QPainter.Antialiasing)
-        painter.scale(painter.device().width()/_W, painter.device().height()/_H)
-        self.box(0, 0, _W, _H, "white")
+        painter.scale(painter.device().width()/_W, painter.device().height()/height)
+        self.box(0, 0, _W, height, "white")
 
     def box(self, x, y, w, h, color):
         self.p.fillRect(QRectF(x, y, w, h), QColor(color))
@@ -107,9 +107,10 @@ class _Page:
     def chart(self, top, name, legend, selected):
         self.text(60, top, 385, name, 26, _NAVY, True)
         for i, (label, points, color, dash) in enumerate(legend):
-            left = 428 + 182*i
+            step = min(182, 820//len(legend))
+            left = min(428, 1156-step*len(legend)) + step*i
             self.line((left, top), (left+34, top), color, 4, dash)
-            self.text(left+45, top, 136, label, 19, color, True)
+            self.text(left+41, top, step-42, label, 17 if step < 182 else 19, color, True)
         valid = [(x, y) for _, pts, *_ in legend for x, y in pts if y is not None]
         if not valid:
             self.text(80, top+138, 850, "비교할 선이 없습니다.", 24, _AMBER)
@@ -194,10 +195,14 @@ def publish(parent, editor, index, report):
     outside(parent, editor.saved_folder)
     station = _check(editor, report, index)
 
+    return save_page(parent, station["sheet_label"], lambda page: page.draw(editor, index, report, station))
+
+
+def save_page(parent, name, draw):
     def build(folder):
         image = QImage(_W, _H, QImage.Format_RGB32)
         with QPainter(image) as painter:
-            _Page(painter).draw(editor, index, report, station)
+            draw(_Page(painter))
         if not image.save(str(folder/"review.png")):
             raise OSError("비교 그림을 저장할 수 없습니다.")
         writer = QPdfWriter(str(folder/"review.pdf"))
@@ -207,8 +212,8 @@ def publish(parent, editor, index, report):
         with QPainter(writer) as painter:
             if not painter.isActive():
                 raise OSError("비교표 PDF를 저장할 수 없습니다.")
-            _Page(painter).draw(editor, index, report, station)
+            draw(_Page(painter))
         del writer
-        return station["sheet_label"]
+        return name
 
     return _publish(parent, "road-review", build)[0]

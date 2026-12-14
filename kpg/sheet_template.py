@@ -14,6 +14,17 @@ _FIELDS = set("format paper scale_x scale_y margin_mm gap_mm text_mm font compan
 _ROLES = set("frame grid text axis ground stripped design surface cut fill warning".split())
 
 
+MASS_LAYERS = {
+    "review_left": dict(name="검토_좌측사면", color=30, lineweight=30),
+    "review_right": dict(name="검토_우측사면", color=30, lineweight=30),
+    "ripping": dict(name="횡단_리핑암", color=34, lineweight=18),
+    "blasting": dict(name="횡단_발파암", color=204, lineweight=18),
+    "formation": dict(name="횡단_노상상단", color=136, lineweight=18),
+    "bottom": dict(name="횡단_노상하단", color=164, lineweight=18),
+    "step_path": dict(name="횡단_층따기", color=16, lineweight=18),
+}
+
+
 def dimensions(cfg):
     """가로 용지의 실제 폭과 높이. 자동 회전이나 축척 변경은 하지 않는다."""
     if not isinstance(cfg, dict) or not isinstance(cfg.get("paper"), str) or cfg["paper"] not in _PAPERS:
@@ -40,7 +51,7 @@ def _text(value, field, limit):
 
 
 def _layers(layers):
-    if not isinstance(layers, dict) or layers.keys() != _ROLES:
+    if not isinstance(layers, dict) or layers.keys() not in (_ROLES, _ROLES | MASS_LAYERS.keys()):
         raise ValueError("횡단면도 서식의 레이어 항목을 확인하세요")
     names = {"0", "defpoints"}
     for role, spec in layers.items():

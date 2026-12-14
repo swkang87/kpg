@@ -16,10 +16,10 @@ def _points(values, name):
     return tuple(points)
 
 
-def _profile(ground, design):
+def _profile(ground, design, allow_vertical_chain):
     section = Section("", "", 0, "single", "", _points(ground, "지반선"), _points(design, "토공선"))
     try:
-        shape, reason = profile(section)
+        shape, reason = profile(section, allow_vertical_chain=allow_vertical_chain)
     except OverflowError as exc:
         raise ValueError("횡단면의 수치 범위를 초과했습니다") from exc
     if shape is None:
@@ -27,9 +27,9 @@ def _profile(ground, design):
     return section, shape
 
 
-def areas(ground, design) -> tuple[float, float]:
+def areas(ground, design, *, allow_vertical_chain=False) -> tuple[float, float]:
     """토공선 전체 폭을 덮는 계산 지반으로 절토·성토 면적(㎡)을 검산한다."""
-    _, shape = _profile(ground, design)
+    _, shape = _profile(ground, design, allow_vertical_chain)
     return shape.cut, shape.fill
 
 
@@ -40,10 +40,10 @@ def _ring(lower, upper):
     return [[float(x), z] for x, z in lower + upper[start:stop][::-1]]
 
 
-def regions(ground, design) -> dict[str, list[list[list[float]]]]:
+def regions(ground, design, *, allow_vertical_chain=False) -> dict[str, list[list[list[float]]]]:
     """단면적 계산과 같은 교점에서 나눠 반시계 방향의 닫힌 경계를 얻는다. 끝점 반복은 생략한다."""
-    section, shape = _profile(ground, design)
-    spans, _ = _line(section.design, "토공선")
+    section, shape = _profile(ground, design, allow_vertical_chain)
+    spans, _ = _line(section.design, "토공선", allow_vertical_chain=allow_vertical_chain)
     result = {"cut": [], "fill": []}
     lower, upper = [], []
     active = None

@@ -101,6 +101,9 @@ class RoadSheetsDialog(QDialog):
         title.addStretch()
         self.example = button("도로 예제", "file-document-outline", self._example)
         title.addWidget(self.example)
+        self.resume = button("도서 열기", "", self.pick_book)
+        self.resume.hide()
+        title.addWidget(self.resume)
         body.addLayout(title)
         self.form = QFormLayout()
         self.form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
@@ -230,7 +233,9 @@ class RoadSheetsDialog(QDialog):
         self.editor = editor
         self.target_station = editor.model.rows[editor.index]
         self.example.hide()
-        self.source.setText(str(editor.saved_folder/"history.json"))
+        self.resume.show()
+        self.input_path = getattr(editor, "source_file", editor.saved_folder/"history.json")
+        self.source.setText(str(self.input_path))
         self.form.setRowVisible(0, False)
         self.output.setText(str(editor.saved_folder.parent))
         self._check_history()
@@ -239,16 +244,43 @@ class RoadSheetsDialog(QDialog):
         if last:
             try:
                 data = last.read()
-                if last.source == editor.saved_digest:
+                if editor.saved_digest in (last.source, data.get("snapshot_sha256")):
                     self.display(last.path.parent, data)
                 else:
                     self.previous.setText(str(last.path))
+                    if "basis" in data:
+                        self.template.setText(str(last.path.parent/"template.json"))
+                        self.section_template.setText(str(last.path.parent/"sections/template.json"))
                     self._message(f'이전 도서 {data["revision"]}   /   현재 {editor.saved_report["revision"]}')
             except (OSError, ValueError) as exc:
                 self._message(f"최근 도서 연결 보류. {exc} 새 도서를 작성할 수 있습니다.", True)
 
+    def pick_book(self):
+        folder = QFileDialog.getExistingDirectory(self, "발행 도서 폴더 선택", self.output.text())
+        if folder:
+            try:
+                self.reopen(Path(folder))
+            except (ValueError, OSError, KeyError, IndexError, TypeError) as exc:
+                self._message(f"도서 연결 보류. {exc}", True)
+
+    def reopen(self, folder):
+        from .road_drawing_changes import _read, _index
+        self._check_history()
+        data = _read(folder/"road_sheets.json", reopen=True)
+        _index(data)
+        self._check_book(data)
+        self.display(folder, data)
+
+    def _check_book(self, data):
+        check_edition(data, self.editor.saved_digest, self.editor.saved_report["revision"],
+                      self.editor.state.project)
+        if hasattr(self.editor, "verify_book"):
+            self.editor.verify_book(data)
+
     def _check_history(self):
-        source = self.editor.saved_folder/"history.json"
+        source = self.input_path
+        if hasattr(self.editor, "verify_source"):
+            self.editor.verify_source()
         if Path(self.source.text()) != source or sha256(source) != self.editor.saved_digest:
             raise ValueError("편집기에서 저장한 이력이 달라졌습니다. 해당 설계를 다시 여세요.")
 
@@ -257,8 +289,7 @@ class RoadSheetsDialog(QDialog):
         if not self.report or not self.edition:
             raise ValueError("저장한 설계판으로 도서를 먼저 작성하세요.")
         data = self.edition.read()
-        check_edition(data, self.editor.saved_digest, self.editor.saved_report["revision"],
-                      self.editor.state.project)
+        self._check_book(data)
         return data
 
     def _station(self):
@@ -299,6 +330,8 @@ class RoadSheetsDialog(QDialog):
         try:
             data = self._active()
             index = match_index(self.editor.model.rows, self._station())
+            if "basis" in data:
+                from .mass_review_page import publish
             folder = publish(self.folder.parent, self.editor, index, data)
             self._message(f"한 장 비교표 PDF와 PNG 저장   {folder.name}")
             if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))):
@@ -373,11 +406,17 @@ class RoadSheetsDialog(QDialog):
         if self.editor and report:
             try:
                 self._check_history()
-                check_edition(report, self.editor.saved_digest, self.editor.saved_report["revision"],
-                              self.editor.state.project)
+                self._check_book(report)
                 index = match_index(report["stations"], self.target_station)
                 self.edition = self.editor.edition = Edition.capture(folder, report)
+                if "basis" in report:
+                    self.tabs.setCurrentIndex(2)
+                    with QSignalBlocker(self.template), QSignalBlocker(self.section_template):
+                        self.template.setText(str(folder/"template.json"))
+                        self.section_template.setText(str(folder/"sections/template.json"))
                 self.table.selectRow(index)
+                if "basis" in report:
+                    self.preview.locate()
             except (OSError, ValueError) as exc:
                 self._clear()
                 self._message(str(exc), True)
@@ -461,6 +500,16 @@ class RoadSheetsDialog(QDialog):
                     changes.append(f"{label} {delta:+.3f} {unit}" if abs(delta) >= .001
                                    else f"{label} {delta:+.6f} {unit}")
             text = "\n".join(filter(None, (row["reason"], "    ".join(changes), row["pages"])))
+        station = self.by_id.get(row.get("sheet_id"))
+        if station and "ledger" in station:
+            d = station["ledger"]
+            parts = [text or f'{d["template"]}    채택 절토 {station["cut_m2"]:.3f} · 성토 {station["fill_m2"]:.3f} ㎡']
+            if d["warnings"]:
+                parts.append(" / ".join(d["warnings"]))
+            delta = station.get("delta_cumulative_m3")
+            if delta is not None:
+                parts.append(f"환산 누계 증감 {delta:+.3f} ㎥")
+            text = "\n".join(parts)
         self.detail.setPlainText(text)
         self.detail.setVisible(bool(text))
         matches = self._matches(row)

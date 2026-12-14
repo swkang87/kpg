@@ -38,8 +38,9 @@ def load(path=None):
 def _rows(record, sections):
     rows = []
     for row, entry in zip(record["sections"], sections["sections"], strict=True):
-        if any(row[k] != entry[k] for k in ("station_m", "station_id", "face", "length_m", "cut_m2",
-                                             "fill_m2", "cut_m3", "fill_m3")):
+        quantities = entry.get("ledger", entry)
+        if (any(row[k] != entry[k] for k in ("station_m", "station_id", "face")) or
+                any(row[k] != quantities[k] for k in ("length_m", "cut_m2", "fill_m2", "cut_m3", "fill_m3"))):
             raise ValueError("횡단면도 측점 또는 수량이 계산판과 다릅니다")
         rows.append(dict(row, sheet_id=entry["id"], sheet_label=entry["label"]))
     return rows
@@ -68,11 +69,18 @@ def _stations(rows, data, sections, profile):
                     fingerprint=fingerprint([{k: v for k, v in row.items() if k not in skip},
                                              pos["left_toe_m"], pos["right_toe_m"]]),
                     interval_fingerprint=None)
+        if "ledger" in row:
+            from .mass_drawings import local_digest
+            item.update(ledger=row["ledger"], fingerprint=local_digest(row),
+                        direction=[row["right_e"], row["right_n"]], design=row["design"])
         if i and row["length_m"]:
             a, b = rows[i-1]["station_m"], row["station_m"]
             # 두 측점 사이에만 있는 종곡선도 비교한다.
             item["interval_fingerprint"] = fingerprint([data["segments"][i-1]["axis"],
                                                         profile.span_signature(a, b)])
+            if "ledger" in row:
+                item["interval_fingerprint"] = fingerprint([item["interval_fingerprint"], row["deduction"],
+                                                            row["volume_m3"], row["converted_m3"]])
         result.append(item)
     return result
 
@@ -95,6 +103,10 @@ def _csv(folder, manifest):
                   ({v: cell(row[k]) for k, v in columns.items()} for row in records))
 
     export("stations.csv", manifest["stations"], keys)
+    if "basis" in manifest:
+        export("cumulative.csv", manifest["stations"],
+               dict(sheet_id="단면 번호", sheet_label="측점", previous_cumulative_m3="이전 환산 누계(㎥)",
+                    cumulative_m3="현재 환산 누계(㎥)", delta_cumulative_m3="환산 누계 증감(㎥)"))
     if manifest["previous_sha256"]:
         columns = dict(sheet_id="단면 번호", sheet_label="측점", status="구분", reason="변경 사유", pages="영향 도면")
         for key in ("design_z_m", "ground_z_m", "cut_m2", "fill_m2", "cut_m3", "fill_m3"):
@@ -119,6 +131,12 @@ def _finish(folder, manifest, previous, inputs):
 
 
 def road_input(source):
+    if source.name.lower() != "history.json":
+        from . import road_mass
+        data = parse_json(source.read_text(encoding="utf-8-sig"))
+        if isinstance(data, dict) and data.get("schema_version") == road_mass.SCHEMA:
+            from .mass_drawings import prepare
+            return prepare(source, data)
     doc, state, record, revision = design_sheets._input(source)
     if doc.site:
         raise ValueError("도로 설계도서에는 도로 입력이 필요합니다. 단지 횡단은 design-sheets를 이용하세요")
@@ -141,6 +159,9 @@ def run(source: Path, output: Path, template: Path | None = None, previous: Path
     if section_template is None:
         cross["company"] = cfg["company"]
     doc, project, record, revision, line = road_input(source)
+    if "basis" in record:
+        cross["layers"] = sheet_template.MASS_LAYERS | cross["layers"]
+        sheet_template.validate(cross)
     if any(row.get("terrain_span", {}).get("blocked") for row in record["sections"]):
         raise ValueError("측선 사이 지형 결측 검토 전 도서 발행을 보류합니다")
     identity = {k: project[k] for k in ("name", "alignment_id", "horizontal_crs", "vertical_datum")}
@@ -165,6 +186,17 @@ def run(source: Path, output: Path, template: Path | None = None, previous: Path
         plans = road_plan_sheets.build(rows, data, cfg, issues)
         profiles = road_profile_sheets.build(rows, project, line, cfg, issues)
         publish(folder, plans, profiles, cfg, manifest)
+        if "basis" in record:
+            from .road_mass_book import write
+            from .road_mass import snapshot
+            snapshot(project, source.parent, folder/"input", doc.tracked)
+            manifest.update(basis=record["basis"], section_id=sections["id"],
+                            snapshot_sha256=sha256(folder/"input/project.json"))
+            record["project_sha256"] = inputs[source]
+            for station in manifest["stations"]:
+                station.update(cumulative_m3=station["ledger"]["cumulative_m3"],
+                               previous_cumulative_m3=None, delta_cumulative_m3=None)
+            write(folder/"earthwork.xlsx", record, manifest)
         _verify_inputs(doc.tracked)
         return _finish(folder, manifest, previous, inputs)
 

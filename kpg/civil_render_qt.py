@@ -30,6 +30,9 @@ INK = {1: "#c03929", 3: "#08774c", 4: "#006c88", 5: "#174678", 6: "#922477",
 _SECTION_INK = {
     "frame": "#12324a", "text": "#142f42", "axis": "#657985", "grid": "#b1c2cc",
     "ground": "#107969", "stripped": "#986611", "surface": "#c23444", "design": "#1959b5",
+    "review_left": "#d96109", "review_right": "#d96109",
+    "ripping": "#ab5a22", "blasting": "#813478", "formation": "#17818b",
+    "bottom": "#57639c", "step_path": "#a3324d",
     "cut": "#c07039", "fill": "#4d89b6", "warning": "#b74818",
 }
 _TINT = {"cut": "#fae3ce", "fill": "#dbeefa"}

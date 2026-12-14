@@ -14,7 +14,8 @@ from .sheet_template import arrange, dimensions
 
 
 FACES = {"single": "", "before": "직전", "after": "직후"}
-LINES = ("stripped", "ground", "surface", "design")
+LINES = ("ripping", "blasting", "formation", "bottom", "step_path", "stripped", "ground",
+         "surface", "design", "review_left", "review_right")
 PAGE_GAP = 30
 APPID = "KPG_XS"
 
@@ -52,7 +53,8 @@ def _layout(rows, cfg):
     h = cfg["text_mm"]
     bounds = [_bounds(row) for row in rows]
     sx, sy = 1000/cfg["scale_x"], 1000/cfg["scale_y"]
-    sizes = [(max(49*h, (x1-x0)*sx + 5*h), 15*h + max(6*h, (z1-z0)*sy + 3*h))
+    extra = 6 if "ledger" in rows[0] else 0
+    sizes = [(max((68 if extra else 49)*h, (x1-x0)*sx + 5*h), (15+extra)*h + max(6*h, (z1-z0)*sy + 3*h))
              for x0, z0, x1, z1 in bounds]
     placement = arrange(cfg, sizes)
     if not placement or placement[-1][0] > MAX_PAGES:
@@ -68,7 +70,7 @@ def _layout(rows, cfg):
         datum = floor(z0)
         # 도곽 중앙에 도형을 놓는다. 단지의 횡거리 원점은 단면 밖일 수도 있다.
         ox = x + (w - (x1+x0)*sx)/2
-        oy = y + 6*h + (height - 15*h - (z0+z1-2*datum)*sy)/2
+        oy = y + (6+extra)*h + (height - (15+extra)*h - (z0+z1-2*datum)*sy)/2
         issue = row.get("issue", "")
         if row["cut_m2"] is None or row["fill_m2"] is None:
             issue = issue or "단면적 미산정"
@@ -80,6 +82,7 @@ def _layout(rows, cfg):
             label += f" (S{i:04d})"
         yield dict(id=f"S{i:04d}", sheet=sheet, label=label, station_m=row["station_m"],
                    face=row["face"], block_id=row.get("block_id", ""), station_id=row.get("station_id"),
+                   **({"ledger": row["ledger"]} if extra else {}),
                    removal_m2=row.get("work_items", {}).get("removal_m2"),
                    length_m=row["length_m"], cut_m2=row["cut_m2"], fill_m2=row["fill_m2"],
                    cut_m3=row["cut_m3"], fill_m3=row["fill_m3"], issue=issue,
@@ -153,6 +156,8 @@ class _Drawing:
         legend = [("ground", "원지반"), ("design", "토공선"), ("cut", "절토"), ("fill", "성토")]
         if self.meta.get("kind") == "road":
             legend[1:1] = [("stripped", "제거 후 지반"), ("surface", "포장면")]
+        if "basis" in self.meta:
+            legend += [("ripping", "리핑암"), ("blasting", "발파암"), ("bottom", "노상 하단")]
         step = width*.56/len(legend)
         for i, (role, label) in enumerate(legend):
             self.text(x+i*step, x+(i+1)*step, m+18, label, 2.45, role)
@@ -191,7 +196,7 @@ class _Drawing:
 
         if not entry["issue"]:
             ground = row.get("stripped", row["ground"])
-            for role, rings in regions(ground, row["design"]).items():
+            for role, rings in regions(ground, row["design"], allow_vertical_chain="ledger" in row).items():
                 values = []
                 for ring in rings:
                     vertices = project(ring, ring=True)
@@ -208,6 +213,8 @@ class _Drawing:
                     raise ValueError(f'{entry["label"]}의 폐합 경계와 계산 면적이 일치하지 않습니다')
         for role in LINES:
             vertices = project(row.get(role, ()))
+            if role == "formation" and row.get("formation") == row["design"]:
+                continue
             if role == "stripped" and vertices == project(row["ground"]):
                 continue
             if len(vertices) >= 2:
@@ -228,6 +235,8 @@ class _Drawing:
 
             def side(name, width, edge):
                 slope = (edge[1] - row["design_z_m"]) * 100 / width
+                if "ledger" in row:
+                    return f"{name} {fmt(width)}   (평균 {_number(slope, 2)}%)"
                 return f"{name} {fmt(width)}   ({_number(slope, 2)}%)"
 
             parts = [(-left, 0, side("좌", left, row["surface"][0])),
@@ -262,7 +271,7 @@ class _Drawing:
         self.text(split, right, top-2*h, info, h)
         ox = entry["origin"][0]
         if x < ox < right:
-            self.line((ox, y+6*h), (ox, top-9*h), "grid")
+            self.line((ox, y+(12 if "ledger" in row else 6)*h), (ox, top-9*h), "grid")
         self.dimensions(row, entry)
         self.geometry(row, entry)
         self.line((x, y+6*h), (right, y+6*h))
@@ -274,8 +283,23 @@ class _Drawing:
                 start = x+i*w/2
                 area = fmt(row[role+"_m2"])
                 volume = "시점" if row["length_m"] is None else fmt(row[role+"_m3"])+" ㎥"
+                if "ledger" in row:
+                    name = "도형 "+name
                 self.text(start, start+w/2, y+4.5*h, f"{name}  {area} ㎡   /   {volume}", h)
             self.line((x+w/2, y+3*h), (x+w/2, y+6*h))
+        if "ledger" in row:
+            from designcore.road_materials import ITEMS
+            detail = row["ledger"]
+            for y0 in (9, 12):
+                self.line((x, y+y0*h), (right, y+y0*h))
+            parts = [name + ("*" if k in detail["manual_m2"] else "") + " " + fmt(detail["area_m2"][k])
+                     for k, name in ITEMS.items()]
+            self.text(x, right, y+10.5*h, "채택 ㎡    " + "    ".join(parts), .9*h)
+            flags = "   * 수동" if detail["manual_m2"] else ""
+            if detail["warnings"]:
+                flags += "   " + " / ".join(detail["warnings"])
+            self.text(x, right, y+7.5*h, detail["template"] + flags, h,
+                      "warning" if flags else "axis")
         note = "구간 시작" if row["length_m"] is None else f'L {fmt(row["length_m"])} m'
         removal = row.get("work_items", {}).get("removal_m2")
         if removal is not None:

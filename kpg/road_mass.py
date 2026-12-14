@@ -78,7 +78,8 @@ def _schedule(data, line, interval):
         if face not in ("single", "before", "after"):
             raise ValueError("직전·직후 표시 확인")
         item = dict(station, station_m=x, face=face)
-        item.update(mapping.pop((x, face), {}))
+        # 40과 40.0을 같은 측점 ID로 보존한다. 보정 JSON의 표기 방식은 키를 바꾸지 않는다.
+        item.update(mapping.pop((x, face), {}), station_m=x)
         item.setdefault("template", data["template"])
         if not isinstance(item["template"], str) or item["template"] not in data["templates"]:
             raise ValueError(f"{x:g} m 표준횡단이 없습니다")
@@ -157,7 +158,7 @@ def _span_check(terrain, line, rows):
             raise ValueError(f"{start:g}~{stop:g} m 측선 사이 지형 결측. 지형을 보완하세요")
 
 
-def compute(data, base, tracked):
+def _compute(data, base, tracked):
     fields(data, "schema_version name alignment_id horizontal_crs vertical_datum length_unit "
            "alignment terrain ground_state profile templates template policy survey_half_m",
            "stations edits")
@@ -203,24 +204,37 @@ def compute(data, base, tracked):
     warnings = [f"{r['station_label']} {r['face']} / {msg}" for r in rows for msg in r["warnings"]]
     if terrain_link.notice(review):
         warnings.append(terrain_link.notice(review))
-    return dict(format="KPG-road-mass-result/1", kpg_version=__version__, sections=rows,
+    return line, dict(format="KPG-road-mass-result/1", kpg_version=__version__, sections=rows,
                 summaries=[totals], terrain_review=review, curves=[asdict(c) for c in line.curves],
                 quantity_complete=not warnings, issues=warnings, standards="미검토",
                 review_notice="검토용. " + (warnings[0] if warnings else "설계기준과 공종 조건은 별도 확인"))
 
 
+def compute(data, base, tracked):
+    return _compute(data, base, tracked)[1]
+
+
+def portable_input(data, base, tracked):
+    project = data.copy()
+    for key in ("terrain", "alignment"):
+        spec = data[key]
+        if "path" in spec:
+            src, digest = design_road._source(base, spec, tracked)
+            project[key] = dict(spec, path=key+src.suffix, sha256=digest)
+    return project
+
+
 def snapshot(data, base, destination, tracked):
     """재계산 가능한 독립 입력 사본. 절대경로나 원본의 상위 폴더를 복제하지 않는다."""
-    project = data.copy()
+    project = portable_input(data, base, tracked)
     destination.mkdir()
     for key in ("terrain", "alignment"):
         spec = data[key]
         if "path" in spec:
             src, digest = design_road._source(base, spec, tracked)
-            name = key+src.suffix
+            name = project[key]["path"]
             shutil.copyfile(src, destination/name)
             _verify_inputs({destination/name: digest})
-            project[key] = dict(spec, path=name, sha256=digest)
     _save(destination/"project.json", project)
     return project
 

@@ -1,7 +1,7 @@
 """도로 설계 JSON을 실행하고 단면 결측과 토공량을 구분해 보여 준다."""
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices, QPixmap
 from PySide6.QtWidgets import (QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLineEdit,
                                QProgressBar, QPushButton, QScrollArea, QVBoxLayout)
@@ -40,7 +40,11 @@ class RoadDialog(QDialog):
         self.edit = button("표준횡단·수량 편집", "", self.edit_mass)
         head.addWidget(self.edit)
         body.addLayout(head)
-        body.addWidget(label("평면선형, 지형, 종단 계획과 횡단 조건을 지정한 설계 JSON을 선택하세요.", "muted"))
+        resume = QHBoxLayout()
+        resume.addWidget(label("평면선형, 지형, 종단 계획과 횡단 조건을 지정한 설계 JSON을 선택하세요.", "muted"))
+        resume.addStretch()
+        resume.addWidget(button("공종별 도서 이어 열기", "", self.pick_book))
+        body.addLayout(resume)
         form = QFormLayout()
         body.addLayout(form)
         self.project = self._path(form, "설계 JSON", True)
@@ -59,6 +63,8 @@ class RoadDialog(QDialog):
         self.location.setWordWrap(True)
         layout.addWidget(self.location)
         self.extras, actions = panel("work", horizontal=True, margin=0, gap=8)
+        self.ledger = button("토적표에서 단면·도서 보기", "", self.review, "primary")
+        actions.addWidget(self.ledger)
         self.items = button("공종별 수량", "", lambda: self.open_result("work_items.xlsx"))
         self.view = button("횡단 대조 보기", "", self.switch_view)
         self.detail_table = button("대조표", "", lambda: self.open_result("overlay.csv"))
@@ -132,6 +138,41 @@ class RoadDialog(QDialog):
             except OSError as exc:
                 self.message(str(exc), True)
 
+    def pick_book(self):
+        folder = QFileDialog.getExistingDirectory(self, "공종별 도서 폴더 선택", self.output.text())
+        if folder:
+            try:
+                self.resume_book(Path(folder))
+            except (ValueError, OSError, TypeError, IndexError, KeyError) as exc:
+                self.message(f"도서 연결 보류   {exc}", True)
+
+    def resume_book(self, folder):
+        from .road_link import Edition
+        from .road_drawing_changes import _read, _index
+        folder = folder.resolve()
+        report = _read(folder/"road_sheets.json")
+        if "basis" not in report:
+            raise ValueError("공종별 판을 선택하세요. 기존 도로판은 설계 편집기에서 여세요.")
+        _index(report)
+        self.project.setText(str(folder/"input/project.json"))
+        self.output.setText(str(folder.parent))
+        self.start(edition=Edition.capture(folder, report), reopen=True)
+
+    def review(self):
+        from .road_mass_review import MassReview
+        try:
+            view = MassReview(self, self.folder, self.record, self.selected, self.edition)
+            view.exec()
+            self.selected = view.model.rows[view.index]
+            self.edition = view.edition
+            if view.saved:
+                saved, selected, edition = view.saved, self.selected, self.edition
+                self.project.setText(str(saved))
+                self.start(station=selected, edition=edition, reopen=True)
+            view.deleteLater()
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            self.message(f"도서 또는 측점 연결 보류   {exc}", True)
+
     def edit_mass(self):
         from .road_mass_dialog import MassDialog
         if not Path(self.project.text().strip()).is_file():
@@ -154,6 +195,7 @@ class RoadDialog(QDialog):
 
     def clear_result(self):
         self.folder = self.record = None
+        self.selected = self.edition = None
         self.location.clear()
         self.extras.hide()
         self.overlay = False
@@ -164,12 +206,13 @@ class RoadDialog(QDialog):
             item.setEnabled(False)
         self.message("계산할 때마다 새 결과 폴더를 만듭니다.")
 
-    def start(self):
+    def start(self, *, station=None, edition=None, reopen=False):
         from .desktop import Job
         from .design_road import run
         if self.job:
             return
         self.clear_result()
+        self.selected, self.edition, self.reopen = station, edition, reopen
         project = Path(self.project.text().strip())
         target = self.output.text().strip()
         if not project.is_file():
@@ -226,11 +269,14 @@ class RoadDialog(QDialog):
             self.message(self.notice.text() + "\n" + record["review_notice"], not mass or not complete)
         has_overlay = (self.folder / "overlay.png").is_file()
         has_items = complete and (self.folder / "work_items.xlsx").is_file()
-        self.extras.setVisible(has_items or has_overlay)
+        self.extras.setVisible(has_items or has_overlay or mass)
+        self.ledger.setVisible(mass)
         self.items.setVisible(has_items)
         for widget in (self.view, self.detail_table, self.detail_dxf):
             widget.setVisible(has_overlay)
         self._preview()
+        if mass and self.reopen:
+            QTimer.singleShot(0, self.review)
 
     def switch_view(self):
         self.overlay = not self.overlay

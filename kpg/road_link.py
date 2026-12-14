@@ -20,7 +20,7 @@ class Edition:
     def read(self):
         if sha256(self.path) != self.digest:
             raise ValueError("이 세션에서 작성한 도서가 변경되었습니다. 도서를 다시 작성하세요.")
-        return _read(self.path)
+        return _read(self.path, reopen=True)
 
 
 def station_key(row):
@@ -37,7 +37,8 @@ def match_index(rows, station):
 
 
 def check_edition(report, source_digest, revision, project):
-    if (report["source_sha256"] != source_digest or report["revision"] != revision
+    if (source_digest not in (report["source_sha256"], report.get("snapshot_sha256", ""))
+            or report["revision"] != revision
             or any(report[k] != project[k] for k in ("alignment_id", "horizontal_crs", "vertical_datum"))):
         raise ValueError("현재 편집 중인 설계판과 도서의 입력 또는 판번호가 다릅니다.")
 

@@ -10,7 +10,9 @@ from designcore.section_regions import areas
 
 
 _ROLES = {"ground": "원지반선", "stripped": "제거 후 지반선", "surface": "포장면",
-          "design": "토공선", "cut": "절토 경계", "fill": "성토 경계"}
+          "review_left": "좌측 사면 검토선", "review_right": "우측 사면 검토선",
+          "ripping": "리핑암선", "blasting": "발파암선", "formation": "노상 상단",
+          "bottom": "노상 하단", "step_path": "층따기선", "design": "토공선", "cut": "절토 경계", "fill": "성토 경계"}
 _BOUNDARIES = ("cut", "fill")
 # DXF 실수 저장과 단위 변환의 오차만 흡수한다. 과업의 허용오차나 표시 자릿수와 무관하다.
 _MM = 1e-7
@@ -67,7 +69,7 @@ def _index(doc, manifest, layers):
         raise ValueError("발행 기록의 단면 식별자를 확인하세요")
     expected, texts = _inventory(entries)
     objects, holds, extras = {}, {}, []
-    matched = False
+    matched = foreign = tagged = False
     reserved = {layer.casefold() for layer in layers.values()}
     for obj in doc.modelspace():
         handle = obj.dxf.handle
@@ -78,9 +80,11 @@ def _index(doc, manifest, layers):
             continue
         tag = _tag(obj)
         own = tag is not None and tag[0] == manifest["id"]
+        tagged |= own
+        foreign |= tag is not None and not own
         if handle not in expected:
             if own and tag[1] in entries:
-                holds[tag[1]] = "발행 후 복사되거나 추가된 단면 객체가 있습니다"
+                holds[tag[1]] = "발행 후 복사되거나 추가된 단면 객체가 있습니다. 핸들 변경 확인"
             elif obj.has_xdata("KPG_XS") or (obj.dxf.layer.casefold() in reserved
                                              and obj.dxftype() not in ("TEXT", "MTEXT")):
                 extras.append(obj)
@@ -92,8 +96,10 @@ def _index(doc, manifest, layers):
         elif obj.dxf.layer.casefold() != layers[role].casefold():
             holds[sid] = f"{_ROLES[role]}의 레이어가 바뀌었습니다"
         objects[handle] = obj
-    if expected and not matched:
-        raise ValueError("발행 기록과 일치하는 단면 식별 정보가 없는 DXF입니다")
+    if expected and not tagged and foreign:
+        raise ValueError("발행 기록과 일치하는 단면 식별 정보가 없는 DXF입니다. 다른 발행본입니다. 도서 열기에서 원래 도서의 대조 번호를 확인하세요")
+    if expected and not matched and not tagged:
+        raise ValueError("발행 기록과 일치하는 단면 식별 정보가 없는 DXF입니다. 원본 도서의 sections/sheets.dxf 사본을 확인하세요")
     for handle, (sid, role) in expected.items():
         if handle not in objects:
             holds.setdefault(sid, f"{_ROLES[role]} 객체 누락")
@@ -141,7 +147,7 @@ def _measure(entry, objects, sx, sy):
     ground = lines.get("stripped", lines.get("ground"))
     if not ground or "design" not in lines:
         raise ValueError("계산에 필요한 지반선 또는 토공선이 없습니다")
-    cut, fill = areas(ground, lines["design"])
+    cut, fill = areas(ground, lines["design"], allow_vertical_chain="ledger" in entry)
     boundary = {k: fsum(p.area for p in v) * sx * sy for k, v in rings.items()}
     if not all(map(isfinite, (cut, fill, *boundary.values()))):
         raise ValueError("면적이 수치 범위를 초과했습니다")
@@ -200,7 +206,7 @@ def audit(manifest: dict, drawing: Path) -> dict:
         raise ValueError("도면의 단위가 발행 도면의 mm와 다릅니다")
     try:
         cfg = manifest["template"]
-        layers = {role: cfg["layers"][role]["name"] for role in _ROLES}
+        layers = {role: cfg["layers"][role]["name"] for role in _ROLES if role in cfg["layers"]}
         sx, sy = cfg["scale_x"] / 1000, cfg["scale_y"] / 1000
         if not (0 < sx < float("inf") and 0 < sy < float("inf")):
             raise ValueError("횡단 도면의 축척을 확인하세요")

@@ -37,6 +37,10 @@ def _quantity_check(result, entries):
         first = previous.get(block)
         length = base["length_m"]
         row.update(length_m=length, block_id=block, face=base["face"], station_m=base["station_m"])
+        if "ledger" in base:
+            row["ledger"] = base["ledger"]
+            for key in ("cut_m2", "fill_m2", "cut_m3", "fill_m3"):
+                row["adopted_"+key] = base["ledger"][key]
         for kind in ("cut", "fill"):
             key = kind + "_m3"
             area = kind + "_m2"
@@ -101,6 +105,8 @@ def write(folder, doc, project, record, revision, cfg, source_sha256):
                     name=project["name"], revision=revision, kind="site" if doc.site else "road",
                     source_sha256=source_sha256, input_sha256=sorted(doc.tracked.values()),
                     status="calculated", issues=[], cut_m3=record["cut_m3"], fill_m3=record["fill_m3"])
+    if "basis" in record:
+        manifest.update(basis=record["basis"], issues=list(record["issues"]))
     _save(folder / "template.json", cfg)
     drawing = folder / "sheets.dxf"
     draw(drawing, rows_of(record), manifest)
@@ -193,6 +199,14 @@ def _csv(folder, result):
             if suffix == "_m2":
                 columns["boundary_"+code+suffix] = f"폐합 {title}({unit})"
 
+    if "basis" in result:
+        for code, title in (("cut", "절토"), ("fill", "성토")):
+            for suffix, unit in (("_m2", "㎡"), ("_m3", "㎥")):
+                for prefix in ("base_", "", "delta_"):
+                    key = prefix+code+suffix
+                    columns[key] = "도형 "+columns[key]
+                columns["adopted_"+code+suffix] = f"원판 공종 채택 {title}({unit})"
+
     def records():
         for item in result["rows"]:
             row = {label: _cell(item[key]) for key, label in columns.items()}
@@ -213,6 +227,8 @@ def check(manifest_path: Path, drawing: Path, output: Path):
     def build(folder):
         result = audit(data, drawing)
         _quantity_check(result, data["sections"])
+        if "basis" in data:
+            result.update(basis=data["basis"], source_issues=data["issues"])
         if any(r["interval_status"] == "changed" for r in result["rows"]) and not result["issues"]:
             result["issues"].append("원판과 구간량이 달라진 측점을 확인하세요")
             result["status"] = "review"
