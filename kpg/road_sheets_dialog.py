@@ -11,6 +11,8 @@ from .design_road_dialog import _example
 from .design_tools_dialog import _Results
 from .desktop_widgets import button, label, panel, rule
 from .imagery import ImageView
+from .report import sha256
+from .road_link import Edition, check_edition, match_index, outside
 
 _FILTERS = ("측점 대조", "이전 판과의 차이", "검토 사항")
 _FOLDERS = ("plan", "profile", "sections")
@@ -84,6 +86,7 @@ class RoadSheetsDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.job = self.report = self.folder = None
+        self.editor = self.return_index = self.target_station = self.edition = None
         self.setWindowTitle("KPG   |   도로 설계도서")
         self.resize(1190, 780)
         box = QHBoxLayout(self)
@@ -148,6 +151,14 @@ class RoadSheetsDialog(QDialog):
         self.detail.setFixedHeight(74)
         self.detail.setAccessibleName("선택한 행의 상세 정보")
         side.addWidget(self.detail)
+        actions = QHBoxLayout()
+        self.audit = button("횡단 검산", "", self.verify_copy)
+        self.summary = button("비교표 저장", "", self.export_review)
+        self.back = button("편집 복귀", "", self.return_to_editor)
+        for action in (self.audit, self.summary, self.back):
+            actions.addWidget(action)
+            action.hide()
+        side.addLayout(actions)
         box.addWidget(left, 1)
 
         right, main = panel("work", margin=16, gap=10)
@@ -215,6 +226,86 @@ class RoadSheetsDialog(QDialog):
             item.setAutoDefault(False)
         self._clear()
 
+    def connect_editor(self, editor):
+        self.editor = editor
+        self.target_station = editor.model.rows[editor.index]
+        self.example.hide()
+        self.source.setText(str(editor.saved_folder/"history.json"))
+        self.form.setRowVisible(0, False)
+        self.output.setText(str(editor.saved_folder.parent))
+        self._check_history()
+        self._message(f'{editor.saved_report["revision"]}   ·   {editor.station.text()}\n도면 일괄 작성을 누르세요.')
+        last = editor.edition
+        if last:
+            try:
+                data = last.read()
+                if last.source == editor.saved_digest:
+                    self.display(last.path.parent, data)
+                else:
+                    self.previous.setText(str(last.path))
+                    self._message(f'이전 도서 {data["revision"]}   /   현재 {editor.saved_report["revision"]}')
+            except (OSError, ValueError) as exc:
+                self._message(f"최근 도서 연결 보류. {exc} 새 도서를 작성할 수 있습니다.", True)
+
+    def _check_history(self):
+        source = self.editor.saved_folder/"history.json"
+        if Path(self.source.text()) != source or sha256(source) != self.editor.saved_digest:
+            raise ValueError("편집기에서 저장한 이력이 달라졌습니다. 해당 설계를 다시 여세요.")
+
+    def _active(self):
+        self._check_history()
+        if not self.report or not self.edition:
+            raise ValueError("저장한 설계판으로 도서를 먼저 작성하세요.")
+        data = self.edition.read()
+        check_edition(data, self.editor.saved_digest, self.editor.saved_report["revision"],
+                      self.editor.state.project)
+        return data
+
+    def _station(self):
+        index = self.table.currentIndex()
+        if index.isValid():
+            row = self.model.rows[index.row()]
+            station = self.by_id.get(row.get("sheet_id"))
+            if station:
+                return station
+        raise ValueError("현재 판에 있는 측점 행을 선택하세요.")
+
+    def return_to_editor(self):
+        try:
+            self._active()
+            self.return_index = match_index(self.editor.model.rows, self._station())
+            self.accept()
+        except (ValueError, OSError) as exc:
+            self._message(str(exc), True)
+
+    def verify_copy(self):
+        from .sheet_dialog import SheetDialog
+        dialog = SheetDialog(self)
+        try:
+            self._active()
+            dialog.connect_book(self, self._station())
+            dialog.exec()
+            if dialog.return_station:
+                self._active()
+                self.return_index = match_index(self.editor.model.rows, dialog.return_station)
+                self.accept()
+        except (ValueError, OSError) as exc:
+            self._message(str(exc), True)
+        finally:
+            dialog.deleteLater()
+
+    def export_review(self):
+        from .road_review_page import publish
+        try:
+            data = self._active()
+            index = match_index(self.editor.model.rows, self._station())
+            folder = publish(self.folder.parent, self.editor, index, data)
+            self._message(f"한 장 비교표 PDF와 PNG 저장   {folder.name}")
+            if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))):
+                self._message(str(folder))
+        except (ValueError, OSError) as exc:
+            self._message(str(exc), True)
+
     def _templates(self):
         for n in (3, 4):
             self.form.setRowVisible(n, self.advanced.isChecked())
@@ -255,6 +346,8 @@ class RoadSheetsDialog(QDialog):
         self._message("도면은 실행마다 새 폴더에 저장됩니다.")
 
     def display(self, folder, report):
+        for action in (self.back, self.audit, self.summary):
+            action.setVisible(bool(self.editor and report))
         self.folder, self.report = folder, report
         self.by_id = {row["sheet_id"]: row for row in report["stations"]} if report else {}
         self.viewer.setCurrentIndex(int(bool(report)))
@@ -277,6 +370,17 @@ class RoadSheetsDialog(QDialog):
                           bool(counts[2] or warning))
         self._pages()
         self._refresh()
+        if self.editor and report:
+            try:
+                self._check_history()
+                check_edition(report, self.editor.saved_digest, self.editor.saved_report["revision"],
+                              self.editor.state.project)
+                index = match_index(report["stations"], self.target_station)
+                self.edition = self.editor.edition = Edition.capture(folder, report)
+                self.table.selectRow(index)
+            except (OSError, ValueError) as exc:
+                self._clear()
+                self._message(str(exc), True)
 
     def _toggle(self, checked):
         self.preview.highlights = checked
@@ -435,6 +539,16 @@ class RoadSheetsDialog(QDialog):
                     return
             elif (field is self.source or path) and (not path or path.suffix.lower() != ".json" or not path.is_file()):
                 self._message(f"{field.accessibleName()} JSON 파일을 확인하세요.", True)
+                return
+        if self.editor:
+            try:
+                self._check_history()
+                last = self.editor.edition
+                outside(paths[1], self.editor.saved_folder, last.path.parent if last else None)
+                if last and paths[3] == last.path:
+                    last.read()
+            except (OSError, ValueError) as exc:
+                self._message(str(exc), True)
                 return
         self._busy(True)
         self._message("세 종류의 도면을 작성하고 있습니다.")

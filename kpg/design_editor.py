@@ -12,6 +12,7 @@ from .design_backup import Backups
 from .design_document import Document, State, rows_of
 from .design_section import boundary_controls_width, with_edit
 from .report import sha256
+from .road_review import Review, read_fieldbook
 from .design_road_dialog import _example
 from .desktop_widgets import button, label, panel
 
@@ -161,7 +162,13 @@ class DesignEditor(QDialog):
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.table.setMinimumHeight(85)
         self.table.selectionModel().currentRowChanged.connect(self._selected)
-        body.addWidget(self.table)
+        body.addWidget(self.table, 1)
+        self.impact = label()
+        self.impact.setTextFormat(Qt.RichText)
+        self.impact.setStyleSheet("background:#14272f; padding:3px 7px; font-size:12px; color:#d8e6ec;")
+        self.impact.setAccessibleName("편집 전과 비교한 단면과 앞뒤 구간 증감")
+        self.impact.hide()
+        body.addWidget(self.impact)
         self.left.addWidget(quantities)
         self.left.setSizes([430, 255])
         self.split.addWidget(self.left)
@@ -188,6 +195,9 @@ class DesignEditor(QDialog):
         self.drawing = button("DXF 열기", "vector-polyline", self.open_drawing)
         self.outputs = button("이 판의 성과품 열기", "folder-open-outline", self.open_outputs,
                               tooltip="저장한 토적표와 종횡단 DXF를 함께 엽니다")
+        self.book = button("도로 도서", "book-open-outline", self.open_book,
+                           tooltip="이 판과 선택한 측점으로 평면·종단·횡단 도서 작성 및 검산")
+        footer.addWidget(self.book)
         footer.addWidget(self.outputs)
         footer.addWidget(self.drawing)
         footer.addWidget(self.explore)
@@ -236,6 +246,8 @@ class DesignEditor(QDialog):
                                            and self.saved_report["ledger"]["path"]
                                            and not self._unsaved()))
         self.outputs.setEnabled(self.ledger_button.isEnabled() and self.drawing.isEnabled())
+        self.book.setVisible(bool(self.doc and not self.doc.site))
+        self.book.setEnabled(self.drawing.isEnabled() and bool(self.model.rows) and not self.doc.site)
         self.split.setEnabled(not self.loading)
         self.table.setEnabled(ready)
         self.review_button.setVisible(self.doc is not None and not self.doc.site)
@@ -324,6 +336,29 @@ class DesignEditor(QDialog):
             except (ValueError, OSError) as exc:
                 self._message(str(exc), True)
 
+    def _capture_history(self):
+        try:
+            self.saved_digest = sha256(self.saved_folder / "history.json")
+        except OSError:
+            self.saved_digest = None
+
+    def open_book(self):
+        from .road_sheets_dialog import RoadSheetsDialog
+        self._commit_focus()
+        if not self.book.isEnabled():
+            return
+        dialog = RoadSheetsDialog(self)
+        try:
+            dialog.connect_editor(self)
+            dialog.exec()
+            if dialog.return_index is not None:
+                self.select(dialog.return_index)
+                self._message("도서에서 선택한 단면으로 돌아왔습니다. 검산 사본은 설계에 반영하지 않았습니다.")
+        except (ValueError, OSError) as exc:
+            self._message(str(exc), True)
+        finally:
+            dialog.deleteLater()
+
     def open_outputs(self):
         from .design_history import deliverables
         self._commit_focus()
@@ -403,6 +438,8 @@ class DesignEditor(QDialog):
 
     def _mount(self, document, restored=None):
         self.quick_start = self.quick_output = None
+        self.impact.setVisible(not document.site)
+        self.edition = self.saved_digest = None
         self.note.setPlaceholderText("변경 사유 (선택)")
         if document.site:
             from .design_site_widgets import SiteForms, SiteViews
@@ -416,10 +453,12 @@ class DesignEditor(QDialog):
             from .design_views import DesignViews
 
             form, views = RoadForms(), DesignViews()
-            views.set_comparison(document.baseline, getattr(document, "overlay_reference", ()))
+            views.set_comparison(document.baseline, getattr(document, "overlay_reference", ()),
+                                 document.initial.project.get("profile"))
             views.ipMoved.connect(self._ip)
             views.profileMoved.connect(self._vpi)
             views.widthMoved.connect(self._width)
+            views.referenceRequested.connect(self.attach_reference)
         for item in form.findChildren(QPushButton):
             item.setAutoDefault(False)
         self.left.replaceWidget(0, form).deleteLater()
@@ -434,6 +473,7 @@ class DesignEditor(QDialog):
         record = document.baseline
         if restored:
             self.saved_folder, (_, state, record, limits, self.saved_report) = restored
+            self._capture_history()
             self.limits = self.saved_limits = limits
             self._remember(state)
         self.saved = self.state
@@ -465,6 +505,7 @@ class DesignEditor(QDialog):
         self.warning_button.setText("수량 검토")
         self.warning_button.setStyleSheet("")
         self.scope.setText("편집 중")
+        self.impact.clear()
         self.station.clear()
         for item in (self.cut, self.fill, self.timing, self.delta):
             item.clear()
@@ -622,6 +663,7 @@ class DesignEditor(QDialog):
                 self.saved = self.state
                 self.saved_limits = self.limits
                 self.saved_report = report
+                self._capture_history()
                 self.note.clear()
                 result = report["ledger"]
                 info = result.get("reason") or f"표준 토적표 생성 · 검토 사항 {result['issue_count']}건"
@@ -660,6 +702,7 @@ class DesignEditor(QDialog):
             self.views.set_data(record, self.state.project, index)
             note = "경계 꼭짓점을 끌어 블록을 조정하세요. 기선에 수직인 횡단에서 사면을 계산합니다."
         else:
+            self.review = Review(self.doc.baseline, record)
             self.views.set_data(record, self.state.alignment, self.state.project, index)
             note = "단면 편집은 선택한 위치만 바꿉니다. 중첩을 끄고 폭을 끌면 표준횡단이 바뀌며 개별 편집한 단면은 그 위치만 바뀝니다."
             if boundary_controls_width(self.state.project):
@@ -696,6 +739,8 @@ class DesignEditor(QDialog):
         self.index = index
         self.selected_key = row.get("block_id"), row["station_m"], row["face"]
         self.views.select(index)
+        if not self.doc.site:
+            self._impact(index)
         if follow:
             self.form.select(row)
         if self.table.currentIndex().row() != index:
@@ -709,6 +754,47 @@ class DesignEditor(QDialog):
         self.station.setToolTip(row["issue"] or self.station.text())
         self.section_button.setToolTip("선택한 단면만 변경합니다. 개별 편집된 단면에서는 포장 끝을 끌어도 이 단면만 바뀝니다.")
         self._actions()
+
+    def _impact(self, index):
+        rows = []
+        hints = []
+        for change in self.review.changes(index):
+            cut, fill = change.display()
+            if change.reason:
+                cut, fill = change.reason, ""
+            rows.append(f'<tr><td>{change.label}</td><td align="right">{cut}</td>'
+                        f'<td align="right">{fill}</td></tr>')
+            hints.append(change.label + "   " + (change.reason or "   /   ".join(
+                f"{a:.4f} → {b:.4f}" if None not in (a, b) else "미산정"
+                for a, b in zip(change.old, change.new))))
+        self.impact.setText('<table width="100%" cellspacing="0" cellpadding="0">'
+                            '<tr style="color:#67decc"><td>편집 전 대비 · 구간 ㎥</td><td align="right">절토 증감</td>'
+                            '<td align="right">성토 증감</td></tr>' + "".join(rows) + '</table>')
+        self.impact.setToolTip("선택 단면은 ㎡, 앞뒤 구간과 합계는 ㎥입니다.\n절토 / 성토\n" + "\n".join(hints))
+
+    def attach_reference(self):
+        self._commit_focus()
+        if not self.section_button.isEnabled() or self.doc.site:
+            return
+        path = QFileDialog.getOpenFileName(self, "검토용 기준 횡단 야장", "", "야장 CSV (*.csv)")[0]
+        if not path:
+            return
+        p = self.state.project
+        answer = QMessageBox.question(
+            self, "기준 야장 확인",
+            f"노선 {p['alignment_id']}   |   {p['horizontal_crs']}   |   {p['vertical_datum']}\n"
+            "좌표계, 표고 기준, 기점과 측선 방향이 모두 일치합니까?\n"
+            "이번 화면에서만 비교합니다. 설계와 수량은 바뀌지 않습니다.",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+        try:
+            ref = read_fieldbook(Path(path), p["alignment_id"], self.model.rows,
+                                 confirmed=answer == QMessageBox.Yes)
+        except (ValueError, OSError) as exc:
+            self._message(f"기준 야장 연결 보류. {exc}", True)
+            return
+        self.views.set_comparison(self.doc.baseline, ref, self.doc.initial.project["profile"])
+        self.views.overlay_mode.setCurrentIndex(self.views.overlay_mode.findData("reference"))
+        self._message(f"비교 전용 야장   {Path(path).name}   ·   종단의 토공고는 포장 아래 기준입니다.")
 
     def _block(self, name):
         station = self.selected_key[1] if self.selected_key else 0

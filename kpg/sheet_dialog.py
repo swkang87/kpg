@@ -11,6 +11,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QFileDialo
 from .design_road_dialog import _example
 from .design_tools_dialog import _Results
 from .desktop_widgets import button, label, panel
+from .report import sha256
+from .road_link import outside
 
 _SECTIONS = dict(sheet="장", label="측점", cut_m2="절토 (㎡)", fill_m2="성토 (㎡)")
 _CHECKS = dict(_SECTIONS, delta_cut_m2="절토 차 (㎡)", delta_fill_m2="성토 차 (㎡)",
@@ -87,6 +89,7 @@ class SheetDialog(QDialog):
         super().__init__(parent)
         self.job = self.folder = self.report = None
         self.results = [None, None]
+        self.book = self.return_station = None
         self.setWindowTitle("KPG   |   횡단면도 작성 및 DXF 검산")
         self.resize(1100, 735)
         box = QVBoxLayout(self)
@@ -186,6 +189,9 @@ class SheetDialog(QDialog):
             actions.addWidget(item)
         self.compare = button("이 도면 검산", "compare", self._compare)
         actions.addWidget(self.compare)
+        self.back = button("이 단면 편집", "pencil-outline", self.edit_selected)
+        self.back.hide()
+        actions.addWidget(self.back)
         actions.addStretch()
         self.close_button = button("닫기", "", self.reject)
         self.generate = button("", "play", self.start, "primary")
@@ -196,6 +202,35 @@ class SheetDialog(QDialog):
             item.setAutoDefault(False)
         self.tabs.currentChanged.connect(self._display)
         self._display()
+
+    def connect_book(self, book, station):
+        self.book = book
+        self.target_id = station["sheet_id"]
+        self.original = book.folder/"sections"/"sheets.json"
+        self.original_digest = sha256(self.original)
+        self.manifest.setText(str(self.original))
+        self.drawing.setText(str(self.original.with_suffix(".dxf")))
+        self.output.setText(str(book.folder.parent))
+        self.tabs.setCurrentIndex(1)
+        self.tabs.setTabEnabled(0, False)
+        self.back.show()
+        self._display()
+        self._message(f'{station["sheet_label"]}   ·   검산할 DXF만 편집한 사본으로 바꾸세요.')
+
+    def edit_selected(self):
+        index = self.table.currentIndex()
+        try:
+            self.book._active()
+            if not index.isValid() or not self.report or self.report["manifest_sha256"] != self.original_digest:
+                raise ValueError("같은 도서의 검산 결과에서 단면을 선택하세요.")
+            row = self.model.rows[index.row()]
+            station = self.book.by_id.get(row.get("id"))
+            if not station or (row.get("station_m"), row.get("face")) != (station["station_m"], station["face"]):
+                raise ValueError("설계판의 측점·전후 구분을 확인할 수 없습니다.")
+            self.return_station = station
+            self.accept()
+        except (ValueError, OSError) as exc:
+            self._message(str(exc), True)
 
     def _field(self, title, hint, pattern="JSON (*.json)"):
         field = QLineEdit()
@@ -249,6 +284,9 @@ class SheetDialog(QDialog):
         self.site.setVisible(not mode)
         for row in range(4):
             self.form.setRowVisible(row, row // 2 == mode)
+        if self.book:
+            self.form.setRowVisible(2, False)
+            self.back.setEnabled(bool(mode and self.report))
         self.hint.setText("차이는 검산 도면에서 원판 수량을 뺀 값입니다. ㎥는 이전 단면부터의 구간 차이입니다. 설계 원본은 유지합니다."
                           if mode else "설계 입력이나 저장한 판을 선택하세요. CAD 편집은 DXF 사본에서 진행하세요.")
         self.generate.setText("검산 실행" if mode else "도면 작성")
@@ -306,6 +344,8 @@ class SheetDialog(QDialog):
                 item["issue"] = row["issue"]
                 if mode:
                     _check_row(row, item)
+                    if self.book:
+                        item.update(id=row["id"], station_m=row["station_m"], face=row["face"])
                 else:
                     item["bbox"] = row["bbox"]
                 if not self.filter.currentIndex() or item["issue"] or row.get("status", "same") != "same":
@@ -320,6 +360,8 @@ class SheetDialog(QDialog):
         self.zoom.setEnabled(not mode and bool(rows) and "bbox" in rows[0])
         if rows:
             first = next((i for i, row in enumerate(rows) if row["issue"]), 0) if mode else 0
+            if self.book:
+                first = next((i for i, r in enumerate(rows) if r.get("id") == self.target_id), first)
             self.table.selectRow(first)
         if not self.zoom.isEnabled():
             self._preview()
@@ -396,6 +438,15 @@ class SheetDialog(QDialog):
         if not self.output.text().strip() or (output.exists() and not output.is_dir()):
             self._message("결과 상위 폴더를 지정하세요.", True)
             return
+        if self.book:
+            try:
+                self.book._active()
+                if not mode or first != self.original or sha256(first) != self.original_digest:
+                    raise ValueError("현재 도서의 원본 검산 기록을 확인하세요.")
+                outside(output, self.book.editor.saved_folder, self.book.folder)
+            except (OSError, ValueError) as exc:
+                self._message(str(exc), True)
+                return
         self._busy(True)
         self._message("도면을 검산하고 있습니다." if mode else "도면과 미리보기를 만들고 있습니다.")
         self.job = Job(lambda _: _run(mode, first, second, output), self)

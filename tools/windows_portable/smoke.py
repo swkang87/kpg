@@ -114,6 +114,45 @@ def start_smoke(app, window):
     print("53차 단지 시작 화면, 절토 1200 m3, 종횡단과 엑셀 저장 및 한글 경로 이동 확인", flush=True)
 
 
+def road_smoke():
+    """포장된 런타임에서 도로 사본을 재계산하고 도서·비교표까지 대조한다."""
+    from shutil import copytree
+    from kpg.design_document import Document
+    from kpg.design_editor import DesignEditor
+    from kpg.design_history import open_folder
+    from kpg.design_section import with_edit
+    from kpg.design_sheets import check
+    from kpg.road_review_page import publish
+    from kpg.road_sheets import run
+    from kpg.road_sheets_dialog import RoadSheetsDialog
+
+    root = Path.cwd() / "도로 검토"
+    doc = Document(Path(__file__).resolve().parents[2] / "examples/design/road_edit.json")
+    i = next(i for i, s in enumerate(doc.baseline["sections"])
+             if s["station_m"] == 120 and s["face"] == "after")
+    state = with_edit(doc.initial, doc.baseline["sections"][i], {"right_width_m": 4.75})
+    saved, _ = doc.save(state, root)
+    moved = copytree(saved, root / "새 위치" / "작업 사본")
+    editor = DesignEditor()
+    restored = open_folder(moved)
+    editor._mount(restored[0], (moved, restored))
+    editor.select(i)
+    book = RoadSheetsDialog(editor)
+    book.connect_editor(editor)
+    book.display(*run(Path(book.source.text()), Path(book.output.text())))
+    data = book._active()
+    page = publish(root, editor, i, data)
+    folder = book.folder / "sections"
+    _, result = check(folder/"sheets.json", folder/"sheets.dxf", root)
+    if (book._station()["face"] != "after" or any(r["status"] != "same" for r in result["rows"])
+            or abs(data["fill_m3"]-doc.baseline["fill_m3"]+1.24914811686) > 1e-6
+            or not all((page/name).stat().st_size for name in ("review.png", "review.pdf"))):
+        raise RuntimeError("편집한 측점과 도서·검산 결과가 다릅니다.")
+    book.close()
+    editor.close()
+    print("59차 한글 경로 도로판 복원, 직후 단면 수정, 도서·검산과 한 장 비교표 확인", flush=True)
+
+
 def office_smoke():
     from kpg.office_kit import run
     root = Path("사무실 시험")
@@ -149,6 +188,7 @@ def smoke():
     if not window.isVisible() or window.grab().isNull():
         raise RuntimeError("KPG 데스크톱 표시 실패")
     start_smoke(app, window)
+    road_smoke()
     office_smoke()
     window.close()
     app.processEvents()

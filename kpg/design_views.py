@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QComboBox, QPushButton, QWidget
 
 from designcore.road import build_profile
 from .design_section import boundary_controls_width
+from .road_review import current_heights, difference, profile_pairs
 
 
 _BG, _HEAD, _GRID = "#131d25", "#1c2933", "#273541"
@@ -162,6 +163,7 @@ class DesignViews(QWidget):
     ipMoved = Signal(int, float, float)
     profileMoved = Signal(int, float)
     widthMoved = Signal(str, float)
+    referenceRequested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -179,6 +181,12 @@ class DesignViews(QWidget):
         self.ranking.setStyleSheet("padding: 3px 5px; font-size: 12px;")
         self.ranking.setAutoDefault(False)
         self.ranking.hide()
+        self.attach = QPushButton("야장 연결", self)
+        self.attach.setAutoDefault(False)
+        self.attach.setStyleSheet(self.ranking.styleSheet())
+        self.attach.setToolTip("계산에 반영하지 않고 이번 편집 동안만 기준 횡단 CSV를 겹쳐 봅니다.")
+        self.attach.clicked.connect(self.referenceRequested)
+        self.attach.hide()
         self.ranking.clicked.connect(self._rank)
         self.overlay_mode.currentIndexChanged.connect(self._mode_changed)
         self.clear()
@@ -193,10 +201,11 @@ class DesignViews(QWidget):
         self._editable = enabled
         self._cancel()
 
-    def set_comparison(self, baseline: dict, reference=()):
+    def set_comparison(self, baseline: dict, reference=(), profile=()):
         from .design_overlay import Comparison
 
         self._comparison = Comparison(baseline, reference or ())
+        self._old_profile = profile
         self.overlay_mode.blockSignals(True)
         self.overlay_mode.clear()
         self.overlay_mode.addItem("중첩 끄기", "")
@@ -206,9 +215,11 @@ class DesignViews(QWidget):
         self.overlay_mode.blockSignals(False)
         self.overlay_mode.show()
         self.ranking.show()
+        self.attach.show()
         self._mode_changed()
 
     def _mode_changed(self):
+        self._profile_overlay()
         self.select(self._index)
         self._place_buttons()
 
@@ -216,6 +227,11 @@ class DesignViews(QWidget):
         y = self.height()-(50 if self._overlay else 33)
         self.overlay_mode.setGeometry(2, y, 127, 29)
         self.ranking.setGeometry(135, y, 79, 29)
+        self.attach.setGeometry(2 if self._overlay else 222, self.height()-33 if not self._overlay else y+26,
+                                212 if self._overlay else 94, 25)
+        if self._overlay:
+            self.ranking.move(135, y-5)
+            self.overlay_mode.move(2, y-5)
 
     def _rank(self):
         from .design_overlay_dialog import DifferenceDialog
@@ -243,7 +259,41 @@ class DesignViews(QWidget):
         self._tangents = (_path(self._ips), _path(self._vpis))
         self._bounds = [_bounds(_points(plan)+_points(self._stations)+self._ips),
                         _bounds(_points(self._ground)+_points(curve)+_points(self._levels)+self._vpis), None]
+        self._profile_bounds = self._bounds[1]
+        self._profile_overlay()
         self.select(index)
+
+    def _profile_overlay(self):
+        self._profile_lines = []
+        self._bounds[1] = self._profile_bounds
+        mode = self.overlay_mode.currentData()
+        self.profile_reference = []
+        if not mode or not self._rows:
+            return
+        self.profile_reference = list(profile_pairs(self._comparison, self._rows, self._route, mode))
+        # 야장의 design은 포장 상면이 아닌 토공선이다. 같은 종류의 선끼리만 대조한다.
+        series = [(self.profile_reference, 0, _STRIP, True),
+                  (self.profile_reference, 1, "#ed9deb", True)]
+        if mode == "reference":
+            series.append(([current_heights(r, mode) for r in self._rows], 1, _BED, False))
+        points = list(_points(self._ground+self._levels+self._vpis))
+        for values, column, color, dashed in series:
+            coords = [(r["station_m"], v[column]) for r, v in zip(self._rows, values)]
+            if mode == "before" and column == 1 and all(y is not None for x, y in coords):
+                coords = _curve(self._old_profile, coords)
+            points.extend(_points(coords))
+            self._profile_lines.append((_path(coords), color, dashed))
+        if self._profile_bounds:
+            x0, y0, x1, y1 = self._profile_bounds
+            points.extend(((x0, y0), (x1, y1)))
+        self._bounds[1] = _bounds(points)
+
+    def _heights(self):
+        mode = self.overlay_mode.currentData()
+        old = self.profile_reference[self._index]
+        new = current_heights(self._row, mode)
+        return [(name, a, b, difference(b, a)) for name, a, b in
+                zip(("지반", "토공" if mode == "reference" else "계획"), old, new)]
 
     def select(self, index: int):
         self._index = min(max(index, 0), len(self._rows)-1)
@@ -260,6 +310,9 @@ class DesignViews(QWidget):
             self._overlay, paths = self._comparison.at(self._row, self._route, mode, full_width=mode == "before")
             source = "야장" if mode == "reference" else "이전"
             details = list(comparison_summary(self._overlay, reference=mode == "reference"))
+            for name, a, b, dz in self._heights():
+                gap = f"{dz:+.4f} m" if dz is not None else "비교 보류"
+                details.append(f"중심 {name}고   {source} {_level(a)} / 현재 {_level(b)}   {gap}")
             details.append("네 선이 겹치는 폭에서 원지반을 기준으로 비교한 단면적입니다.")
             for key, name in (("design", "토공선"), ("ground", "지반선")):
                 for prefix, label in (("ref", source), ("road", "현재")):
@@ -341,15 +394,24 @@ class DesignViews(QWidget):
             gh, fh = self._row.get("ground_z_m"), self._row.get("design_z_m")
             labels = [(_GROUND, "지반 "+_level(gh)), (_PAVE, "계획 "+_level(fh))]
             value = f"높이 {plot.sy/plot.sx:.3g}배"
+            if self.profile_reference:
+                labels = []
+                for name, a, b, dz in self._heights():
+                    diff = f"{dz:+.3f}" if dz is not None else "보류"
+                    levels = f"{_level(a)} → {_level(b)}" if r.width() >= 666 else _level(b)
+                    color = _GROUND if name == "지반" else (_BED if name == "토공" else _PAVE)
+                    labels.append((color,
+                                   f"{name} {levels} ({diff})"))
+                value = "점선 " + ("야장" if self.overlay_mode.currentData() == "reference" else "이전")
         else:
             labels = [(color, name) for color, name, _, _ in self._cross]
             value = f"높이 {plot.sy/plot.sx:.3g}배"
             if self._row.get("issue") and not self._overlay:
                 value = "미산정    " + value
         editable = bool(self._anchors(i))
-        if editable:
+        if editable and not (i == 1 and self.profile_reference):
             labels.append((_TANGENT, ("IP 이동", "접선 교점", "반폭")[i]))
-        elif i == 1 and self._vpis:
+        elif i == 1 and self._vpis and not self.profile_reference:
             labels.append((_TANGENT, "접선"))
         compact = i == 2 and r.width() < 620
         x = 102 if compact else 118
@@ -419,6 +481,14 @@ class DesignViews(QWidget):
             plot.line(p, self._tangents[i], _TANGENT, 1.5, True)
             plot.line(p, self._paths[1], _GROUND)
             plot.line(p, self._paths[2], _PAVE, 2.5)
+            for path, color, dashed in self._profile_lines:
+                plot.line(p, path, color, 1.8, dashed)
+            if self.profile_reference:
+                for z, color in zip(self.profile_reference[self._index], (_STRIP, "#ed9deb")):
+                    if z is not None:
+                        p.setPen(QPen(QColor(color), 2))
+                        p.setBrush(Qt.NoBrush)
+                        p.drawEllipse(plot.point(self._row["station_m"], z), 4., 4.)
             self._station_marks(p, i, plot)
             for x, y in self._ground[::max(1, len(self._ground)//self.width())]:
                 if x is not None and y is not None:
@@ -463,7 +533,7 @@ class DesignViews(QWidget):
         for y, value, color in ((58, title, _GOLD), (36, peaks, _INK), (14, areas, _INK)):
             text = metrics.elidedText(value, Qt.ElideRight, width)
             _text(p, 226, self.height()-y, text, color, 12)
-        _text(p, 108, self.height()-11, "원지반 기준 단면적", _FAINT, 11, center=True)
+
 
     @staticmethod
     def _grip(p, center):
