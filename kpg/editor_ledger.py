@@ -119,6 +119,11 @@ def export(folder: Path, document: "Document", result: dict, note: str, warnings
     if reason := _scope(result):
         return dict(summary, reason="토적표 발행 보류. " + reason)
 
+    baseline_reason = _scope(document.baseline)
+    site_review = None
+    if document.site:
+        from designcore.site_parts import compare
+        site_review = compare(None if baseline_reason else document.baseline, result)
     project = ledger_sources.convert(result)
     if note.strip():
         project["change_note"] = note
@@ -132,8 +137,10 @@ def export(folder: Path, document: "Document", result: dict, note: str, warnings
         previous = None
         if project["revision"] != base:
             project.setdefault("base_revision", base)
-            if reason := _scope(document.baseline):
-                project["source_issues"].append("원판과의 토적표 비교 보류. " + reason)
+            if baseline_reason:
+                project["source_issues"].append("원판과의 토적표 비교 보류. " + baseline_reason)
+            elif site_review and not site_review["aligned"]:
+                project["source_issues"].append("기선·좌표 기준 변경으로 원판과의 토적표 비교 보류")
             else:
                 old_folder, old = design_ledger.run(document.source, temp)
                 if old["input_sha256"] != original or old["project"]["revision"] != base:
@@ -143,7 +150,8 @@ def export(folder: Path, document: "Document", result: dict, note: str, warnings
 
         normal = temp / "ledger_project.json"
         _save(normal, project)
-        generated, report = design_ledger.run(normal, temp, previous)
+        extra = {"site_review": site_review} if site_review else {}
+        generated, report = design_ledger.run(normal, temp, previous, **extra)
         ledger = generated / "ledger.json"
         verified, _ = design_ledger._previous(ledger, {})
         if (verified != report or report["input_sha256"] != sha256(normal)

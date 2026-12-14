@@ -164,6 +164,12 @@ def test_missing_baseline_range_only_holds_comparison(tmp_path):
     saved = read(folder / info["json_path"])
     assert saved["changes"] is None and info["previous_path"] is None
     assert any("비교 보류" in s for s in saved["issues"])
+    book = load_workbook(folder/info["path"], read_only=True)
+    try:
+        assert book["블록별 토량"]["K3"].value is None
+        assert book["단면별 본체와 사면"]["O3"].value == "원판 비교 보류"
+    finally:
+        book.close()
     assert saved["totals"]["cut_m3"] == pytest.approx(result["cut_m3"])
 
 

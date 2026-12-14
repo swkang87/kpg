@@ -93,7 +93,7 @@ def _previous(path, tracked):
     return prev, digest
 
 
-def run(path, output, previous=None):
+def run(path, output, previous=None, *, site_review=None):
     from .ledger_workbook import write
 
     path = Path(path)
@@ -118,7 +118,7 @@ def run(path, output, previous=None):
         report["result_sha256"] = fingerprint(report)
         _save(folder / "project.json", project)
         _save(folder / "ledger.json", report)
-        write(folder / "ledger.xlsx", report)
+        write(folder / "ledger.xlsx", dict(report, site_review=site_review) if site_review else report)
         _verify_inputs(tracked)
         return report
 

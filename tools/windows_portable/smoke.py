@@ -475,6 +475,46 @@ def plan_mass_smoke():
     print("91~100차 한글 경로 현황 DXF, 좌측 확장 11단면, 변경 도서 이동 및 재계산 확인", flush=True)
 
 
+def site_parts_smoke():
+    """설치 없는 Windows 실행판에서 두 블록을 수정·저장한 뒤 한글 경로에서 대조한다."""
+    from copy import deepcopy
+    from shutil import copytree
+    from kpg.design_document import Document
+    from kpg.design_editor import DesignEditor
+    from kpg.design_history import open_folder
+    from kpg.site_review_dialog import SiteReviewDialog, remember
+    from kpg.site_review_page import publish
+    from kpg.report import sha256
+
+    root = Path.cwd() / "단지 수량 검토"
+    doc = Document(Path(__file__).resolve().parents[2] / "examples/design/site.json")
+    state = deepcopy(doc.initial)
+    state.project["blocks"][0]["elevation_m"] += .1
+    folder, _ = doc.save(state, root)
+    remember(sha256(folder/"history.json"), doc.preview(state)["rows"][2])
+    moved = copytree(folder, root/"사본 이동"/"편집한 판")
+    restored = open_folder(moved)
+    editor = DesignEditor()
+    editor._mount(restored[0], (moved, restored))
+    view = SiteReviewDialog(editor)
+    view.pick("변경분")
+    if (editor.selected_key != ("B1", 20, "single") or view.selected() != list(range(8))
+            or abs(editor.record["cut_m3"]-581.4274257097) > 1e-6):
+        raise RuntimeError("단지 사본의 측선 선택 또는 수량 불일치")
+    out = publish(root, editor, view.review, [9, 2])
+    book = openpyxl.load_workbook(out/"ledger.xlsx", read_only=True)
+    try:
+        if (abs(book["블록별 토량"]["H3"].value+66) > 1e-6
+                or book["단면별 본체와 사면"]["A7"].value != "S0003"
+                or not all((out/p).stat().st_size for p in ("review.pdf", "site.dxf", "S0003.png", "S0010.png"))):
+            raise RuntimeError("단지 수량 대조 출력물 불일치")
+    finally:
+        book.close()
+    view.accept()
+    editor.close()
+    print("KPG site review OK / 16 sections / 8 changes / B1 20 m / -66 m3")
+
+
 def office_smoke():
     from kpg.office_kit import run
     root = Path("사무실 시험")
@@ -513,6 +553,7 @@ def smoke():
     road_smoke()
     mass_smoke()
     plan_mass_smoke()
+    site_parts_smoke()
     office_smoke()
     window.close()
     app.processEvents()

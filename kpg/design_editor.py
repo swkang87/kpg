@@ -197,6 +197,8 @@ class DesignEditor(QDialog):
                               tooltip="저장한 토적표와 종횡단 DXF를 함께 엽니다")
         self.book = button("도로 도서", "book-open-outline", self.open_book,
                            tooltip="이 판과 선택한 측점으로 평면·종단·횡단 도서 작성 및 검산")
+        self.site_review = button("단지 수량 대조", "book-open-outline", self.compare_site)
+        footer.addWidget(self.site_review)
         footer.addWidget(self.book)
         footer.addWidget(self.outputs)
         footer.addWidget(self.drawing)
@@ -246,6 +248,9 @@ class DesignEditor(QDialog):
                                            and self.saved_report["ledger"]["path"]
                                            and not self._unsaved()))
         self.outputs.setEnabled(self.ledger_button.isEnabled() and self.drawing.isEnabled())
+        self.site_review.setVisible(bool(self.doc and self.doc.site))
+        self.site_review.setEnabled(bool(ready and not self.job and not self.invalid
+                                         and not self.timer.isActive() and self.model.rows))
         self.book.setVisible(bool(self.doc and not self.doc.site))
         self.book.setEnabled(self.drawing.isEnabled() and bool(self.model.rows) and not self.doc.site)
         self.split.setEnabled(not self.loading)
@@ -341,6 +346,16 @@ class DesignEditor(QDialog):
             self.saved_digest = sha256(self.saved_folder / "history.json")
         except OSError:
             self.saved_digest = None
+
+    def compare_site(self):
+        self._commit_focus()
+        if not self.site_review.isEnabled() or self.timer.isActive() or not self.doc.site:
+            return
+        from .site_review_dialog import SiteReviewDialog
+        try:
+            SiteReviewDialog(self).exec()
+        except ValueError as exc:
+            QMessageBox.warning(self, "단지 대조 보류", str(exc))
 
     def open_book(self):
         from .road_sheets_dialog import RoadSheetsDialog
@@ -485,6 +500,9 @@ class DesignEditor(QDialog):
         form.edited.connect(self._edited)
         views.stationSelected.connect(self.select)
         self.selected_key = None
+        if restored and document.site:
+            from .site_review_dialog import recalled
+            self.selected_key = recalled(self.saved_digest, record["rows"])
         self._display(record, follow=True)
         if restored:
             self._message(f"저장한 판 {self.saved_report['revision']} 복원 완료. 원본과 현재 수량을 다시 계산했습니다.",
@@ -665,6 +683,9 @@ class DesignEditor(QDialog):
                 self.saved_report = report
                 self._capture_history()
                 self.note.clear()
+                if self.doc.site and self.index >= 0:
+                    from .site_review_dialog import remember
+                    remember(self.saved_digest, self.model.rows[self.index])
                 result = report["ledger"]
                 info = result.get("reason") or f"표준 토적표 생성 · 검토 사항 {result['issue_count']}건"
                 self._message(f"새 판 저장 완료   {info}", result["status"] == "review")
@@ -701,6 +722,10 @@ class DesignEditor(QDialog):
         if self.doc.site:
             self.views.set_data(record, self.state.project, index)
             note = "경계 꼭짓점을 끌어 블록을 조정하세요. 기선에 수직인 횡단에서 사면을 계산합니다."
+            if self.selected_key and index >= 0:
+                selected = rows[index]
+                if self.selected_key != (selected["block_id"], selected["station_m"], selected["face"]):
+                    note = "선택했던 측선이 없어 가까운 단면을 표시합니다. 비교 기준은 바뀌지 않습니다."
         else:
             self.review = Review(self.doc.baseline, record)
             self.views.set_data(record, self.state.alignment, self.state.project, index)
@@ -739,6 +764,9 @@ class DesignEditor(QDialog):
         self.index = index
         self.selected_key = row.get("block_id"), row["station_m"], row["face"]
         self.views.select(index)
+        if self.doc.site and self.saved_folder and not self._unsaved():
+            from .site_review_dialog import remember
+            remember(self.saved_digest, row)
         if not self.doc.site:
             self._impact(index)
         if follow:

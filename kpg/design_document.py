@@ -63,6 +63,10 @@ def _delta(a, b):
 
 def differences(before, after):
     """양 끝 측점이 모두 일치할 때만 그 구간의 체적 차이를 비교한다."""
+    from designcore.site_parts import identity, same_axis
+    site = "rows" in before and "input" in before and "blocks" in before["input"]
+    aligned = not site or same_axis(before, after)
+
     def index(rows):
         last, indexed = {}, {}
         for row in rows:
@@ -75,9 +79,14 @@ def differences(before, after):
     for key in sorted(a.keys() | b.keys(), key=lambda k: (k[0], k[1], {"before": 0, "single": 1, "after": 2}[k[2]])):
         start_a, old = a.get(key, (None, {}))
         start_b, new = b.get(key, (None, {}))
-        matched = start_a == start_b and start_a is not None
+        same = aligned and (not site or not old or not new or identity(old) == identity(new))
+        matched = same and start_a == start_b and start_a is not None
+        if site and matched:
+            matched = (identity(a[start_a][1]) == identity(b[start_b][1])
+                       and old["length_m"] == new["length_m"])
         status = ("추가" if not old else "삭제" if not new else
-                  "구간 변경" if start_a != start_b else "대응")
+                  "측선 변경" if not same else
+                  "구간 변경" if (start_a or start_b) and not matched else "대응")
         if old.get("issue") or new.get("issue"):
             status += " / 미산정"
         name, station, face = key
@@ -88,7 +97,7 @@ def differences(before, after):
         for field in ("cut_m2", "fill_m2", "cut_m3", "fill_m3"):
             x, y = old.get(field), new.get(field)
             item["before_"+field], item["after_"+field] = x, y
-            item["delta_"+field] = _delta(x, y) if matched or field.endswith("_m2") else None
+            item["delta_"+field] = _delta(x, y) if matched or (same and field.endswith("_m2")) else None
         yield item
 
 

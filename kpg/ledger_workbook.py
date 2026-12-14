@@ -535,3 +535,6 @@ def write(path, report):
     opts = {"strings_to_formulas": False, "strings_to_urls": False}
     with path.open("xb") as stream, Workbook(stream, opts) as book:
         _Ledger(book, report).render()
+        if "site_review" in report:
+            from .site_review_book import append
+            append(book, report["site_review"])

@@ -94,6 +94,65 @@ def wait(app, view):
     app.processEvents()
 
 
+def test_site_review_relocate_select_and_print(app, tmp_path):
+    from shutil import copytree
+    from openpyxl import load_workbook
+    from kpg.design_editor import DesignEditor
+    from kpg.site_review_dialog import SiteReviewDialog
+    from kpg.site_review_page import publish
+
+    view = DesignEditor()
+    view.show()
+    view.site_demo.click()
+    wait(app, view)
+    view.select(2)
+    assert view.selected_key == ("B1", 20, "single")
+    field = view.form.fields["elevation_m"]
+    field.setText("49.10")
+    field.editingFinished.emit()
+    wait(app, view)
+    assert view.site_review.isEnabled()
+    dlg = SiteReviewDialog(view)
+    assert not dlg.output.isEnabled()
+    dlg.reject()
+    view.save_to(tmp_path/"두 블록")
+    wait(app, view)
+    dlg = SiteReviewDialog(view)
+    dlg.show()
+    app.processEvents()
+    assert dlg.chart.plot.reading.offset == -12
+    assert "+0.100" in dlg.chart.diff.text()
+    dlg.chart.role.setCurrentIndex(dlg.chart.role.count()-1)
+    dlg.probes[2].click()
+    assert "-0.89" in dlg.chart.diff.text()
+    dlg.pick("변경분")
+    assert dlg.selected() == list(range(8))
+    dlg.list.setCurrentItem(dlg.entries[9])
+    assert dlg.rows[dlg.index]["row"]["block_id"] == "B2"
+    assert dlg.grid.item(5, 6).text() == "+0.000"
+    dlg.accept()
+    assert view.selected_key == ("B2", 20, "single")
+    moved = copytree(view.saved_folder, tmp_path/"한글 경로"/"이동한 판")
+    view.load(moved/"history.json")
+    wait(app, view)
+    assert view.index == 9
+    dlg = SiteReviewDialog(view)
+    assert dlg.output.isEnabled()
+    with pytest.raises(ValueError, match="바깥"):
+        publish(moved, view, dlg.review, [9])
+    out = publish(tmp_path, view, dlg.review, [9, 2, 2])
+    assert (out/"review.pdf").read_bytes().startswith(b"%PDF")
+    assert sorted(p.name for p in out.glob("*.png")) == ["S0003.png", "S0010.png"]
+    assert (out/"site.dxf").read_bytes() == (moved/"output/site.dxf").read_bytes()
+    book = load_workbook(out/"ledger.xlsx", read_only=True)
+    assert book["단면별 본체와 사면"]["A21"].value == "S0010"
+    book.close()
+    (moved/"output/ledger.xlsx").write_bytes(b"changed")
+    with pytest.raises(ValueError):
+        publish(tmp_path, view, dlg.review, [2])
+    dlg.close()
+
+
 def test_local_warning_saved_and_reopened(app, tmp_path, monkeypatch):
     from PySide6.QtGui import QDesktopServices
     from PySide6.QtWidgets import QDialog
