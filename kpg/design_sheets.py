@@ -220,14 +220,14 @@ def _csv(folder, result):
     write_csv(folder / "comparison.csv", list(columns.values()), records())
 
 
-def check(manifest_path: Path, drawing: Path, output: Path):
+def check(manifest_path: Path, drawing: Path, output: Path, *, profiles=None):
     path, drawing = _file(Path(manifest_path)), _file(Path(drawing))
     digest = _file(path.with_name("sheets.sha256"))
     inputs = {item: sha256(item) for item in (path, digest, drawing)}
     data = _read(path, digest)
 
     def build(folder):
-        result = audit(data, drawing)
+        result = audit(data, drawing, profiles=profiles)
         _quantity_check(result, data["sections"])
         if "basis" in data:
             result.update(basis=data["basis"], source_issues=data["issues"])

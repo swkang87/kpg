@@ -208,3 +208,64 @@ def test_only_tracked_text_checked_without_substituting_area(drawing, tmp_path, 
     assert row["cut_m2"] == row["boundary_cut_m2"] == 6
     assert row["changed_text_handles"] == [handle] and row["changed_roles"] == ["text"]
     assert "측점 또는 수량 문자 변경" in row["issue"]
+
+
+def test_display_uses_both_scales_and_preserves_steps(drawing, tmp_path):
+    doc, manifest = drawing
+    design = _object(drawing, "design")
+    design.set_points([(535, 80), (540, 80), (540, 79.6), (565, 80)])
+    path = tmp_path/"단차.dxf"
+    doc.saveas(path)
+    profiles = {}
+    report = audit(manifest, path, profiles=profiles)
+    assert report == audit(manifest, path)
+    assert report["rows"][1]["status"] == "changed"
+    assert [t.role for t in profiles["S0002"]] == ["design", "stripped"]
+    a, b = profiles["S0002"]
+    assert a.original == ((-3., 32.), (3., 32.))
+    assert a.edited[1] == (-2., 32.)
+    assert a.edited[2] == pytest.approx((-2., 31.98))
+    assert b.edited == ((-3., 33.), (3., 33.))
+    assert not profiles["S0001"][0].changed
+
+
+def test_display_never_reuses_unidentified_line(drawing, tmp_path):
+    doc, manifest = drawing
+    _object(drawing, "design").discard_xdata("KPG_XS")
+    path = tmp_path/"사본.dxf"
+    doc.saveas(path)
+    profiles = {}
+    assert audit(manifest, path, profiles=profiles)["rows"][1]["status"] == "hold"
+    assert list(profiles) == ["S0001"]
+
+
+def test_changed_boundary_is_closed_for_display(drawing, tmp_path):
+    doc, manifest = drawing
+    _object(drawing, "cut")[1] = (564, 80)
+    path = tmp_path/"경계.dxf"
+    doc.saveas(path)
+    profiles = {}
+    result = audit(manifest, path, profiles=profiles)
+    t = profiles["S0002"][0]
+    assert t.role == "cut" and t.original[0] == t.original[-1] and t.edited[0] == t.edited[-1]
+    assert "불일치" in result["rows"][1]["issue"]
+
+
+@pytest.mark.parametrize("scale_y, drop", [(100, .2), (50, .4)])
+def test_same_ground_distance_under_different_paper_scales(drawing, tmp_path, scale_y, drop):
+    from kpg.sheet_compare import first_offset, read_at
+    doc, manifest = drawing
+    manifest["template"].update(scale_x=100, scale_y=scale_y)
+    entity = _object(drawing, "design")
+    row = manifest["sections"][1]
+    path = tmp_path/"축척.dxf"
+    fixed = [(540., 80.), (550., 80.), (552.875, 80.)]
+    row["vertices"][entity.dxf.handle] = fixed
+    row["cut_m2"] = 1.2875 * scale_y * .020
+    entity.set_points([fixed[0], (550., 80.-drop), fixed[2]])
+    doc.saveas(path)
+    profiles = {}
+    report = audit(manifest, path, profiles=profiles)
+    t = profiles["S0002"][0]
+    assert read_at(t, first_offset(t)).delta == pytest.approx(-.02)
+    assert report["rows"][1]["delta_cut_m2"] == pytest.approx(.012875)

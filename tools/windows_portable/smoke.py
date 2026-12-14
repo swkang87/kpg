@@ -209,6 +209,7 @@ def drawing_smoke(root, folder, saved):
                  and [t.value for t in e.get_xdata("KPG_XS")][1:] == ["S0006", "design"])
     panel[1] = (panel[1][0], panel[1][1]-.2)
     drawing.saveas(root/"수정 사본.dxf")
+    dlg.drawing.setText(str(root/"수정 사본.dxf"))
     dlg.results[1] = design_sheets.check(dlg.original, root/"수정 사본.dxf", root)
     dlg._display()
     dlg.edit_selected()
@@ -305,7 +306,6 @@ def selection_smoke(root, book, sections, out):
     from shutil import copytree
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
-    from kpg import design_sheets
     from kpg.sheet_dialog import SheetDialog
 
     moved = copytree(out, root/"다음 날"/"선택 횡단")
@@ -319,9 +319,31 @@ def selection_smoke(root, book, sections, out):
     dialog = SheetDialog(sections)
     dialog.connect_book(book, None, selection=sections.link)
     dialog.drawing.setText(str(copy))
-    dialog.results[1] = design_sheets.check(dialog.original, copy, root)
-    dialog._display()
+    def finish():
+        if not dialog.job or not dialog.job.wait(60000):
+            raise RuntimeError("선택 횡단 검산 또는 검토서 작업 실패")
+        QApplication.processEvents()
+        if dialog.job or not dialog.report:
+            raise RuntimeError(dialog.status.text())
+
+    dialog.start()
+    finish()
     dialog.filter.setCurrentIndex(1)
+    dialog.overlay.click()
+    p = dialog.panel
+    if not p.plot.trace or abs(p.plot.reading.delta+.02) > 1e-9 or p.before.isEnabled():
+        raise RuntimeError("변경부 횡거리와 표고 차이 확인 실패")
+    p.after.click()
+    if p.row["station_m"] != 50 or p.amounts.cells[2][3].text() != "-0.064375":
+        raise RuntimeError("앞 구간 물량 확인 실패")
+    p.before.click()
+    dialog.scope.setCurrentIndex(1)
+    dialog.save_review.click()
+    finish()
+    if not dialog.published or any((dialog.published/name).stat().st_size < 1000
+                                   for name in ("review.pdf", "S0002.png", "S0003.png")):
+        raise RuntimeError(dialog.status.text())
+    print("72~75차 원선 중첩, 표고차, 앞뒤 구간과 두 장 검토서 PDF·PNG 확인", flush=True)
     QTest.keyClick(dialog.table, Qt.Key_Return)
     rows = dialog.report["rows"]
     if (not dialog.return_station or dialog.return_station["sheet_id"] != "S0006"

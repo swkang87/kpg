@@ -1,7 +1,8 @@
 """저장한 설계의 횡단면도를 작성하고 DXF 사본을 원판에 대조한다."""
+from functools import partial
 from pathlib import Path
 
-from PySide6.QtCore import QSignalBlocker, Qt, QUrl
+from PySide6.QtCore import QFileSystemWatcher, QSignalBlocker, Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QFileDialog, QFormLayout,
                                QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPlainTextEdit,
@@ -14,6 +15,8 @@ from .desktop_widgets import button, label, panel
 from .report import sha256
 from .road_link import outside
 from .road_navigation import StationTable
+from .sheet_compare import neighbours
+from .sheet_compare_panel import ComparisonPanel
 
 _SECTIONS = dict(sheet="장", label="측점", cut_m2="절토 (㎡)", fill_m2="성토 (㎡)")
 _CHECKS = dict(_SECTIONS, delta_cut_m2="절토 차 (㎡)", delta_fill_m2="성토 차 (㎡)",
@@ -81,16 +84,20 @@ class _Preview(QLabel):
 def _run(checking, first, second, output):
     from . import design_sheets
     if checking:
-        return design_sheets.check(first, second, output)
+        profiles = {}
+        folder, report = design_sheets.check(first, second, output, profiles=profiles)
+        return folder, report, profiles
     return design_sheets.run(first, output, second)
 
 
 class SheetDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.job = self.folder = self.report = None
+        self.job = self.folder = self.report = self.published = None
         self.results = [None, None]
         self.book = self.selection = self.return_station = None
+        self.watch = QFileSystemWatcher(self)
+        self.watch.fileChanged.connect(self._validate_files)
         self.setWindowTitle("KPG   |   횡단면도 작성 및 DXF 검산")
         self.resize(1100, 735)
         box = QVBoxLayout(self)
@@ -143,6 +150,10 @@ class SheetDialog(QDialog):
         self.filter.addItems(["전체 단면", "변경·보류 단면", "검토 사항"])
         self.filter.currentIndexChanged.connect(self._refresh)
         bar.addWidget(self.filter)
+        self.overlay = button("도형 비교", "compare", None, "tab")
+        self.overlay.setCheckable(True)
+        self.overlay.toggled.connect(self._toggle_overlay)
+        bar.addWidget(self.overlay)
         self.zoom = button("단면 확대", "magnify", self._preview, "measure")
         self.zoom.setCheckable(True)
         bar.addWidget(self.zoom)
@@ -173,6 +184,9 @@ class SheetDialog(QDialog):
         self.origin.setWordWrap(True)
         self.origin.hide()
         box.addWidget(self.origin)
+        self.panel = ComparisonPanel()
+        self.panel.jump.connect(self._jump)
+        box.addWidget(self.panel, 3)
         self.reason = QPlainTextEdit()
         self.reason.setReadOnly(True)
         self.reason.setAccessibleName("선택한 단면의 검토 사유")
@@ -198,6 +212,15 @@ class SheetDialog(QDialog):
         self.back.hide()
         actions.addWidget(self.back)
         actions.addStretch()
+        self.scope = QComboBox()
+        self.scope.addItems(["현재 단면", "변경·보류 및 영향 구간"])
+        self.scope.setAccessibleName("검토서 범위")
+        self.save_review = button("검토서 저장", "content-save-outline", self._save_review,
+                                  tooltip="검산 폴더 아래에 PDF와 단면별 PNG를 새로 만듭니다.")
+        self.open_review = button("최근 검토서 열기", "file-document-outline", self._open_review)
+        for item in (self.scope, self.save_review, self.open_review):
+            actions.addWidget(item)
+        self.open_review.hide()
         self.close_button = button("닫기", "", self.reject)
         self.generate = button("", "play", self.start, "primary")
         actions.addWidget(self.close_button)
@@ -231,19 +254,22 @@ class SheetDialog(QDialog):
             self._message(f'{station["sheet_label"]}   ·   검산할 DXF만 편집한 사본으로 바꾸세요.')
 
     def edit_selected(self):
+        if self.job:
+            return
         index = self.table.currentIndex()
         try:
             self.book._active()
             if not index.isValid() or not self.report or self.report["manifest_sha256"] != self.original_digest:
                 raise ValueError("같은 도서의 검산 결과에서 단면을 선택하세요.")
             row = self.model.rows[index.row()]
+            if row.get("held"):
+                raise ValueError("식별 또는 검산을 보류한 단면입니다. 원래 도면의 사본을 확인하세요.")
+            if not self._validate_files():
+                return
             if self.selection:
                 self.selection.verify(self.book.edition)
-                if (self.report["manifest_id"] != self.selection.drawing_id
-                        or sha256(Path(self.drawing.text().strip())) != self.report["drawing_sha256"]):
-                    raise ValueError("수정 사본이 바뀌었습니다. 다시 검산하세요.")
-                if row.get("held"):
-                    raise ValueError("식별 또는 검산을 보류한 단면입니다. 원래 발췌 도면의 사본을 확인하세요.")
+                if self.report["manifest_id"] != self.selection.drawing_id:
+                    raise ValueError("발췌 기록이 바뀌었습니다. 다시 검산하세요.")
                 station = self.selection.stations.get(row.get("id"))
             else:
                 station = self.book.by_id.get(row.get("id"))
@@ -301,7 +327,19 @@ class SheetDialog(QDialog):
 
     def _display(self):
         mode = self.tabs.currentIndex()
-        self.folder, self.report = self.results[mode] or (None, None)
+        result = self.results[mode] or (None, None)
+        self.folder, self.report = result[:2]
+        self.profiles = result[2] if mode and len(result) == 3 else None
+        self.by_id = {row["id"]: row for row in self.report["rows"]} if self.profiles is not None else {}
+        self.previous = neighbours(self.by_id.values())
+        self.following = {v: k for k, v in self.previous.items()}
+        if paths := self.watch.files():
+            self.watch.removePaths(paths)
+        self.published = None
+        self.overlay.setVisible(self.profiles is not None)
+        with QSignalBlocker(self.overlay):
+            self.overlay.setChecked(False)
+        self._toggle_overlay(False)
         self.road.setVisible(not mode)
         self.site.setVisible(not mode)
         for row in range(4):
@@ -340,6 +378,10 @@ class SheetDialog(QDialog):
             self._message("검산할 파일을 지정하세요." if mode else "도면 작성 후 측점을 선택하면 해당 장을 볼 수 있습니다.")
             return
 
+        if self.profiles is not None:
+            self.watch.addPaths([str(p) for p in self._input_files()])
+            if not self._validate_files():
+                return
         total = len(self.report["issues"])
         if mode:
             rows = self.report["rows"]
@@ -355,10 +397,73 @@ class SheetDialog(QDialog):
             summary += "\n도형 적분 기준 · 공종별 채택량은 유지합니다."
         self._message(f"{summary}   ·   검토 사항 {total}건", self.report["status"] == "review")
 
+    def _input_files(self):
+        manifest = Path(self.manifest.text().strip())
+        files = {manifest: self.report["manifest_sha256"],
+                 Path(self.drawing.text().strip()): self.report["drawing_sha256"],
+                 manifest.with_name("sheets.sha256"): None}
+        if self.book:
+            files[self.book.edition.path] = self.book.edition.digest
+        return files
+
+    def _validate_files(self):
+        if not self.report or "manifest_sha256" not in self.report:
+            return False
+        try:
+            for path, digest in self._input_files().items():
+                if path.is_symlink() or not path.is_file():
+                    raise ValueError
+                if digest is None:
+                    if path.stat().st_size > 80 or path.read_text("ascii").strip() != self.report["manifest_sha256"]:
+                        raise ValueError
+                elif sha256(path) != digest:
+                    raise ValueError
+                if str(path) not in self.watch.files():
+                    self.watch.addPath(str(path))
+        except (ValueError, OSError):
+            self.results[1] = None
+            self._display()
+            self._message("작도 기록이나 사본이 바뀌었습니다. 원 도서와 DXF를 확인하고 다시 검산하세요.", True)
+            return False
+        return True
+
+    def _toggle_overlay(self, enabled):
+        if enabled and not self._validate_files():
+            return
+        self.hint.setVisible(not enabled)
+        self.location.setVisible(not enabled)
+        mode = self.tabs.currentIndex()
+        self.form.setRowVisible(2, bool(mode and not self.book and not enabled))
+        self.form.setRowVisible(3, bool(mode and not enabled))
+        self.form.setRowVisible(4, not enabled)
+        self.panel.setVisible(enabled)
+        self.save_review.setVisible(enabled)
+        self.scope.setVisible(enabled)
+        self.open_review.setVisible(enabled and bool(self.published))
+        self.panel.title.setVisible(not self.selection)
+        self.table.setMaximumHeight(132 if enabled else 16777215)
+        if enabled:
+            self._select(self.table.currentIndex())
+            self.table.setFocus()
+        else:
+            self.panel.clear()
+
+    def _jump(self, sid):
+        if sid not in self.by_id or not self._validate_files():
+            return
+        if not any(r.get("id") == sid for r in self.model.rows):
+            self.filter.setCurrentIndex(0)
+        for index, row in enumerate(self.model.rows):
+            if row.get("id") == sid:
+                self.table.selectRow(index)
+                self.table.setFocus()
+                return
+
     def _refresh(self):
+        self.panel.clear()
         self.origin.hide()
         self.origin.clear()
-        if self.selection:
+        if self.book:
             self.back.setEnabled(False)
         self.reason.hide()
         self.reason.clear()
@@ -374,12 +479,11 @@ class SheetDialog(QDialog):
                 item["issue"] = row["issue"]
                 if mode:
                     _check_row(row, item)
-                    if self.book:
-                        item.update(id=row["id"], station_m=row["station_m"], face=row["face"])
-                    if self.selection:
-                        item["held"] = row["status"] == "hold"
-                        if row["status"] == "same" and row["interval_status"] == "changed":
-                            item["state"] = "구간 영향"
+                    if "id" in row:
+                        item.update(id=row["id"], station_m=row["station_m"], face=row["face"],
+                                    held=row["status"] == "hold")
+                    if row["status"] == "same" and row.get("interval_status") == "changed":
+                        item["state"] = "구간 영향"
                 else:
                     item["bbox"] = row["bbox"]
                 if not self.filter.currentIndex() or item["issue"] or row.get("status", "same") != "same":
@@ -406,13 +510,19 @@ class SheetDialog(QDialog):
 
     def _select(self, index):
         if not index.isValid():
-            if self.selection:
+            self.panel.clear()
+            if self.book:
                 self.origin.hide()
                 self.back.setEnabled(False)
             return
         row = self.model.rows[index.row()]
+        if self.overlay.isChecked():
+            sid = row.get("id")
+            self.panel.load(self.by_id.get(sid), self.profiles.get(sid, ()),
+                            self.by_id.get(self.previous.get(sid)), self.following.get(sid))
         if self.book and "id" in row:
             self.target_id = row["id"]
+            self.back.setEnabled(not row["held"])
         if self.selection and "id" in row:
             source = self.selection.stations.get(row["id"])
             self.back.setEnabled(bool(source) and not row["held"])
@@ -455,16 +565,74 @@ class SheetDialog(QDialog):
                     (right-left)/width, (top-bottom)/height)
         self.preview.load(self.folder / f"sheet-{page:03d}.png", crop)
 
-    def _open(self, name):
-        if not self.folder:
+    def _save_review(self):
+        from .desktop import Job
+        from .sheet_review_page import publish
+        if self.job or self.profiles is None or not self._validate_files():
             return
-        path = self.folder / name
-        if (self.folder.is_symlink() or path.is_symlink() or not (path.is_file() if name else path.is_dir())
+        try:
+            if self.book:
+                self.book._active()
+                if self.selection:
+                    self.selection.verify(self.book.edition)
+            files = {p: value or sha256(p) for p, value in self._input_files().items()}
+        except (OSError, ValueError) as exc:
+            self._message(str(exc), True)
+            return
+        sid = picked = None
+        if self.scope.currentIndex() == 0:
+            if not self.panel.row:
+                self._message("검산표에서 출력할 단면을 선택하세요.", True)
+                return
+            sid = self.panel.row["id"]
+            plot = self.panel.plot
+            if plot.trace:
+                if not plot.reading:
+                    self._message("횡거리(m)를 입력하고 Enter를 누르세요.", True)
+                    return
+                picked = (plot.trace, plot.reading)
+        sources = self.selection.stations if self.selection else {}
+        task = partial(publish, self.folder, self.report, self.profiles, sources, files, sid=sid, picked=picked)
+        self._busy(True)
+        self.published = None
+        self.open_review.hide()
+        self._message("검토용 PDF와 단면별 PNG를 저장하고 있습니다.")
+        self.job = Job(lambda _: task(), self)
+        self.job.finished.connect(self._review_finished)
+        self.job.start()
+
+    def _review_finished(self):
+        job, self.job = self.job, None
+        job.deleteLater()
+        self._busy(False)
+        if not self._validate_files():
+            return
+        if job.error:
+            self._message(str(job.error), True)
+            return
+        self.published, count = job.result
+        self.open_review.show()
+        self.open_review.setToolTip(str(self.published))
+        self._message(f"검토서 {count}장   ·   저장 폴더 안의 {self.published.name}   /   PDF 및 PNG")
+
+    def _open_review(self):
+        if self.published and self._validate_files():
+            self._open("review.pdf", self.published)
+
+    def _open(self, name, folder=None):
+        folder = folder or self.folder
+        if not folder:
+            return
+        path = folder / name
+        if (folder.is_symlink() or path.is_symlink() or not (path.is_file() if name else path.is_dir())
                 or not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.absolute())))):
             self._message("결과 파일과 연결 프로그램을 확인하세요.", True)
 
     def _busy(self, busy):
         self.inputs.setEnabled(not busy)
+        for control in (self.overlay, self.panel, self.scope, self.save_review, self.table):
+            control.setEnabled(not busy)
+        self.filter.setEnabled(not busy and bool(self.report))
         self.close_button.setEnabled(not busy)
         self.generate.setEnabled(not busy)
         self.progress.setVisible(busy)

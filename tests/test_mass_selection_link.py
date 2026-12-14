@@ -240,3 +240,224 @@ def test_hold_instead_of_return(case, gui, tmp_path, missing):
         d.edit_selected()
         assert d.return_station is None and ("보류" in d.status.text() or "바뀌" in d.status.text())
     d.close()
+
+
+def _check_dialog(case, gui, tmp_path):
+    from kpg.sheet_dialog import SheetDialog
+    app, _, book = gui
+    d = SheetDialog(book)
+    d.connect_book(book, None, selection=mass_selection.link(book.edition, case[1]))
+    cad = tmp_path/"사본.dxf"
+    cad.write_bytes(case[3].read_bytes())
+    d.drawing.setText(str(cad))
+    d.start()
+    finish(app, d)
+    d.filter.setCurrentIndex(1)
+    d.overlay.click()
+    d.show()
+    app.processEvents()
+    return d, cad
+
+
+def test_preview_and_follow_up(case, gui, tmp_path):
+    d, _ = _check_dialog(case, gui, tmp_path)
+    p = d.panel
+    assert p.isVisible() and p.row["face"] == "after" and p.plot.detail
+    assert not p.before.isEnabled()
+    assert p.plot.trace.role == "design"
+    assert p.plot.trace.original[1][1]-p.plot.trace.edited[1][1] == pytest.approx(.02)
+    assert p.plot.frame and p.plot.frame.sx > 0
+    width = p.plot.frame.sx
+    p.detail.click()
+    d.grab()
+    assert p.plot.frame.sx < width
+    p.original.click()
+    assert not p.plot.original and p.plot.edited and not p.edited.isEnabled()
+    p.original.click()
+    p.edited.click()
+    assert p.plot.original and not p.plot.edited
+    p.edited.click()
+    d.table.selectRow(1)
+    assert p.isVisible() and p.row["station_m"] == 50 and p.before.isEnabled()
+    assert not p.plot.trace.changed
+    p.before.click()
+    assert p.row["id"] == "S0002" and d.table.currentIndex().row() == 0
+    d.filter.setCurrentIndex(2)
+    assert p.plot.trace is None and not d.back.isEnabled()
+    d.filter.setCurrentIndex(1)
+    d.edit_selected()
+    assert d.return_station["sheet_id"] == "S0006"
+    d.close()
+
+
+def test_changed_copy_clears_overlay(case, gui, tmp_path):
+    d, cad = _check_dialog(case, gui, tmp_path)
+    assert d.panel.plot.trace is not None
+    cad.write_bytes(b"")
+    d._validate_files()
+    assert not d.report and d.panel.plot.trace is None and not d.back.isEnabled()
+    assert "다시 검산" in d.status.text()
+    d.close()
+
+
+def test_picking_and_typing_offsets_keeps_station(case, gui, tmp_path):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    d, _ = _check_dialog(case, gui, tmp_path)
+    p = d.panel
+    assert p.plot.reading.delta == pytest.approx(-.02)
+    p.right.click()
+    assert p.plot.reading.delta == pytest.approx(0)
+    p.left.click()
+    assert p.plot.reading.delta == pytest.approx(-.02)
+    pt = p.plot.frame.box.center().toPoint()
+    QTest.mouseClick(p.plot, Qt.LeftButton, pos=pt)
+    assert p.plot.reading.offset == pytest.approx(p.plot.frame.offset(pt.x()))
+    for x in ("nan", "-100", "-4.1"):
+        p.offset.setText(x)
+        QTest.keyClick(p.offset, Qt.Key_Return)
+        if x == "nan":
+            assert not p.plot.reading and not p.old.text()
+        elif x == "-100":
+            assert "범위 밖" in p.diff.text()
+        else:
+            assert p.plot.reading.offset == -4.1 and p.plot.reading.delta < 0
+        assert d.return_station is None and d.target_id == "S0002"
+    p.role.setCurrentIndex(1)
+    assert p.plot.trace.role == "stripped" and not p.plot.detail
+    d.close()
+
+
+def test_interval_panel_keeps_original_neighbours(case, gui, tmp_path):
+    d, _ = _check_dialog(case, gui, tmp_path)
+    p = d.panel
+    q = p.amounts
+    assert q.kind.currentData() == "fill"
+    assert q.interval.text() == "앞 구간 없음" and q.cells[2][1].text() == "-"
+    assert "폐합 1.656122" in q.extra.text() and "채택 0.000000" in q.extra.text()
+    p.after.click()
+    assert not p.after.isEnabled() and d.target_id == "S0003"
+    assert "40 직후" in q.interval.text() and "10 m" in q.interval.text()
+    assert [line[-1].text() for line in q.cells] == ["-0.012875", "0.000000", "-0.064375"]
+    assert q.cells[2][2].text() == "8.216234"
+    q.kind.setCurrentIndex(0)
+    assert q.cells[2][-1].text() == "0.000000"
+    assert q.cells[1][1].text() == "4.105325"
+    d.filter.setCurrentIndex(0)
+    d.table.selectRow(3)
+    assert not p.before.isEnabled() and not p.after.isEnabled()
+    assert "없음" in q.interval.text()
+    d.close()
+
+
+def test_zero_length_can_go_both_ways(case, gui, tmp_path):
+    from kpg.sheet_dialog import SheetDialog
+    app, _, book = gui
+    d = SheetDialog(book)
+    d.connect_book(book, None, selection=mass_selection.link(book.edition, case[2]))
+    d.drawing.setText(str(case[2]/"sheets.dxf"))
+    d.start()
+    finish(app, d)
+    d.overlay.click()
+    p = d.panel
+    assert p.row["face"] == "before"
+    p.after.click()
+    assert p.row["face"] == "after"
+    assert p.amounts.interval.text().endswith("/   0 m")
+    assert [cell.text() for cell in p.amounts.cells[2][1:]] == ["0.000000"]*3
+    p.before.click()
+    assert p.row["face"] == "before"
+    d.close()
+
+
+def test_review_exports_all_affected_pages_with_independent_scales(case, gui, tmp_path):
+    from pypdf import PdfReader
+    from PIL import Image
+    d, _ = _check_dialog(case, gui, tmp_path)
+    d.scope.setCurrentIndex(1)
+    d.save_review.click()
+    finish(gui[0], d)
+    batch = d.published
+    assert batch, d.status.text()
+    assert sorted(p.name for p in batch.iterdir()) == ["S0002.png", "S0003.png", "review.pdf"]
+    reader = PdfReader(batch/"review.pdf")
+    assert len(reader.pages) == 2
+    for i, page in enumerate(reader.pages):
+        points = []
+
+        def visit(text, matrix, text_matrix, font, size):
+            if "KPG" in text:
+                x, y = text_matrix[4:6]
+                points.append(x*matrix[1] + y*matrix[3] + matrix[5])
+
+        txt = page.extract_text(visitor_text=visit)
+        # 두 번째 장부터 앞 장의 배율이 누적되면 바닥글이 용지 밖으로 밀린다.
+        assert any(5 < y < 50 for y in points)
+        assert any(790 < y < 842 for y in points)
+        assert ("-0.020000" if i == 0 else "-0.064375") in txt
+        assert "S000" + str(i+6) in txt
+        with Image.open(batch/f"S000{i+2}.png") as im:
+            assert im.size == (1200, 1697)
+            im.verify()
+    d.scope.setCurrentIndex(0)
+    d.table.selectRow(1)
+    d.panel.inspect(-1.25)
+    d.save_review.click()
+    finish(gui[0], d)
+    assert d.published != batch and (batch/"review.pdf").is_file()
+    assert sorted(p.name for p in d.published.iterdir()) == ["S0003.png", "review.pdf"]
+    assert "-1.250000" in PdfReader(d.published/"review.pdf").pages[0].extract_text()
+    d.close()
+
+
+def test_standalone_and_hold_do_not_print_a_previous_plot(case, gui, tmp_path):
+    from kpg.sheet_dialog import SheetDialog
+    from pypdf import PdfReader
+    dialog = SheetDialog()
+    dialog.tabs.setCurrentIndex(1)
+    dialog.manifest.setText(str(case[1]/"sheets.json"))
+    dialog.drawing.setText(str(case[3]))
+    dialog.output.setText(str(tmp_path))
+    dialog.start()
+    finish(gui[0], dialog)
+    dialog.overlay.click()
+    assert dialog.panel.plot.trace and dialog.panel.plot.trace.changed
+    doc = ezdxf.readfile(case[3])
+    line(doc).discard_xdata("KPG_XS")
+    doc.saveas(tmp_path/"검산 보류.dxf")
+    dialog.drawing.setText(str(tmp_path/"검산 보류.dxf"))
+    assert not dialog.report and dialog.panel.plot.trace is None
+    dialog.start()
+    finish(gui[0], dialog)
+    dialog.overlay.click()
+    assert dialog.panel.row["status"] == "hold" and dialog.panel.plot.trace is None
+    dialog.save_review.click()
+    finish(gui[0], dialog)
+    assert dialog.published, dialog.status.text()
+    txt = PdfReader(dialog.published/"review.pdf").pages[0].extract_text()
+    assert "S0002" in txt and "-0.020000" not in txt
+    dialog.close()
+
+
+def test_no_change_has_no_group_and_failed_export_keeps_no_partial_files(case, gui, tmp_path, monkeypatch):
+    import kpg.sheet_review_page as pages
+    d, _ = _check_dialog(case, gui, tmp_path)
+    d.drawing.setText(str(case[1]/"sheets.dxf"))
+    d.start()
+    finish(gui[0], d)
+    d.overlay.click()
+    d.scope.setCurrentIndex(1)
+    d.save_review.click()
+    finish(gui[0], d)
+    assert d.published is None and "현재 단면" in d.status.text()
+    d.scope.setCurrentIndex(0)
+
+    def fail(*args):
+        raise OSError("검토서 쓰기 실패")
+
+    monkeypatch.setattr(pages, "_draw", fail)
+    d.save_review.click()
+    finish(gui[0], d)
+    assert "쓰기 실패" in d.status.text() and not d.published
+    assert not list(d.folder.glob("review-*")) and d.report
+    d.close()

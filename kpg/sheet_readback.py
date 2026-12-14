@@ -8,6 +8,8 @@ from shapely.errors import GEOSException
 
 from designcore.section_regions import areas
 
+from .sheet_compare import Trace, metres
+
 
 _ROLES = {"ground": "원지반선", "stripped": "제거 후 지반선", "surface": "포장면",
           "review_left": "좌측 사면 검토선", "review_right": "우측 사면 검토선",
@@ -127,14 +129,17 @@ def _same(points, reference):
         abs(x - u) <= _MM and abs(y - v) <= _MM for (x, y), (u, v) in zip(points, reference))
 
 
-def _measure(entry, objects, sx, sy):
+def _measure(entry, objects, sx, sy, profiles):
     # 지반과 토공선은 실제 횡거리·표고로 복원한다. 폐합 경계는 종이 면적에 축별 계수를 곱한다.
-    x0, y0 = entry["origin"]
+    traces = []
+    ground_role = "stripped" if "stripped" in entry["entities"] else "ground"
     lines, rings, changed = {}, {"cut": [], "fill": []}, []
     for role, handles in entry["entities"].items():
-        for handle in handles:
+        for number, handle in enumerate(handles, 1):
             points = _vertices(objects[handle], role, entry["bbox"])
-            if not _same(points, entry["vertices"][handle]) and role not in changed:
+            original = entry["vertices"][handle]
+            different = not _same(points, original)
+            if different and role not in changed:
                 changed.append(role)
             if role in _BOUNDARIES:
                 polygon = Polygon(points)
@@ -142,7 +147,16 @@ def _measure(entry, objects, sx, sy):
                     raise ValueError(f"{_ROLES[role]}의 자체 교차 또는 면적 소실")
                 rings[role].append(polygon)
             else:
-                lines[role] = [((x - x0) * sx, (y - y0) * sy + entry["datum_m"]) for x, y in points]
+                lines[role] = metres(points, entry, sx, sy)
+            if profiles is not None and (different or role in ("design", ground_role)):
+                before = metres(original, entry, sx, sy)
+                if role in _BOUNDARIES:
+                    after = metres(points, entry, sx, sy)
+                    before, after = before + before[:1], after + after[:1]
+                else:
+                    after = lines[role]
+                name = _ROLES[role] + (f" {number}" if len(handles) > 1 else "")
+                traces.append(Trace(role, name, before, after, different))
 
     ground = lines.get("stripped", lines.get("ground"))
     if not ground or "design" not in lines:
@@ -154,10 +168,12 @@ def _measure(entry, objects, sx, sy):
     polygons = rings["cut"] + rings["fill"]
     if len(polygons) > 1 and sum(boundary.values()) - union_all(polygons).area * sx * sy > _M2:
         raise ValueError("절토·성토 폐합 경계가 중첩됩니다")
+    if profiles is not None:
+        profiles[entry["id"]] = sorted(traces, key=lambda t: (not t.changed, t.role != "design"))
     return {"cut": cut, "fill": fill}, boundary, changed
 
 
-def _row(entry, objects, hold, sx, sy):
+def _row(entry, objects, hold, sx, sy, profiles):
     edited = [handle for handle, text in entry.get("texts", {}).items()
               if handle not in objects or objects[handle].dxf.text != text]
     row = dict(id=entry["id"], sheet=entry["sheet"], label=entry["label"],
@@ -169,7 +185,7 @@ def _row(entry, objects, hold, sx, sy):
         row["issue"] = hold or entry["issue"] or "원판 면적 미산정"
         return row
     try:
-        amounts, boundary, changed = _measure(entry, objects, sx, sy)
+        amounts, boundary, changed = _measure(entry, objects, sx, sy, profiles)
     except ValueError as exc:
         row["issue"] = str(exc)
         return row
@@ -194,8 +210,10 @@ def _row(entry, objects, hold, sx, sy):
     return row
 
 
-def audit(manifest: dict, drawing: Path) -> dict:
+def audit(manifest: dict, drawing: Path, *, profiles=None) -> dict:
     """단면별 동일·변경·보류를 돌려준다. 원판과 수정 도면은 읽기만 한다."""
+    if profiles is not None:
+        profiles.clear()
     if Path(drawing).suffix.lower() != ".dxf":
         raise ValueError("KPG에서 만든 횡단면 DXF 사본을 지정하세요")
     try:
@@ -211,7 +229,7 @@ def audit(manifest: dict, drawing: Path) -> dict:
         if not (0 < sx < float("inf") and 0 < sy < float("inf")):
             raise ValueError("횡단 도면의 축척을 확인하세요")
         objects, holds, extras = _index(doc, manifest, layers)
-        rows = [_row(e, objects, holds.get(e["id"]), sx, sy) for e in manifest["sections"]]
+        rows = [_row(e, objects, holds.get(e["id"]), sx, sy, profiles) for e in manifest["sections"]]
     except (AttributeError, TypeError, KeyError, IndexError, OverflowError, ezdxf.DXFError) as exc:
         raise ValueError("발행 기록과 DXF의 단면 식별 정보 및 수치를 확인하세요") from exc
     for row in rows:
