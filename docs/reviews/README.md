@@ -1,6 +1,8 @@
 # KPG 공동 검토
 
-[현재 안건 한 파일로 보기](CURRENT.md) · [81~85차 표준횡단 구간 적용](KPG81-v1.0/README.md) · [81~85차 공유 이슈 #21](https://github.com/swkang87/kpg/issues/21) · [81~85차 의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG81-v1.0)
+[현재 안건 한 파일로 보기](CURRENT.md) · [86~90차 도서 대조](KPG86-v1.0/README.md) · [86~90차 공유 이슈 #22](https://github.com/swkang87/kpg/issues/22) · [86~90차 의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG86-v1.0)
+
+[81~85차 표준횡단 구간 적용](KPG81-v1.0/README.md) · [81~85차 공유 이슈 #21](https://github.com/swkang87/kpg/issues/21) · [81~85차 의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG81-v1.0)
 
 [76차 수정 사본 재검산](KPG76-v1.0/README.md) · [76차 공유 이슈 #20](https://github.com/swkang87/kpg/issues/20) · [76차 의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG76-v1.0)
 
