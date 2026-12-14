@@ -227,6 +227,17 @@ class ComparisonPanel(QWidget):
         self.role.setEnabled(bool(traces))
         self._line()
 
+    def restore_line(self, line, offset):
+        if line is None:
+            return
+        i = next((n for n, t in enumerate(self.plot.traces) if (t.role, t.name) == line), -1)
+        self.role.setCurrentIndex(i)
+        if i < 0:
+            self.plot.message = "이전에 선택한 선이 없습니다. 비교할 선을 다시 선택하세요."
+            self.plot.update()
+        elif offset is not None:
+            self.inspect(offset)
+
     def _line(self):
         i = self.role.currentIndex()
         trace = self.plot.traces[i] if i >= 0 else None

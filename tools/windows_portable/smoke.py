@@ -344,12 +344,40 @@ def selection_smoke(root, book, sections, out):
                                    for name in ("review.pdf", "S0002.png", "S0003.png")):
         raise RuntimeError(dialog.status.text())
     print("72~75차 원선 중첩, 표고차, 앞뒤 구간과 두 장 검토서 PDF·PNG 확인", flush=True)
+    first_review = dialog.published
+    panel[1] = (panel[1][0], panel[1][1]+.1)
+    swap = root/"CAD 임시 파일.dxf"
+    drawing.saveas(swap)
+    swap.replace(copy)
+    if dialog._validate_files() or dialog.report or dialog.back.isEnabled():
+        raise RuntimeError("교체된 사본에서 이전 결과가 남았습니다")
+    dialog.generate.click()
+    finish()
+    if (not p.row or p.row["face"] != "after" or abs(p.plot.reading.delta+.01) > 1e-9
+            or abs(dialog.report["rows"][2]["delta_fill_m3"]+.0321875) > 1e-9):
+        raise RuntimeError("같은 측점의 변경 위치 복원 실패")
+    tools = dialog.tools
+    tools.following.click()
+    if not p.row or p.row["station_m"] != 50:
+        raise RuntimeError("영향 구간 이동 실패")
+    tools.pin.click()
+    tools.find.setText("원 S0006")
+    QTest.keyClick(tools.find, Qt.Key_Return)
+    tools.pin.click()
+    if p.row["id"] != "S0002" or len(tools.picks) != 2 or dialog.scope.currentIndex() != 2:
+        raise RuntimeError("원 단면 찾기와 두 단면 담기 실패")
+    dialog.save_review.click()
+    finish()
+    if (not dialog.published or not (first_review/"review.pdf").exists() or
+            not all((dialog.published/name).exists() for name in ("review.pdf", "S0002.png", "S0003.png"))):
+        raise RuntimeError("표시한 단면 검토서 저장 실패")
+    print("76~80차 한글 경로 재검산, 측점 검색, 변경 이동과 담은 단면 검토서 확인", flush=True)
     QTest.keyClick(dialog.table, Qt.Key_Return)
     rows = dialog.report["rows"]
     if (not dialog.return_station or dialog.return_station["sheet_id"] != "S0006"
             or dialog.return_station["face"] != "after" or len(dialog.model.rows) != 2
-            or abs(rows[1]["delta_fill_m2"]+.012875) > 1e-9
-            or abs(rows[2]["delta_fill_m3"]+.064375) > 1e-9):
+            or abs(rows[1]["delta_fill_m2"]+.0064375) > 1e-9
+            or abs(rows[2]["delta_fill_m3"]+.0321875) > 1e-9):
         raise RuntimeError("선택 도면 검산과 원 단면 복귀 실패")
     dialog.close()
     print("71차 한글 경로 발췌 도면 재개방, 수정 검산과 직후 원 단면 복귀 확인", flush=True)

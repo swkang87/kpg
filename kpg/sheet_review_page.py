@@ -103,12 +103,23 @@ def _draw(page, row, prev, profiles, report, source, page_no, count, picked):
     page.text(960, 1639, 180, f"{page_no}   /   {count}", 19, _TEAL, True, True)
 
 
-def publish(folder, report, profiles, sources, inputs, *, sid=None, picked=None):
+def publish(folder, report, profiles, sources, inputs, *, sid=None, picked=None, picks=None):
     """한 단면 또는 변경·보류·영향 행을 원래 순서로 발행한다. 별도 입력을 다시 해석하지 않는다."""
     rows = report["rows"]
     index = {r["id"]: r for r in rows}
     previous = neighbours(rows)
     chosen = [index[sid]] if sid else [r for r in rows if needs_review(r)]
+    if picks is not None:
+        if not picks or sid or picked or not picks.keys() <= index.keys():
+            raise ValueError("검토서에 담을 단면을 선택하세요.")
+        chosen = [r for r in rows if r["id"] in picks]
+        for key, selection in picks.items():
+            if selection is None:
+                if index[key]["status"] != "hold":
+                    raise ValueError("비교선을 확인하세요.")
+            elif (selection[0] not in profiles.get(key, ()) or
+                  read_at(selection[0], selection[1].offset) != selection[1]):
+                raise ValueError("담은 선과 횡거리를 다시 확인하세요.")
     if not chosen:
         raise ValueError("변경·보류 또는 영향 구간이 없습니다. 현재 단면을 선택하세요.")
     if picked and (not sid or picked[0] not in profiles.get(sid, ())):
@@ -129,7 +140,7 @@ def publish(folder, report, profiles, sources, inputs, *, sid=None, picked=None)
                     raise OSError("검토용 PDF에 다음 장을 만들 수 없습니다.")
                 key = row["id"]
                 args = (row, index.get(previous.get(key)), profiles, report, sources.get(key),
-                        n, len(chosen), picked)
+                        n, len(chosen), picks[key] if picks is not None else picked)
                 # 새 장을 시작해도 QPainter 변환이 남는다. 페이지별 좌표계를 독립시킨다.
                 pdf.save()
                 try:

@@ -461,3 +461,218 @@ def test_no_change_has_no_group_and_failed_export_keeps_no_partial_files(case, g
     assert "쓰기 실패" in d.status.text() and not d.published
     assert not list(d.folder.glob("review-*")) and d.report
     d.close()
+
+
+
+def test_recheck_restore_and_return_to_unchanged(case, gui, tmp_path):
+    d, cad = _check_dialog(case, gui, tmp_path)
+    try:
+        first = d.folder
+        p = d.panel
+        p.detail.click()
+        p.amounts.kind.setCurrentIndex(0)
+        p.inspect(-4.0)
+        d.tools.pin.click()
+        assert "S0002" in d.tools.picks
+        doc = ezdxf.readfile(cad)
+        obj = line(doc)
+        obj[1] = (obj[1][0], obj[1][1]+.1)
+        new = tmp_path/"CAD 임시.dxf"
+        doc.saveas(new)
+        new.replace(cad)
+        assert not d._validate_files()
+        assert not d.report and not d.tools.picks and not d.back.isEnabled()
+        assert cad.name in d.status.text() and d.generate.text() == "다시 검산"
+        d.generate.click()
+        finish(gui[0], d)
+        assert d.folder != first and (first/"comparison.json").is_file()
+        assert p.row["id"] == "S0002" and "S0006" in d.origin.text()
+        assert p.plot.reading.offset == -4 and not p.detail.isChecked()
+        assert p.amounts.kind.currentData() == "cut" and d.filter.currentIndex() == 1
+        assert p.row["delta_fill_m2"] == pytest.approx(-.0064375)
+        assert d.by_id["S0003"]["delta_fill_m3"] == pytest.approx(-.0321875)
+        cad.write_bytes((case[1]/"sheets.dxf").read_bytes())
+        d.start()
+        finish(gui[0], d)
+        assert d.filter.currentIndex() == 0 and p.row["id"] == "S0002"
+        assert p.plot.reading.delta == 0 and "원판과 일치" in d.status.text()
+        assert not d.tools.following.isEnabled()
+        d.edit_selected()
+        assert d.return_station["sheet_id"] == "S0006"
+    finally:
+        d.close()
+
+
+def test_recheck_preserves_role_and_outside_offset(case, gui, tmp_path):
+    d, _ = _check_dialog(case, gui, tmp_path)
+    try:
+        p = d.panel
+        p.role.setCurrentIndex(1)
+        p.inspect(-120.)
+        d.start()
+        finish(gui[0], d)
+        assert p.plot.trace.role == "stripped"
+        assert p.plot.reading.offset == -120 and "범위 밖" in p.diff.text()
+        p.restore_line(("fill", "없어진 폐합선"), -4)
+        assert p.plot.trace is None and not p.plot.reading and "다시 선택" in p.plot.message
+        d.tools.pin.click()
+        assert not d.tools.picks and not d.tools.pin.isChecked()
+        d.save_review.click()
+        assert not d.job and "선택" in d.status.text()
+    finally:
+        d.close()
+
+
+def test_retry_after_missing_file_and_reject_other_edition(case, gui, tmp_path):
+    d, cad = _check_dialog(case, gui, tmp_path)
+    try:
+        d.panel.after.click()
+        cad.unlink()
+        d.start()
+        assert not d.job and not d.report
+        cad.write_bytes((case[2]/"sheets.dxf").read_bytes())
+        d.start()
+        finish(gui[0], d)
+        assert not d.report and not d.back.isEnabled() and d.panel.plot.trace is None
+        cad.write_bytes(case[3].read_bytes())
+        d.start()
+        finish(gui[0], d)
+        assert d.panel.row["id"] == "S0003" and "앞 구간 영향" in d.status.text()
+    finally:
+        d.close()
+
+
+def test_standalone_manifest_changed_or_drawing_replaced_in_job(case, gui, tmp_path, monkeypatch):
+    from kpg import sheet_dialog
+    folder = copytree(case[1], tmp_path/"도면")
+    drawing = tmp_path/"편집.dxf"
+    drawing.write_bytes(case[3].read_bytes())
+    d = sheet_dialog.SheetDialog()
+    d.tabs.setCurrentIndex(1)
+    d.manifest.setText(str(folder/"sheets.json"))
+    d.drawing.setText(str(drawing))
+    d.output.setText(str(tmp_path))
+    try:
+        d.start()
+        finish(gui[0], d)
+        d.overlay.click()
+        d.table.selectRow(2)
+        run = sheet_dialog._run
+
+        def replace(*args):
+            result = run(*args)
+            drawing.write_bytes(b"")
+            return result
+
+        monkeypatch.setattr(sheet_dialog, "_run", replace)
+        d.start()
+        finish(gui[0], d)
+        assert not d.report and not d.published and not d.panel.plot.trace
+        drawing.write_bytes(case[3].read_bytes())
+        (folder/"sheets.json").write_bytes((case[2]/"sheets.json").read_bytes())
+        d.start()
+        assert not d.job and not d.report and "발행 기록" in d.status.text()
+    finally:
+        d.close()
+
+
+def test_find_source_or_edited_and_cycle(case, gui, tmp_path):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    d, _ = _check_dialog(case, gui, tmp_path)
+    try:
+        t = d.tools
+        for query, target in (("80", "S0004"), ("원 S0006", "S0002"), ("S0003", "S0003"),
+                              ("40 직후", "S0002"), ("40 직전", "S0002")):
+            t.find.setText(query)
+            QTest.keyClick(t.find, Qt.Key_Return)
+            assert d.panel.row["id"] == target and d.return_station is None
+        assert "없습니다" in d.status.text()
+        t.following.click()
+        assert d.panel.row["id"] == "S0003"
+        t.following.click()
+        assert d.panel.row["id"] == "S0002"
+        t.previous.click()
+        assert d.panel.row["id"] == "S0003" and d.filter.currentIndex() == 0
+    finally:
+        d.close()
+
+
+def test_find_same_station_opposite_faces(case, gui, tmp_path):
+    from kpg.sheet_dialog import SheetDialog
+    d = SheetDialog(gui[2])
+    d.connect_book(gui[2], None, selection=mass_selection.link(gui[2].edition, case[2]))
+    d.drawing.setText(str(case[2]/"sheets.dxf"))
+    try:
+        d.start()
+        finish(gui[0], d)
+        d.overlay.click()
+        for query, face in (("40 직후", "after"), ("40", "after"), ("40.0 직전", "before")):
+            d.tools.find.setText(query)
+            d.tools.search()
+            assert d.panel.row["face"] == face
+            if query == "40":
+                assert "2건" in d.status.text()
+            d.start()
+            finish(gui[0], d)
+            assert d.panel.row["face"] == face
+    finally:
+        d.close()
+
+
+def test_bookmarked_pdf_uses_chosen_offsets_in_station_order(case, gui, tmp_path):
+    from pypdf import PdfReader
+    d, _ = _check_dialog(case, gui, tmp_path)
+    try:
+        t, p = d.tools, d.panel
+        d.scope.setCurrentIndex(2)
+        d.save_review.click()
+        assert not d.job and "담기" in d.status.text()
+        p.after.click()
+        p.inspect(-1.25)
+        t.pin.click()
+        p.before.click()
+        p.inspect(-4.1)
+        t.pin.click()
+        assert t.saved.itemData(1) == "S0002" and t.pin.isChecked()
+        p.inspect(-3)
+        t.saved.activated.emit(1)
+        assert p.plot.reading.offset == -4.1
+        t.saved.activated.emit(2)
+        assert p.row["id"] == "S0003" and p.plot.reading.offset == -1.25
+        d.save_review.click()
+        finish(gui[0], d)
+        out = d.published
+        pages = PdfReader(out/"review.pdf").pages
+        assert len(pages) == 2
+        for i, point in enumerate(("-4.100000", "-1.250000")):
+            text = pages[i].extract_text()
+            assert point in text and "S000"+str(i+6) in text
+        t.pin.click()
+        assert list(t.picks) == ["S0002"]
+        d.save_review.click()
+        finish(gui[0], d)
+        assert d.published != out and (out/"review.pdf").exists()
+        assert not (d.published/"S0003.png").exists()
+    finally:
+        d.close()
+
+
+def test_bookmark_hold_excludes_old_geometry(case, gui, tmp_path):
+    from pypdf import PdfReader
+    d, cad = _check_dialog(case, gui, tmp_path)
+    try:
+        d.tools.pin.click()
+        doc = ezdxf.readfile(cad)
+        line(doc).discard_xdata("KPG_XS")
+        doc.saveas(cad)
+        d.start()
+        finish(gui[0], d)
+        assert d.panel.row["status"] == "hold" and not d.panel.plot.trace and not d.tools.picks
+        d.tools.pin.click()
+        d.save_review.click()
+        finish(gui[0], d)
+        text = PdfReader(d.published/"review.pdf").pages[0].extract_text()
+        assert "S0002" in text and "-0.020000" not in text and not d.back.isEnabled()
+    finally:
+        d.close()

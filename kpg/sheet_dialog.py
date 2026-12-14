@@ -2,8 +2,8 @@
 from functools import partial
 from pathlib import Path
 
-from PySide6.QtCore import QFileSystemWatcher, QSignalBlocker, Qt, QUrl
-from PySide6.QtGui import QDesktopServices, QPixmap
+from PySide6.QtCore import QEvent, QFileSystemWatcher, QSignalBlocker, Qt, QUrl
+from PySide6.QtGui import QDesktopServices, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QFileDialog, QFormLayout,
                                QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPlainTextEdit,
                                QProgressBar, QPushButton, QSizePolicy, QTabBar,
@@ -16,6 +16,7 @@ from .report import sha256
 from .road_link import outside
 from .road_navigation import StationTable
 from .sheet_compare import neighbours
+from .sheet_review_tools import ReturnPoint, ReviewTools
 from .sheet_compare_panel import ComparisonPanel
 
 _SECTIONS = dict(sheet="장", label="측점", cut_m2="절토 (㎡)", fill_m2="성토 (㎡)")
@@ -95,6 +96,7 @@ class SheetDialog(QDialog):
         super().__init__(parent)
         self.job = self.folder = self.report = self.published = None
         self.results = [None, None]
+        self.resume = None
         self.book = self.selection = self.return_station = None
         self.watch = QFileSystemWatcher(self)
         self.watch.fileChanged.connect(self._validate_files)
@@ -119,6 +121,13 @@ class SheetDialog(QDialog):
                                 "border-bottom:2px solid #58dfc8; font-weight:bold;}")
         top.addWidget(self.tabs)
         top.addStretch()
+        self.tools = ReviewTools()
+        top.addWidget(self.tools)
+        self.tools.jump.connect(self._recall)
+        self.tools.notice.connect(lambda text: self._message(text, True))
+        self.tools.mark.connect(self._toggle_pick)
+        for key in ("F5", "Ctrl+F", "F3", "Shift+F3"):
+            QShortcut(QKeySequence(key), self, activated=partial(self._shortcut, key))
         self.road = button("도로 예제", "file-document-outline", lambda: self._example("road"))
         self.site = button("단지 예제", "file-document-outline", lambda: self._example("site"))
         top.addWidget(self.road)
@@ -213,7 +222,7 @@ class SheetDialog(QDialog):
         actions.addWidget(self.back)
         actions.addStretch()
         self.scope = QComboBox()
-        self.scope.addItems(["현재 단면", "변경·보류 및 영향 구간"])
+        self.scope.addItems(["현재 단면", "변경·보류 및 영향 구간", "담은 단면"])
         self.scope.setAccessibleName("검토서 범위")
         self.save_review = button("검토서 저장", "content-save-outline", self._save_review,
                                   tooltip="검산 폴더 아래에 PDF와 단면별 PNG를 새로 만듭니다.")
@@ -312,6 +321,8 @@ class SheetDialog(QDialog):
         self.tabs.setCurrentIndex(1)
 
     def _clear(self, field):
+        if field in (self.manifest, self.drawing):
+            self.resume = None
         if field == self.output:
             self.results = [None, None]
         else:
@@ -331,6 +342,9 @@ class SheetDialog(QDialog):
         self.folder, self.report = result[:2]
         self.profiles = result[2] if mode and len(result) == 3 else None
         self.by_id = {row["id"]: row for row in self.report["rows"]} if self.profiles is not None else {}
+        self.tools.reset(self.by_id, self.selection.stations if self.selection else {})
+        if self.scope.currentIndex() == 2:
+            self.scope.setCurrentIndex(0)
         self.previous = neighbours(self.by_id.values())
         self.following = {v: k for k, v in self.previous.items()}
         if paths := self.watch.files():
@@ -351,7 +365,9 @@ class SheetDialog(QDialog):
                           if mode else "설계 입력이나 저장한 판을 선택하세요. CAD 편집은 DXF 사본에서 진행하세요.")
         if self.selection:
             self.hint.setText(f"선택 횡단   /   {self.original.parent.name}    ·    행을 선택하고 Enter를 누르면 원 단면을 엽니다. 도형 차이는 자동 반영하지 않습니다.")
-        self.generate.setText("검산 실행" if mode else "도면 작성")
+        again = self.resume or self.profiles is not None
+        self.generate.setText(("다시 검산" if again else "검산 실행") if mode else "도면 작성")
+        self.generate.setToolTip("현재 사본을 검산합니다 (F5)" if mode else "")
         self.location.setText(str(self.folder) if self.folder else "")
         self.preview.setVisible(not mode)
         self.preview.load(None)
@@ -395,7 +411,8 @@ class SheetDialog(QDialog):
                        f'   ·   {len(self.report["sections"])}단면   ·   {count}장')
         if mode and "basis" in self.report:
             summary += "\n도형 적분 기준 · 공종별 채택량은 유지합니다."
-        self._message(f"{summary}   ·   검토 사항 {total}건", self.report["status"] == "review")
+        self.summary = f"{summary}   ·   검토 사항 {total}건"
+        self._message(self.summary, self.report["status"] == "review")
 
     def _input_files(self):
         manifest = Path(self.manifest.text().strip())
@@ -421,11 +438,112 @@ class SheetDialog(QDialog):
                 if str(path) not in self.watch.files():
                     self.watch.addPath(str(path))
         except (ValueError, OSError):
+            if not self.resume:
+                self._remember()
             self.results[1] = None
             self._display()
-            self._message("작도 기록이나 사본이 바뀌었습니다. 원 도서와 DXF를 확인하고 다시 검산하세요.", True)
+            self._message(f"{path.name} 파일이 바뀌었습니다. 저장이 끝나면 다시 검산(F5)하세요.", True)
             return False
         return True
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        # CAD에서 임시 파일을 바꿔치기하면 일부 파일 시스템의 감시가 끊어진다.
+        if (event.type() == QEvent.ActivationChange and self.isActiveWindow()
+                and getattr(self, "profiles", None) is not None):
+            self._validate_files()
+
+    def _shortcut(self, key):
+        if self.job or not self.tabs.currentIndex():
+            return
+        if key == "F5":
+            self.start()
+        elif self.profiles is not None:
+            self.overlay.setChecked(True)
+            if not self._validate_files():
+                return
+            if key == "Ctrl+F":
+                self.tools.find.setFocus()
+                self.tools.find.selectAll()
+            else:
+                self.tools.move(1 if key == "F3" else -1)
+
+    def _section_key(self, sid):
+        row = self.by_id.get(sid)
+        if not row:
+            return None
+        source = self.selection.stations.get(sid) if self.selection else None
+        return (sid, row["block_id"], row["station_m"], row["face"],
+                source["sheet_id"] if source else None)
+
+    def _remember(self):
+        if self.profiles is None:
+            return
+        index = self.table.currentIndex()
+        sid = self.model.rows[index.row()].get("id") if index.isValid() else None
+        p = self.panel
+        t, r = p.plot.trace, p.plot.reading
+        self.resume = ReturnPoint(
+            self.report["manifest_sha256"], self.report["manifest_id"], self._section_key(sid),
+            self.filter.currentIndex(), self.overlay.isChecked(), (t.role, t.name) if t else None,
+            r.offset if r else None, p.detail.isChecked(), p.amounts.kind.currentData())
+
+    def _restore(self):
+        saved, self.resume = self.resume, None
+        self.filter.setCurrentIndex(saved.filter_index)
+        if not saved.section:
+            self.table.setCurrentIndex(self.model.index(-1, -1))
+            self.overlay.setChecked(saved.overlay)
+            return
+        sid = saved.section[0]
+        if self._section_key(sid) != saved.section:
+            self.table.setCurrentIndex(self.model.index(-1, -1))
+            self._message("이전 단면과 일치하지 않습니다. 원 도서를 다시 확인하세요.", True)
+            return
+        self._jump(sid)
+        if not self.report:
+            return
+        row = self.by_id[sid]
+        p = self.panel
+        p.detail.setChecked(saved.detail)
+        self.overlay.setChecked(saved.overlay)
+        if not self.report:
+            return
+        if saved.overlay:
+            p.amounts.kind.setCurrentIndex(p.amounts.kind.findData(saved.kind))
+            if row["status"] != "hold":
+                p.restore_line(saved.line, saved.offset)
+        state = "단면 원판과 일치" if row["status"] == "same" else _STATES[row["status"]]
+        flag = {"changed": " · 앞 구간 영향", "hold": " · 앞 구간 보류"}.get(row["interval_status"], "")
+        full = " · 전체 목록으로 이동" if self.filter.currentIndex() != saved.filter_index else ""
+        self._message(f'{row["label"]}   /   다시 검산   ·   {state}{flag}{full}\n{self.summary}',
+                      self.report["status"] == "review")
+
+    def _toggle_pick(self):
+        p = self.panel
+        self.tools.select(p.row)
+        if self.job or not p.row or not self._validate_files():
+            return
+        sid = p.row["id"]
+        picked = None
+        if sid not in self.tools.picks and p.row["status"] != "hold":
+            if not p.plot.trace or not p.plot.reading:
+                self._message("비교할 선을 선택하고 횡거리 입력 후 Enter를 누르세요.", True)
+                return
+            picked = (p.plot.trace, p.plot.reading)
+        self.tools.toggle(sid, picked)
+        n = len(self.tools.picks)
+        self.scope.setCurrentIndex(2 if n else 0)
+        self._message(f"검토서에 담은 단면 {n}개   ·   다시 검산하면 담은 목록을 비웁니다.")
+
+    def _recall(self, sid):
+        self._jump(sid)
+        picked = self.tools.picks.get(sid)
+        if picked and self.panel.row and self.panel.row["id"] == sid:
+            t, r = picked
+            self.panel.restore_line((t.role, t.name), r.offset)
+        if self.report:
+            self._message(self.summary, self.report["status"] == "review")
 
     def _toggle_overlay(self, enabled):
         if enabled and not self._validate_files():
@@ -436,6 +554,7 @@ class SheetDialog(QDialog):
         self.form.setRowVisible(2, bool(mode and not self.book and not enabled))
         self.form.setRowVisible(3, bool(mode and not enabled))
         self.form.setRowVisible(4, not enabled)
+        self.tools.setVisible(enabled)
         self.panel.setVisible(enabled)
         self.save_review.setVisible(enabled)
         self.scope.setVisible(enabled)
@@ -460,6 +579,7 @@ class SheetDialog(QDialog):
                 return
 
     def _refresh(self):
+        self.tools.select(None)
         self.panel.clear()
         self.origin.hide()
         self.origin.clear()
@@ -510,6 +630,7 @@ class SheetDialog(QDialog):
 
     def _select(self, index):
         if not index.isValid():
+            self.tools.select(None)
             self.panel.clear()
             if self.book:
                 self.origin.hide()
@@ -518,6 +639,7 @@ class SheetDialog(QDialog):
         row = self.model.rows[index.row()]
         if self.overlay.isChecked():
             sid = row.get("id")
+            self.tools.select(self.by_id.get(sid))
             self.panel.load(self.by_id.get(sid), self.profiles.get(sid, ()),
                             self.by_id.get(self.previous.get(sid)), self.following.get(sid))
         if self.book and "id" in row:
@@ -586,13 +708,21 @@ class SheetDialog(QDialog):
                 return
             sid = self.panel.row["id"]
             plot = self.panel.plot
+            if not plot.trace and self.panel.row["status"] != "hold":
+                self._message("비교할 선을 선택하세요.", True)
+                return
             if plot.trace:
                 if not plot.reading:
                     self._message("횡거리(m)를 입력하고 Enter를 누르세요.", True)
                     return
                 picked = (plot.trace, plot.reading)
         sources = self.selection.stations if self.selection else {}
-        task = partial(publish, self.folder, self.report, self.profiles, sources, files, sid=sid, picked=picked)
+        picks = self.tools.picks.copy() if self.scope.currentIndex() == 2 else None
+        if picks == {}:
+            self._message("담기로 검토할 단면을 먼저 선택하세요.", True)
+            return
+        task = partial(publish, self.folder, self.report, self.profiles, sources, files,
+                       sid=sid, picked=picked, picks=picks)
         self._busy(True)
         self.published = None
         self.open_review.hide()
@@ -620,6 +750,8 @@ class SheetDialog(QDialog):
             self._open("review.pdf", self.published)
 
     def _open(self, name, folder=None):
+        if self.profiles is not None and not self._validate_files():
+            return
         folder = folder or self.folder
         if not folder:
             return
@@ -642,6 +774,8 @@ class SheetDialog(QDialog):
         if self.job:
             return
         mode = self.tabs.currentIndex()
+        if mode:
+            self._remember()
         self.results[mode] = None
         self._display()
         a, b = (self.manifest, self.drawing) if mode else (self.source, self.template)
@@ -658,6 +792,14 @@ class SheetDialog(QDialog):
         if not self.output.text().strip() or (output.exists() and not output.is_dir()):
             self._message("결과 상위 폴더를 지정하세요.", True)
             return
+        if mode and self.resume:
+            try:
+                if sha256(first) != self.resume.manifest:
+                    self._message("발행 기록이 변경되었습니다. 원 도서와 발췌 폴더를 다시 여세요.", True)
+                    return
+            except OSError:
+                self._message("작도 기록을 열 수 없습니다. 저장 후 다시 검산하세요.", True)
+                return
         if self.book:
             try:
                 self.book._active()
@@ -687,8 +829,16 @@ class SheetDialog(QDialog):
         if self.selection and job.result[1]["manifest_sha256"] != self.original_digest:
             self._message("발췌 기록이 변경되었습니다. 원래 발췌 폴더를 다시 여세요.", True)
             return
-        self.results[self.tabs.currentIndex()] = job.result
+        mode = self.tabs.currentIndex()
+        if mode and self.resume:
+            r = job.result[1]
+            if (r["manifest_sha256"], r["manifest_id"]) != (self.resume.manifest, self.resume.drawing_id):
+                self._message("발행 기록이 변경되었습니다. 원 도서를 다시 여세요.", True)
+                return
+        self.results[mode] = job.result
         self._display()
+        if mode and self.resume and self.profiles is not None:
+            self._restore()
 
     def done(self, result):
         if self.job:
