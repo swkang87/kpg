@@ -125,35 +125,42 @@ def publish(folder, report, profiles, sources, inputs, *, sid=None, picked=None,
     if picked and (not sid or picked[0] not in profiles.get(sid, ())):
         raise ValueError("선택한 단면의 비교선을 다시 확인하세요.")
 
+    def pages():
+        for n, row in enumerate(chosen, 1):
+            key = row["id"]
+            yield key, (row, index.get(previous.get(key)), profiles, report, sources.get(key),
+                        n, len(chosen), picks[key] if picks is not None else picked)
+
     def build(target):
         _verify_inputs(inputs)
-        writer = QPdfWriter(str(target/"review.pdf"))
-        writer.setPageSize(QPageSize(QPageSize.A4))
-        writer.setPageMargins(QMarginsF(0, 0, 0, 0))
-        writer.setResolution(180)
-        writer.setTitle("KPG 횡단면 검산")
-        with QPainter(writer) as pdf:
-            if not pdf.isActive():
-                raise OSError("검토용 PDF를 만들 수 없습니다.")
-            for n, row in enumerate(chosen, 1):
-                if n > 1 and not writer.newPage():
-                    raise OSError("검토용 PDF에 다음 장을 만들 수 없습니다.")
-                key = row["id"]
-                args = (row, index.get(previous.get(key)), profiles, report, sources.get(key),
-                        n, len(chosen), picks[key] if picks is not None else picked)
-                # 새 장을 시작해도 QPainter 변환이 남는다. 페이지별 좌표계를 독립시킨다.
-                pdf.save()
-                try:
-                    _draw(_Page(pdf), *args)
-                finally:
-                    pdf.restore()
-                image = QImage(_W, _H, QImage.Format_RGB32)
-                with QPainter(image) as painter:
-                    _draw(_Page(painter), *args)
-                if not image.save(str(target/f"{key}.png")):
-                    raise OSError("검토용 PNG를 저장할 수 없습니다.")
-        del writer
+        render_pages(target, "KPG 횡단면 검산", pages(), _draw)
         _verify_inputs(inputs)
         return len(chosen)
 
     return _publish(folder, "review", build)
+
+
+def render_pages(target, title, pages, draw):
+    writer = QPdfWriter(str(target/"review.pdf"))
+    writer.setPageSize(QPageSize(QPageSize.A4))
+    writer.setPageMargins(QMarginsF(0, 0, 0, 0))
+    writer.setResolution(180)
+    writer.setTitle(title)
+    with QPainter(writer) as pdf:
+        if not pdf.isActive():
+            raise OSError("검토용 PDF를 만들 수 없습니다.")
+        for n, (key, args) in enumerate(pages, 1):
+            if n > 1 and not writer.newPage():
+                raise OSError("검토용 PDF에 다음 장을 만들 수 없습니다.")
+            # 새 장을 시작해도 QPainter 변환이 남는다. 페이지별 좌표계를 독립시킨다.
+            pdf.save()
+            try:
+                draw(_Page(pdf), *args)
+            finally:
+                pdf.restore()
+            image = QImage(_W, _H, QImage.Format_RGB32)
+            with QPainter(image) as painter:
+                draw(_Page(painter), *args)
+            if not image.save(str(target/f"{key}.png")):
+                raise OSError("검토용 PNG를 저장할 수 없습니다.")
+    del writer

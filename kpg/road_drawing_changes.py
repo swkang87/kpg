@@ -132,6 +132,9 @@ def _numbers(a, b, left, right):
         before, after = (a or {}).get(field), (b or {}).get(field)
         values["before_"+field], values["after_"+field] = before, after
         matched = same_span or not field.endswith("_m3")
+        if a and b and "ledger" in b:
+            # 공종별 도서의 판 대조는 엑셀과 같은 물리 측선·구간에서만 허용한다.
+            matched = bool(b.get("previous")) and (not field.endswith("_m3") or b["previous"]["cut_m3"] is not None)
         values["delta_"+field] = after-before if matched and None not in (before, after) else None
     return values
 
@@ -171,6 +174,8 @@ def compare(previous: Path, manifest: dict, *, folder=None) -> list[dict]:
         old, new = _index(before), _index(manifest)
         if "basis" in manifest:
             manifest["previous_revision"] = before["revision"]
+            if "section_style" in before:
+                manifest["previous_style"] = before["section_style"]
             for key in old.keys() & new.keys():
                 (a, left), (b, right) = old[key], new[key]
                 if a["station_m"] == b["station_m"]:
@@ -178,13 +183,24 @@ def compare(previous: Path, manifest: dict, *, folder=None) -> list[dict]:
                     if all(a[k] == b[k] for k in fields):
                         b["previous"] = {k: a[k] for k in ("design", "cut_m2", "fill_m2", "cut_m3", "fill_m3",
                                                          "length_m", "cumulative_m3")}
+                        # 당초 상세는 한 판만 보관한다. 과거 판의 previous를 재귀로 복제하지 않는다.
+                        old_data = b["previous"]
+                        for name in ("ground", "stripped", "events"):
+                            if name in a:
+                                old_data[name] = a[name]
+                        old_data["ledger"] = {k: a["ledger"][k] for k in (
+                            "raw_m2", "auto_m2", "manual_m2", "area_m2", "note", "geometry_cut_m2",
+                            "geometry_fill_m2", "waste_m2", "template") if k in a["ledger"]}
                         if not (left and right and all(left[k] == right[k] for k in
                                 ("station_id", "face", "station_m", *fields)) and a["length_m"] == b["length_m"]):
-                            b["previous"].update(cut_m3=None, fill_m3=None)
-                    prior = a["cumulative_m3"]
-                    b["previous_cumulative_m3"] = prior
-                    if prior is not None and b["cumulative_m3"] is not None:
-                        b["delta_cumulative_m3"] = b["cumulative_m3"] - prior
+                            old_data.update(cut_m3=None, fill_m3=None)
+                        else:
+                            old_data["ledger"].update(volume_m3=a["ledger"]["volume_m3"],
+                                                      deducted=a["ledger"]["deducted"])
+                        prior = a["cumulative_m3"]
+                        b["previous_cumulative_m3"] = prior
+                        if prior is not None and b["cumulative_m3"] is not None:
+                            b["delta_cumulative_m3"] = b["cumulative_m3"] - prior
             if folder is not None:
                 change_book(folder/CHANGE_FILE, before, manifest, old, new)
                 manifest["comparison_file"] = CHANGE_FILE

@@ -202,11 +202,40 @@ def mass_smoke():
             or rows[5]["manual_m2"].get("subgrade") != 0 or abs(rows[7]["cut_m3"] - 73.95) > 1e-6):
         raise RuntimeError("표준횡단 구간 변경과 인접 구간 확인 실패")
     print("81~85차 한글 경로 구간 적용, 수동 0 유지, 연결 구간 및 비교표 재계산 확인", flush=True)
-    drawing_smoke(root, folder, saved)
+    drawing_smoke(root, folder, saved, editor.saved)
     print("63차 한글 경로 공종별 토적표, 직후 수동 0과 재계산 확인", flush=True)
 
 
-def drawing_smoke(root, folder, saved):
+def comparison_smoke(root, previous, changed):
+    from kpg import design_road, road_sheets
+    from kpg.mass_compare_page import publish
+    from kpg.road_mass_review import MassReview
+    from kpg.road_sheets_dialog import RoadSheetsDialog
+
+    folder, _ = road_sheets.run(changed, root, previous=previous/"road_sheets.json")
+    result, record = design_road.run(folder/"input/project.json", root)
+    review = MassReview(None, result, record, record["sections"][5])
+    book = RoadSheetsDialog(review)
+    book.connect_editor(review)
+    book.reopen(folder)
+    book.filter.setCurrentIndex(1)
+    book.compare.click()
+    panel = book.comparison
+    if (panel.current != "S0006" or abs(panel.chart.plot.reading.delta+.03) > 1e-8
+            or panel.materials.item(3, 3).text() != "0"):
+        raise RuntimeError("직후 당초·변경 중첩과 노상 수동값 확인 실패")
+    book.table.selectRow(2)
+    panel.pick.click()
+    panel.all_changes.click()
+    output, count = publish(root, review, book.edition, panel.marked)
+    book.ledger.click()
+    if (count != 3 or len(list(output.glob("*.png"))) != 3 or not (output/"review.pdf").is_file()
+            or book.ledger_index != 7 or "앞 단면" not in panel.status.text()):
+        raise RuntimeError("변경·영향 단면 검토서와 토적표 복귀 확인 실패")
+    print("86~90차 직후 중첩, 당초·변경 수량, 세 장 PDF와 토적표 복귀 확인", flush=True)
+
+
+def drawing_smoke(root, folder, saved, changed_project):
     from shutil import copytree
     from kpg import design_road, design_sheets, road_sheets
     from kpg.mass_review_page import publish
@@ -216,6 +245,7 @@ def drawing_smoke(root, folder, saved):
 
     base, _ = road_sheets.run(folder/"input/project.json", root)
     revised, _ = road_sheets.run(saved/"input/project.json", root, previous=base/"road_sheets.json")
+    comparison_smoke(root, revised, changed_project)
     moved = copytree(revised, root/"다음 날"/"직후 도서")
     result, record = design_road.run(moved/"input/project.json", root)
     review = MassReview(None, result, record, record["sections"][5])

@@ -72,7 +72,10 @@ def _stations(rows, data, sections, profile):
         if "ledger" in row:
             from .mass_drawings import local_digest
             item.update(ledger=row["ledger"], fingerprint=local_digest(row),
-                        direction=[row["right_e"], row["right_n"]], design=row["design"])
+                        direction=[row["right_e"], row["right_n"]], design=row["design"],
+                        ground=row["ground"], events=row["events"])
+            if row["ground"] != row["stripped"]:
+                item["stripped"] = row["stripped"]
         if i and row["length_m"]:
             a, b = rows[i-1]["station_m"], row["station_m"]
             # 두 측점 사이에만 있는 종곡선도 비교한다.
@@ -190,7 +193,7 @@ def run(source: Path, output: Path, template: Path | None = None, previous: Path
             from .road_mass_book import write
             from .road_mass import snapshot
             snapshot(project, source.parent, folder/"input", doc.tracked)
-            manifest.update(basis=record["basis"], section_id=sections["id"],
+            manifest.update(basis=record["basis"], section_id=sections["id"], section_style=cross,
                             snapshot_sha256=sha256(folder/"input/project.json"))
             record["project_sha256"] = inputs[source]
             for station in manifest["stations"]:

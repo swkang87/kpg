@@ -255,7 +255,9 @@ class MassReview(QDialog):
             book.connect_editor(self)
             book.exec()
             self.refresh()
-            if book.return_index is not None:
+            if book.ledger_index is not None:
+                self.search(self.find.text(), book.ledger_index)
+            elif book.return_index is not None:
                 self.search(self.find.text(), book.return_index)
                 self.edit()
         except (ValueError, OSError, KeyError, TypeError) as exc:

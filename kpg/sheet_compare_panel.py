@@ -216,10 +216,14 @@ class ComparisonPanel(QWidget):
         self.next_id = following
         self.before.setEnabled(bool(previous))
         self.after.setEnabled(bool(following))
-        self.title.setText(row["label"] if row else "")
+        self.load_lines(row["label"] if row else "", traces,
+                        "검산 보류    /    식별 정보와 원 도면을 확인하고 다시 검산하세요."
+                        if row else "검산표에서 대조할 단면을 선택하세요.")
+
+    def load_lines(self, title, traces, message):
+        self.title.setText(title)
         self.plot.traces = traces
-        self.plot.message = ("검산 보류    /    식별 정보와 원 도면을 확인하고 다시 검산하세요."
-                             if row else "검산표에서 대조할 단면을 선택하세요.")
+        self.plot.message = message
         with QSignalBlocker(self.role):
             self.role.clear()
             for t in traces:

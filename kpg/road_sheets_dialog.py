@@ -138,7 +138,14 @@ class RoadSheetsDialog(QDialog):
         self.filter.setAccessibleName("표 종류")
         self.filter.addItems(_FILTERS)
         self.filter.currentIndexChanged.connect(self._refresh)
-        side.addWidget(self.filter)
+        scope = QHBoxLayout()
+        scope.addWidget(self.filter, 1)
+        self.compare = button("수량 대조", "", None, "tab")
+        self.compare.toggled.connect(self.compare_mode)
+        self.compare.setCheckable(True)
+        scope.addWidget(self.compare)
+        side.addLayout(scope)
+        self.comparison = self.ledger_index = None
         self.table = StationTable()
         self.table.enter.connect(self._enter_row)
         self.model = _Results(self.table)
@@ -198,10 +205,13 @@ class RoadSheetsDialog(QDialog):
         bar.addWidget(self.locate)
         self.table.selectionModel().selectionChanged.connect(self._mark)
         self.preview.setToolTip("휠로 확대·축소하고 끌어서 이동합니다. 두 번 클릭하면 전체가 보입니다.")
+        self.drawing_tools = [self.highlight, self.locate]
         for name, caption, action in (("magnify-minus-outline", "축소", lambda: self.preview.zoom(.8)),
                                       ("magnify-plus-outline", "확대", lambda: self.preview.zoom(1.25)),
                                       ("fit-to-screen-outline", "전체 보기", self.preview.fit)):
-            bar.addWidget(button("", name, action, "tool", caption))
+            tool = button("", name, action, "tool", caption)
+            self.drawing_tools.append(tool)
+            bar.addWidget(tool)
         main.addLayout(bar)
         self.viewer = QStackedWidget()
         welcome, info = panel("home", margin=34, gap=14)
@@ -228,6 +238,8 @@ class RoadSheetsDialog(QDialog):
             self.files[name] = button(caption, icon, lambda checked=False, key=name: self._open(key))
             footer.addWidget(self.files[name])
         footer.addStretch()
+        self.ledger = button("토적표 복귀", "", self.to_ledger)
+        footer.addWidget(self.ledger)
         self.close_button = button("닫기", "", self.reject)
         footer.addWidget(self.close_button)
         main.addLayout(footer)
@@ -306,6 +318,43 @@ class RoadSheetsDialog(QDialog):
             if station:
                 return station
         raise ValueError("현재 판에 있는 측점 행을 선택하세요.")
+
+    def to_ledger(self):
+        try:
+            self._active()
+            self.ledger_index = match_index(self.editor.model.rows, self._station())
+            self.accept()
+        except (ValueError, OSError) as exc:
+            self._message(str(exc), True)
+
+    def compare_mode(self, checked):
+        for widget in (*self.drawing_tools, self.summary):
+            widget.setVisible(not checked)
+        if not checked:
+            self.viewer.setCurrentWidget(self.preview)
+            self.compare.setText("수량 대조")
+            self._mark()
+            return
+        try:
+            self._active()
+        except (ValueError, OSError) as exc:
+            self.compare.setChecked(False)
+            self._message(str(exc), True)
+            return
+        if not self.comparison:
+            from .mass_compare_panel import MassComparison
+            self.comparison = MassComparison(self)
+            self.viewer.addWidget(self.comparison)
+        self.tabs.setCurrentIndex(2)
+        self.compare.setText("횡단도 보기")
+        self.viewer.setCurrentWidget(self.comparison)
+        self._load_comparison()
+
+    def _load_comparison(self):
+        if self.compare.isChecked() and self.comparison:
+            idx = self.table.currentIndex()
+            row = self.model.rows[idx.row()] if idx.isValid() else {}
+            self.comparison.load(self.by_id.get(row.get("sheet_id")))
 
     def _enter_row(self):
         if self.editor and self.report and self.filter.currentIndex() != 2:
@@ -416,6 +465,12 @@ class RoadSheetsDialog(QDialog):
         self._message("도면은 실행마다 새 폴더에 저장됩니다.")
 
     def display(self, folder, report):
+        self.compare.setChecked(False)
+        if self.comparison:
+            self.comparison.clear()
+        mass = bool(self.editor and report and "basis" in report)
+        self.compare.setVisible(mass and bool(report.get("previous_revision")))
+        self.ledger.setVisible(mass)
         for action in (self.back, self.audit, self.summary):
             action.setVisible(bool(self.editor and report))
         self.extract.setVisible(bool(self.editor and report and "basis" in report))
@@ -423,6 +478,9 @@ class RoadSheetsDialog(QDialog):
         self.folder, self.report = folder, report
         self.selected_sheet = None
         self.by_id = {row["sheet_id"]: row for row in report["stations"]} if report else {}
+        self.positions = {key:i for i,key in enumerate(self.by_id)}
+        if report and len(self.positions) != len(report["stations"]):
+            raise ValueError("도서에 중복된 단면 번호가 있습니다.")
         self.viewer.setCurrentIndex(int(bool(report)))
         self.location.setText(str(folder) if report else "")
         self.preview.display(None)
@@ -525,6 +583,7 @@ class RoadSheetsDialog(QDialog):
             self.detail.setPlainText(message)
             self.detail.show()
         self._mark()
+        self._load_comparison()
 
     def _matches(self, row):
         station = self.by_id.get(row.get("sheet_id"))
@@ -560,6 +619,7 @@ class RoadSheetsDialog(QDialog):
             if delta is not None:
                 parts.append(f"환산 누계 증감 {delta:+.3f} ㎥")
             text = "\n".join(parts)
+        self._load_comparison()
         self.detail.setPlainText(text)
         self.detail.setVisible(bool(text))
         matches = self._matches(row)
@@ -569,6 +629,8 @@ class RoadSheetsDialog(QDialog):
             self._preview()
 
     def _pages(self):
+        if self.tabs.currentIndex() != 2:
+            self.compare.setChecked(False)
         with QSignalBlocker(self.page):
             self.page.clear()
             if not self.report:
