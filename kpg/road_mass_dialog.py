@@ -16,9 +16,8 @@ from .desktop_widgets import button, label
 from .road_mass import SCHEMA, snapshot
 from .mass_adjust import apply_edits, FACE as _FACE
 from .road_mass_example import from_road
+from .mass_range import KINDS as _KIND, LAYERS, save_review
 from .road_navigation import StationField
-
-_KIND = {"lane": "차도", "shoulder": "길어깨", "extension": "확장", "walk": "보도"}
 
 
 def _json(value):
@@ -66,6 +65,7 @@ class MassDialog(QDialog):
                         _file(self.path.parent/data[k]["path"])] for k in ("alignment", "terrain")):
                 raise ValueError("방금 계산한 입력과 현재 자료가 다릅니다. 다시 계산하세요.")
             self.rows = result["sections"]
+            self.totals = result["summaries"][0]
             self.calculated = result["input"]
         self.setWindowTitle("공종별 도로  |  표준횡단과 수량")
         self.resize(890, 690)
@@ -307,13 +307,15 @@ class MassDialog(QDialog):
                     self.fields[s,n-1,k] = field = _field(b[k])
                     g.addWidget(field, n, j*3+c)
         step = max(len(t[s]["bands"]) for s in ("left","right"))+1
-        for n,(k,name) in enumerate((("asphalt_m","아스콘"), ("base_m","기층"), ("subbase_m","보조기층"),
-                                    ("subgrade_m","노상"), ("median_half_m","중앙 반폭"))):
+        for n,(k,name) in enumerate(LAYERS.items()):
             self.fields[k] = field = _field(t[k] if k in t else t["pavement"][k])
             g.addWidget(label(name+" (m)", "muted"), step+n//2, n%2*3)
             g.addWidget(field, step+n//2, n%2*3+1, 1, 2)
-        g.addWidget(label("이 단면에만 적용합니다. 구조물·사면과 공종 공제는 설계 입력 전체에서 편집하세요.", "muted"),
-                    step+3, 0, 1, 6)
+        g.addWidget(label("기본은 이 단면만 저장합니다. 여러 단면은 구간을 지정하세요.", "muted"),
+                    step+3, 0, 1, 4)
+        self.range_button = button("구간에 적용…", "", self.edit_range)
+        self.range_button.setAutoDefault(False)
+        g.addWidget(self.range_button, step+3, 4, 1, 2)
         self.info.setText(" / ".join(row["warnings"]) or "수정한 단면의 앞뒤 구간을 포함해 전체를 다시 계산합니다.")
         self.initial = self._local()
 
@@ -339,6 +341,19 @@ class MassDialog(QDialog):
             self.info.setText("입력 중인 변경을 먼저 저장하거나 취소하세요.")
             return
         dialog = Adjustment(self)
+        if dialog.exec() and self.saved:
+            self.saved_index = self.index
+            self.accept()
+        dialog.deleteLater()
+
+    def edit_range(self):
+        from .mass_range_dialog import RangeDialog
+        if (self.series.isChecked() or self.pending or self._local()[0] != self.initial[0]
+                or self.raw.document().isModified() or self.policy.document().isModified()
+                or self.survey.isModified()):
+            self.info.setText("수동 면적이나 설계 입력 변경을 먼저 저장하거나 취소하세요.")
+            return
+        dialog = RangeDialog(self)
         if dialog.exec() and self.saved:
             self.saved_index = self.index
             self.accept()
@@ -382,9 +397,11 @@ class MassDialog(QDialog):
             edit["template"] = name
         return data
 
-    def store(self, data, extra):
+    def store(self, data, extra, review=None):
         def build(folder):
             snapshot(data, self.path.parent, folder/"input", self.tracked)
+            if review is not None:
+                save_review(folder, review)
             _verify_inputs(self.tracked)
             _verify_inputs(extra)
         folder, _ = _publish(self.output, "road-edit", build)

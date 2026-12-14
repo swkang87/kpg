@@ -180,6 +180,28 @@ def mass_smoke():
             or abs(result["summaries"][0]["cut_m3"] - 1250.1) > 1e-6
             or abs(result["summaries"][0]["fill_m3"] - again["summaries"][0]["fill_m3"] - 8.3) > 1e-6):
         raise RuntimeError("공종별 사본과 수동 보정값 확인 실패")
+    from kpg.mass_range_dialog import RangeDialog
+    editor = MassDialog(None, view.saved, root, adjusted)
+    editor.section.setCurrentIndex(5)
+    dialog = RangeDialog(editor)
+    dialog.end.setCurrentIndex(6)
+    check, field = dialog.fields["asphalt_m"]
+    check.setChecked(True)
+    field.setText("0.15")
+    dialog.reason.setText("포장 두께 조정")
+    dialog.preview()
+    if not dialog.job or not dialog.job.wait(60000):
+        raise RuntimeError("표준횡단 구간 적용 미리보기 실패")
+    QApplication.processEvents()
+    dialog.save()
+    if not editor.saved or not (editor.saved.parent.parent/"구간 전후 비교.csv").is_file():
+        raise RuntimeError("구간 변경판 저장 실패 " + dialog.status.text())
+    _, changed = run(editor.saved, root)
+    rows = changed["sections"]
+    if (abs(changed["summaries"][0]["cut_m3"] - 1253) > 1e-6 or rows[4] != adjusted["sections"][4]
+            or rows[5]["manual_m2"].get("subgrade") != 0 or abs(rows[7]["cut_m3"] - 73.95) > 1e-6):
+        raise RuntimeError("표준횡단 구간 변경과 인접 구간 확인 실패")
+    print("81~85차 한글 경로 구간 적용, 수동 0 유지, 연결 구간 및 비교표 재계산 확인", flush=True)
     drawing_smoke(root, folder, saved)
     print("63차 한글 경로 공종별 토적표, 직후 수동 0과 재계산 확인", flush=True)
 
