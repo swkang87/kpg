@@ -1,6 +1,8 @@
 # KPG 공동 검토
 
-[현재 안건 한 파일로 보기](CURRENT.md) · [72차 원 도면과 수정선 중첩](KPG72-v1.0/README.md) · [72차 공유 이슈 #19](https://github.com/swkang87/kpg/issues/19) · [72차 의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG72-v1.0)
+[현재 안건 한 파일로 보기](CURRENT.md) · [76차 수정 사본 재검산](KPG76-v1.0/README.md) · [76차 공유 이슈 #20](https://github.com/swkang87/kpg/issues/20) · [76차 의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG76-v1.0)
+
+[72차 원 도면과 수정선 중첩](KPG72-v1.0/README.md) · [72차 공유 이슈 #19](https://github.com/swkang87/kpg/issues/19) · [72차 의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG72-v1.0)
 
 [71차 선택 횡단 수정 검산](KPG71-v1.0/README.md) · [71차 공유 이슈 #18](https://github.com/swkang87/kpg/issues/18) · [71차 의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG71-v1.0)
 
