@@ -1,6 +1,8 @@
 # KPG 공동 검토
 
-[현재 안건 한 파일로 보기](CURRENT.md) · [64차 공종별 토적표와 횡단도 검산](KPG64-v1.0/README.md) · [64차 공유 이슈 #15](https://github.com/swkang87/kpg/issues/15) · [64차 의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG64-v1.0)
+[현재 안건 한 파일로 보기](CURRENT.md) · [65차 RP 작업 순서와 측점 수정](KPG65-v1.0/README.md) · [65차 공유 이슈 #16](https://github.com/swkang87/kpg/issues/16) · [65차 의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG65-v1.0)
+
+[64차 공종별 토적표와 횡단도 검산](KPG64-v1.0/README.md) · [64차 공유 이슈 #15](https://github.com/swkang87/kpg/issues/15) · [64차 의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG64-v1.0)
 
 [59-19~22차 기존 도서 재개방과 검산](KPG59-19-22-v1.0/README.md) · [59-19~22차 공유 이슈 #14](https://github.com/swkang87/kpg/issues/14) · [59-19~22차 의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG59-19-22-v1.0)
 
