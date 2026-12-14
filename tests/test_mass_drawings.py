@@ -221,6 +221,7 @@ def test_mass_resume_to_editor(case, tmp_path, monkeypatch):
     handle, = read(audit.original)["sections"][5]["entities"]["ripping"]
     cad.entitydb[handle].translate(0, .1, 0)
     cad.saveas(dxf)
+    audit.drawing.setText(str(dxf))
     audit.results[1] = design_sheets.check(audit.original, dxf, tmp_path)
     audit._display()
     audit.filter.setCurrentIndex(1)

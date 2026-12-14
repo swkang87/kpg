@@ -38,6 +38,11 @@ def _table(page, x, kind, title, row, prev):
 
 
 def _draw(page, row, prev, profiles, report, source, page_no, count, picked):
+    # 일부 CJK 글꼴은 Qt PDF에 전각 대체 숫자의 문자 매핑을 남기지 않는다.
+    # 단면 번호와 수량은 복사할 수 있도록 숫자를 먼저 라틴 글꼴로 조판한다.
+    font = page.p.font()
+    font.setFamilies(["Arial", "Liberation Sans", "DejaVu Sans", *font.families()])
+    page.p.setFont(font)
     sid = row["id"]
     state = {"same": "일치", "hold": "보류", "changed": "변경"}[row["status"]]
     if row["status"] == "same" and row["interval_status"] != "same":
