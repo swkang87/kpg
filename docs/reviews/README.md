@@ -1,6 +1,8 @@
 # KPG 공동 검토
 
-[현재 안건 한 파일로 보기](CURRENT.md) · [66차 엑셀 토공량 변경 대조](KPG66-v1.0/README.md) · [66차 공유 이슈 #17](https://github.com/swkang87/kpg/issues/17) · [66차 의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG66-v1.0)
+[현재 안건 한 파일로 보기](CURRENT.md) · [71차 선택 횡단 수정 검산](KPG71-v1.0/README.md) · [71차 공유 이슈 #18](https://github.com/swkang87/kpg/issues/18) · [71차 의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG71-v1.0)
+
+[66차 엑셀 토공량 변경 대조](KPG66-v1.0/README.md) · [66차 공유 이슈 #17](https://github.com/swkang87/kpg/issues/17) · [66차 의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG66-v1.0)
 
 [65차 RP 작업 순서와 측점 수정](KPG65-v1.0/README.md) · [65차 공유 이슈 #16](https://github.com/swkang87/kpg/issues/16) · [65차 의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG65-v1.0)
 
