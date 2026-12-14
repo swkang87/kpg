@@ -16,7 +16,7 @@ from .desktop_widgets import button, label
 from .road_mass import SCHEMA, snapshot
 from .mass_adjust import apply_edits, FACE as _FACE
 from .road_mass_example import from_road
-from .mass_range import KINDS as _KIND, LAYERS, save_review
+from .mass_range import KINDS as _KIND, layers, save_review
 from .road_navigation import StationField
 
 
@@ -121,6 +121,8 @@ class MassDialog(QDialog):
         if self.rows:
             self.select(0)
             self.section.currentIndexChanged.connect(self.select)
+        elif self.new and "plan_edges" in data["templates"][data["template"]]:
+            self.info.setText("계획 사본 · 포장 저면에서 좌우 사면을 연결합니다. 포장 합계와 노상 0 m를 사용합니다. 층별 배분은 미확인입니다.")
         elif self.new:
             self.info.setText("시산 사본입니다. 포장 합계는 기층에, 노상은 0으로 두었습니다. 철거 시점과 예시 사면, 조사 반폭을 확인하세요. 기존 도로 파일은 유지됩니다.")
         else:
@@ -307,7 +309,7 @@ class MassDialog(QDialog):
                     self.fields[s,n-1,k] = field = _field(b[k])
                     g.addWidget(field, n, j*3+c)
         step = max(len(t[s]["bands"]) for s in ("left","right"))+1
-        for n,(k,name) in enumerate(LAYERS.items()):
+        for n,(k,name) in enumerate(layers(t).items()):
             self.fields[k] = field = _field(t[k] if k in t else t["pavement"][k])
             g.addWidget(label(name+" (m)", "muted"), step+n//2, n%2*3)
             g.addWidget(field, step+n//2, n%2*3+1, 1, 2)
@@ -363,6 +365,10 @@ class MassDialog(QDialog):
         data = parse_json(self.raw.toPlainText())
         if not isinstance(data, dict) or data.get("schema_version") != SCHEMA:
             raise ValueError("공종별 설계 입력 판본을 확인하세요")
+        if self.rows and any("plan_edges" in t for t in self.data["templates"].values()):
+            for key in ("alignment", "alignment_id", "horizontal_crs", "vertical_datum", "stations"):
+                if self.data.get(key) != data.get(key):
+                    raise ValueError("측선이나 측점 변경은 현황도 계획에서 새 사본을 만드세요. 수동 면적은 승계하지 않습니다.")
         data["policy"] = parse_json(self.policy.toPlainText())
         data["survey_half_m"] = positive(float(self.survey.text()), "조사 반폭")
         if self.rows and self.series.isChecked():

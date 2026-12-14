@@ -14,8 +14,16 @@ LAYERS = {"asphalt_m": "아스콘", "base_m": "기층", "subbase_m": "보조기�
           "subgrade_m": "노상", "median_half_m": "중앙 반폭"}
 
 
+def layers(template):
+    if "plan_edges" not in template:
+        return LAYERS
+    if "total_m" in template["pavement"]:
+        return {"total_m": "포장 합계", "subgrade_m": "노상"}
+    return {k:v for k,v in LAYERS.items() if k != "median_half_m"}
+
+
 def fields(template):
-    result = {key: name+" (m)" for key, name in LAYERS.items()}
+    result = {key: name+" (m)" for key, name in layers(template).items()}
     for side, title in (("left", "좌"), ("right", "우")):
         for n, band in enumerate(template[side]["bands"]):
             name = f"{title} {n+1} · {KINDS[band['kind']]}"
@@ -25,7 +33,9 @@ def fields(template):
 
 
 def _location(source, target, key):
-    if key in LAYERS:
+    if isinstance(key, str):
+        if key not in layers(target):
+            raise ValueError("포장 층별 구성 또는 단면 방식이 다릅니다")
         return (target if key in target else target["pavement"]), key
     side, n, field = key
     expected, actual = ([b["kind"] for b in t[side]["bands"]] for t in (source, target))
@@ -47,7 +57,7 @@ def targets(data, rows, reference, start, end, values):
     for key, value in values.items():
         if key not in labels:
             raise ValueError("기준 단면의 항목을 선택하세요.")
-        if key in LAYERS:
+        if isinstance(key, str):
             positive(value, labels[key], zero=True)
         elif key[2] == "width_m":
             positive(value, labels[key])

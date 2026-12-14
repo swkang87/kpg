@@ -435,6 +435,46 @@ def selection_smoke(root, book, sections, out):
     print("71차 한글 경로 발췌 도면 재개방, 수정 검산과 직후 원 단면 복귀 확인", flush=True)
 
 
+def plan_mass_smoke():
+    from shutil import copytree
+    from kpg import design_road, plan_mass, plan_sample, plan_task, road_sheets
+    from kpg.plan_mass_dialog import PlanMassDialog
+    from kpg.road_drawing_changes import _read
+    from kpg.road_mass_dialog import MassDialog
+
+    root = Path.cwd()/"계획 연결"
+    root.mkdir()
+    plan_sample.sample(root)
+    base, spec = plan_task.read(root/"plan.json")
+    spec["section"] = plan_sample.sample_section()
+    spec["width"]["side"] = "left"
+    folder, _ = plan_task.publish(base, spec, root)
+    preview = PlanMassDialog(None, plan_mass.prepare(folder/"road.json"))
+    preview.table.selectRow(7)
+    preview.save()
+    if not preview.saved or "-4.8482" not in preview.position.text():
+        raise RuntimeError("계획 단면 또는 사면 끝 연결 실패 " + preview.info.text())
+    original, book = road_sheets.run(preview.saved, root)
+    _, result = design_road.run(preview.saved, root)
+    editor = MassDialog(None, preview.saved, root, result)
+    editor.section.setCurrentIndex(5)
+    editor.fields["total_m"].setText("0.38")
+    editor.note.setText("계획 포장 변경")
+    editor.save()
+    if not editor.saved:
+        raise RuntimeError(editor.info.text())
+    out, changed = road_sheets.run(editor.saved, root, previous=original/"road_sheets.json")
+    moved = copytree(out, root/"변경 도서")
+    data = _read(moved/"road_sheets.json", reopen=True)
+    _, fresh = design_road.run(moved/"input/project.json", root)
+    if (len(data["stations"]) != 11 or abs(book["cut_m3"]-131.509217327) > 1e-6
+            or changed["cut_m3"] <= book["cut_m3"] or not (moved/"design-change.xlsx").is_file()
+            or abs(fresh["summaries"][0]["cut_m3"]-changed["cut_m3"]) > 1e-6
+            or abs(fresh["summaries"][0]["waste_m3"]-30.) > 1e-6):
+        raise RuntimeError("계획에서 공종별 변경 도서 연결 실패")
+    print("91~100차 한글 경로 현황 DXF, 좌측 확장 11단면, 변경 도서 이동 및 재계산 확인", flush=True)
+
+
 def office_smoke():
     from kpg.office_kit import run
     root = Path("사무실 시험")
@@ -472,6 +512,7 @@ def smoke():
     start_smoke(app, window)
     road_smoke()
     mass_smoke()
+    plan_mass_smoke()
     office_smoke()
     window.close()
     app.processEvents()

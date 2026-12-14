@@ -4,6 +4,9 @@ from math import fsum
 
 from .demolition import lower_for_slopes
 from .geometry import profile
+from .ground_features import clip
+from .road import make_template
+from .road_edges import build_edges
 from .model import Point, Section
 from .road_slopes import Slopes, fields, height, path, positive, side
 
@@ -52,23 +55,59 @@ def _materials(g, line, layers, warnings):
     return [soil, ripping, volumes[-1]], total.fill
 
 
-def calculate_section(ground, fh, spec, station, ground_state):
-    """각 폭의 경사는 중심에서 바깥 방향이 양수다. 중앙분리대는 반폭으로 받는다."""
-    fields(spec, "left right median_half_m pavement subgrade_m slopes fill_basis")
+def planned_shape(spec, fh):
+    """현황도 계획의 포장 저면 끝을 사면 시점으로 유지한다. RP식 상면 접속과 구분한다."""
+    fields(spec, "left right pavement plan_edges subgrade_m fill_basis median_half_m")
+    if spec["fill_basis"] != "design" or positive(spec["median_half_m"], "중앙 반폭", zero=True):
+        raise ValueError("계획 단면은 중앙분리대 없이 토공선 기준으로만 연결합니다")
+    layers = spec["pavement"]
+    if isinstance(layers, dict) and "total_m" in layers:
+        fields(layers, "total_m")
+    else:
+        fields(layers, "asphalt_m base_m subbase_m")
+    raw = dict(pavement_m=fsum(positive(v, "포장 두께", zero=True) for v in layers.values()))
+    for name in ("left", "right"):
+        part = spec[name]
+        fields(part, "bands", "structures")
+        bands = part["bands"]
+        if part.get("structures", []) != [] or not isinstance(bands, list) or len(bands) not in (1, 2):
+            raise ValueError("계획 단면은 차도와 저면 수평 연장만 지원합니다")
+        for band in bands:
+            fields(band, "kind width_m slope_pct")
+        if bands[0]["kind"] != "lane":
+            raise ValueError("계획 단면의 첫 구성은 차도입니다")
+        raw[name] = dict(width_m=bands[0]["width_m"], slope_pct=bands[0]["slope_pct"])
+        if len(bands) == 2:
+            if bands[1]["kind"] != "extension" or bands[1]["slope_pct"] != 0:
+                raise ValueError("저면 연장은 수평으로만 지정하세요")
+            raw[name]["extension_m"] = positive(bands[1]["width_m"], "저면 연장")
+    edges = build_edges(spec["plan_edges"])
+    if edges.left.path or edges.right.path:
+        raise ValueError("구조물 경로가 있는 계획은 기존 설계 편집에서 확인하세요")
+    template = make_template(raw)
+    return template.design(fh), edges, template.surface(fh)
+
+
+def _planned(ground, stripped, shape):
+    base, edges, surface = shape
+    points = tuple(Point(x, z) for x, z in stripped)
+    terrain, design = edges.extend(base, points)
+    if not terrain:
+        raise ValueError("사면 미교차 · 좌우 최대 폭과 조사 반폭, 지형 피복을 확인하세요")
+    original = clip(tuple(Point(x, z) for x, z in ground), design[0].offset_m, design[-1].offset_m)
+
+    def pairs(values):
+        return [(p.offset_m, p.elevation_m) for p in values]
+    return pairs(original), pairs(terrain), pairs(design), pairs(surface)
+
+
+def _standard(stripped, rocks, fh, subgrade, spec):
     median = positive(spec["median_half_m"], "중앙 반폭", zero=True)
     layers = spec["pavement"]
     fields(layers, "asphalt_m base_m subbase_m")
     depth = fsum(positive(v, "포장 두께", zero=True) for v in layers.values())
-    subgrade = positive(spec["subgrade_m"], "노상 두께", zero=True)
     slopes = Slopes.read(spec["slopes"])
-    strips = station.get("removal", [])
-    stripped, waste = lower_for_slopes(ground, strips, ground_state)
-    rocks = station.get("rock_lines", [])
-    if not isinstance(rocks, list) or len(rocks) not in (0, 2):
-        raise ValueError("암선은 리핑암과 발파암 두 경계를 함께 입력하세요")
-    rocks = [path(values, "암선") for values in rocks]
-    if any(len(r) < 2 for r in rocks):
-        raise ValueError("암선 정점 부족")
+
     def half(name, sign):
         def outward(points):
             return [(sign*x, z) for x, z in points[::sign]]
@@ -83,14 +122,40 @@ def calculate_section(ground, fh, spec, station, ground_state):
         middle = [(0., a[0][1])] if median else []
         return [(-x, z) for x, z in a[::-1]]+middle+b[0 if median else 1:]
 
-    line = both("design")
+    line, surface = both("design"), both("surface")
+    events = {name: obj["events"] for name, obj in (("left", left), ("right", right))}
+    formation = (both("formation"), both("bottom")) if spec["fill_basis"] == "formation" else None
+    return line, surface, events, formation
+
+
+def calculate_section(ground, fh, spec, station, ground_state):
+    """각 폭의 경사는 중심에서 바깥 방향이 양수다. 중앙분리대는 반폭으로 받는다."""
+    formation = None
+    if isinstance(spec, dict) and "plan_edges" in spec:
+        shape = planned_shape(spec, fh)
+    else:
+        fields(spec, "left right median_half_m pavement subgrade_m slopes fill_basis")
+        shape = None
+    subgrade = positive(spec["subgrade_m"], "노상 두께", zero=True)
+    strips = station.get("removal", [])
+    stripped, waste = lower_for_slopes(ground, strips, ground_state)
+    rocks = station.get("rock_lines", [])
+    if not isinstance(rocks, list) or len(rocks) not in (0, 2):
+        raise ValueError("암선은 리핑암과 발파암 두 경계를 함께 입력하세요")
+    rocks = [path(values, "암선") for values in rocks]
+    if any(len(r) < 2 for r in rocks):
+        raise ValueError("암선 정점 부족")
+    if shape is None:
+        line, surface, events, formation = _standard(stripped, rocks, fh, subgrade, spec)
+    else:
+        ground, stripped, line, surface = _planned(ground, stripped, shape)
+        events = dict(left=[], right=[])
     if any(r["start_m"] < line[0][0] or r["end_m"] > line[-1][0] for r in strips):
         raise ValueError("기존 포장 철거 범위가 토공선 밖입니다")
-    events = {name: obj["events"] for name, obj in (("left", left), ("right", right))}
     warnings = ["암선 끝 확인"] if any("암선 끝 확인" in e for e in events.values()) else []
     areas, envelope = _materials(stripped, line, rocks, warnings)
-    if spec["fill_basis"] == "formation":
-        top, bottom = both("formation"), both("bottom")
+    if formation is not None:
+        top, bottom = formation
     elif spec["fill_basis"] == "design":
         top = line
         bottom = [(x, z-subgrade) for x, z in line]
@@ -111,7 +176,7 @@ def calculate_section(ground, fh, spec, station, ground_state):
     raw = dict(zip(ITEMS, (max(0., a) for a in areas), strict=True))
     if step:
         raw[step["target"]] += extra
-    return dict(raw_m2=raw, step_path=step["path"] if step else [], ground=ground, stripped=stripped, surface=both("surface"),
+    return dict(raw_m2=raw, step_path=step["path"] if step else [], ground=ground, stripped=stripped, surface=surface,
                 design=line, formation=top, bottom=bottom, rock_lines=rocks, events=events,
                 warnings=list(dict.fromkeys(warnings)), waste_m2=waste, step_m2=extra,
                 envelope_fill_m2=envelope)

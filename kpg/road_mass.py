@@ -11,7 +11,7 @@ import shapely
 from designcore.alignment import build_road_alignment
 from designcore.geometry import number
 from designcore.road import build_profile
-from designcore.road_materials import calculate_section
+from designcore.road_materials import calculate_section, planned_shape
 from designcore.road_mass import ledger
 from designcore.road_slopes import fields, height, positive
 from . import __version__, design_road, terrain_link
@@ -184,10 +184,13 @@ def _compute(data, base, tracked):
                 axis = line.end_sta_m
             pos = line.at(axis)
             fh = vertical.at(s)
-            g = [(p.offset_m, p.elevation_m) for p in terrain.section(pos, width, width)]
+            spec = data["templates"][item["template"]]
+            shape = planned_shape(spec, fh) if isinstance(spec, dict) and "plan_edges" in spec else None
+            points = (design_road._observe(terrain, pos, shape[1], shape[0], survey_half=width)
+                      if shape else terrain.section(pos, width, width))
+            g = [(p.offset_m, p.elevation_m) for p in points]
             if not g:
                 raise ValueError(f"지형 결측. 좌우 {width:g} m 지형선을 확인하세요")
-            spec = data["templates"][item["template"]]
             r = calculate_section(g, fh, spec, item, data["ground_state"])
         except (ValueError, ArithmeticError) as exc:
             raise ValueError(f"{s:g} m {item['face']} / {exc}") from exc
@@ -202,6 +205,11 @@ def _compute(data, base, tracked):
     review = ({"source": "입력 삼각망", "status": "사용자 제공 · 원본 검증 별도"} if data["terrain"]["kind"] == "mesh"
               else terrain_link.describe(terrain))
     warnings = [f"{r['station_label']} {r['face']} / {msg}" for r in rows for msg in r["warnings"]]
+    used = [data["templates"][key] for key in {r["template"] for r in rows}]
+    if any("total_m" in t["pavement"] for t in used):
+        warnings.append("계획 포장 총두께 사용 · 층별 배분 미확인")
+    if any("plan_edges" in t and t["subgrade_m"] == 0 for t in used):
+        warnings.append("계획 사본 노상 0 m · 노상 두께 확인 필요")
     if terrain_link.notice(review):
         warnings.append(terrain_link.notice(review))
     return line, dict(format="KPG-road-mass-result/1", kpg_version=__version__, sections=rows,

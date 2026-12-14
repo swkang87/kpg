@@ -143,6 +143,12 @@ def test_reopen_and_link(view, tmp_path, monkeypatch):
     view.write(tmp_path/"한글 폴더")
     wait(view)
     assert view.edit.isEnabled() and view.open_folder.isEnabled(), view.message.text()
+    assert view.mass.isEnabled()
+    linked = []
+    monkeypatch.setattr(view, "_continue_mass", linked.append)
+    view.mass.click()
+    wait(view)
+    assert len(linked) == 1 and linked[0].checks[0]["left_m"] == 3
     result = view.folder
     view.load(result/"plan.json")
     wait(view)
@@ -153,7 +159,7 @@ def test_reopen_and_link(view, tmp_path, monkeypatch):
     assert view.mode == "road" and not view.params.isEnabled() and view.result
     view.write(tmp_path)
     wait(view)
-    assert not view.edit.isEnabled() and view.open_dxf.isEnabled()
+    assert not view.edit.isEnabled() and not view.mass.isEnabled() and view.open_dxf.isEnabled()
     link = view.folder
     view.load(link/"plan.json")
     wait(view)

@@ -120,6 +120,9 @@ class PlanDialog(QDialog):
         self.open_dxf = button("합성 DXF", None, lambda: self._open("combined.dxf"))
         self.edit = button("설계 편집", None, self._edit)
         side.addLayout(_line(self.open_folder, self.open_dxf, self.edit))
+        self.last_book = None
+        self.mass = button("공종별 토적표로 이어가기", "table", self._mass)
+        side.addWidget(self.mass)
         self._workspace(main)
         for field in self.findChildren(QLineEdit):
             field.textChanged.connect(self.changed)
@@ -344,6 +347,7 @@ class PlanDialog(QDialog):
     def _mount(self, base, spec, demo):
         self.locked = True
         self.base = base
+        self.last_book = None
         self.cache.clear()
         self.canvas.load(base)
         self.position.clear()
@@ -521,6 +525,8 @@ class PlanDialog(QDialog):
         self.open_folder.setEnabled(bool(self.folder))
         self.open_dxf.setEnabled(bool(self.folder))
         self.edit.setEnabled(bool(self.folder and (self.folder/"road.json").is_file()))
+        self.mass.setEnabled(self.edit.isEnabled() and not self.job)
+        self.mass.setToolTip("종횡단과 지형을 지정하고 계획을 저장하면 열 수 있습니다.")
 
     def config(self, observing=False):
         spec = dict(format="KPG-plan/1", base=str(self.base.path), name=self.name.text(),
@@ -622,6 +628,35 @@ class PlanDialog(QDialog):
         if self.folder and not QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.folder/name))):
             self._message("연결된 프로그램으로 열 수 없습니다.", True)
 
+    def _mass(self):
+        from .plan_mass import prepare
+        source, digest = self.folder/"road.json", self.saved_digest
+        self._start("mass", lambda _: prepare(source, digest))
+        self._message("저장한 계획과 공종별 단면을 대조하고 있습니다…")
+
+    def _continue_mass(self, transfer):
+        from .plan_mass_dialog import PlanMassDialog
+        from .design_road_dialog import RoadDialog
+        preview = PlanMassDialog(self, transfer, self.last_book)
+        try:
+            if not preview.exec() or not preview.saved:
+                return
+            road = RoadDialog(self)
+            try:
+                road.project.setText(str(preview.saved))
+                road.output.setText(str(self.folder.parent))
+                station = transfer.result["sections"][preview.table.currentRow()]
+                road.start(station=station, edition=preview.history.currentData(), reopen=True)
+                road.exec()
+                self.last_book = road.edition
+                self._message("공종별 입력 사본    "+str(preview.saved))
+            finally:
+                if road.job:
+                    road.job.wait()
+                road.deleteLater()
+        finally:
+            preview.deleteLater()
+
     def _edit(self):
         from .design_editor import DesignEditor
         editor = DesignEditor(self)
@@ -655,8 +690,15 @@ class PlanDialog(QDialog):
         elif self.kind == "load":
             self._mount(*job.result)
         elif self.kind == "save":
+            from .report import sha256
             self.folder = job.result[0]
-            self._message("저장 완료   "+str(self.folder))
+            source = self.folder/"road.json"
+            self.saved_digest = sha256(source) if source.is_file() else None
+            self._message("저장 완료 · 공종별 토적표로 이어갈 수 있습니다." if self.saved_digest else
+                          "평면 저장 완료 · 토공량은 종횡단과 지형을 지정한 후 계산하세요.")
+        elif self.kind == "mass":
+            self._message("계획과 공종별 단면 대조 완료")
+            self._continue_mass(job.result)
         else:
             self._show(job.result)
         self._buttons()

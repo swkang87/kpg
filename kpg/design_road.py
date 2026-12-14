@@ -180,9 +180,13 @@ def _pairs(points):
     return [[p.offset_m, p.elevation_m] for p in points]
 
 
-def _observe(terrain, position, edges, base):
+def _observe(terrain, position, edges, base, *, survey_half=None):
     """사면 탐색 폭 밖이 결측이어도 고정 토공선에서 이어지는 지형은 사용한다."""
     outer = edges.bounds(base)
+    if survey_half is not None:
+        if max(edges.bounds(base, with_slopes=False)) > survey_half:
+            raise ValueError("조사 반폭이 토공선 본체 폭보다 좁습니다")
+        outer = tuple(min(v, survey_half) for v in outer)
     ground = terrain.section(position, *outer)
     if ground or not (edges.left.slope or edges.right.slope):
         return ground

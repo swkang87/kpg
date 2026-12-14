@@ -68,17 +68,24 @@ def from_road(data, path, tracked):
     line, interval = design_road._alignment(design_road._source(path.parent, spec, tracked)[0], spec)
     templates = {}
     width = 0.
+    planned = any("edges" in old for old in data["templates"].values() if isinstance(old, dict))
     for key, old in data["templates"].items():
-        design_road._fields(old, "left right pavement_m", "removal")
+        design_road._fields(old, "left right pavement_m", "removal edges")
         t = standard()
         t["pavement"] = dict(asphalt_m=0, base_m=old["pavement_m"], subbase_m=0)
         t["subgrade_m"] = 0
+        if planned:
+            del t["slopes"]
+            t["plan_edges"] = deepcopy(old.get("edges", {}))
+            t["pavement"] = dict(total_m=old["pavement_m"])
+            template, edges = design_road._template(old)
+            width = max(width, *edges.bounds(template.design(0)))
         for side in ("left", "right"):
             v = old[side]
             design_road._fields(v, "width_m slope_pct", "extension_m")
             t[side]["bands"] = [dict(kind="lane", width_m=v["width_m"], slope_pct=v["slope_pct"])]
             if v.get("extension_m"):
-                t[side]["bands"].append(dict(kind="extension", width_m=v["extension_m"], slope_pct=v["slope_pct"]))
+                t[side]["bands"].append(dict(kind="extension", width_m=v["extension_m"], slope_pct=0 if planned else v["slope_pct"]))
             width = max(width, v["width_m"]+v.get("extension_m", 0))
         templates[key] = t
     stations = []
@@ -89,6 +96,6 @@ def from_road(data, path, tracked):
             design_road._fields(r, "left_m right_m depth_m")
             item["removal"] = [dict(start_m=-r["left_m"], end_m=r["right_m"], depth_m=r["depth_m"])]
         stations.append(item)
-    return dict({k: data[k] for k in base}, schema_version=SCHEMA,
-                ground_state=data["terrain"].get("stage", "pre_demo"), survey_half_m=width+5,
+    return dict({k: deepcopy(data[k]) for k in base}, schema_version=SCHEMA,
+                ground_state=data["terrain"].get("stage", "pre_demo"), survey_half_m=width if planned else width+5,
                 templates=templates, stations=stations, policy=dict(area_digits=None, converted_digits=None))
