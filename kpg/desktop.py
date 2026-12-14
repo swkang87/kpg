@@ -537,7 +537,7 @@ class Window(QMainWindow):
         view.addAction("처리 로그", QKeySequence("Ctrl+L"), self.log_button.click)
         self.measure.add_menu(self.menuBar().addMenu("측량(&M)"))
         self.field_menu = self.menuBar().addMenu("현장 작업(&T)")
-        self.a_start_design = self.field_menu.addAction("단지·도로 설계 시작...", self._start_design)
+        self.a_start_design = self.field_menu.addAction("단지·도로 설계 시작 · 자동 종횡단 입력...", self._start_design)
         self.a_office = self.field_menu.addAction("Matic·RP 작업과 정밀도 비교...", self._office)
         self.field_menu.addSeparator()
         self.a_edit_cloud = self.field_menu.addAction("점군 편집 및 분류...", self._edit_cloud)

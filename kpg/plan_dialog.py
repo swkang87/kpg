@@ -181,7 +181,8 @@ class PlanDialog(QDialog):
 
     def _section_tab(self):
         body = self._page("종횡단")
-        self.section = QCheckBox("지형을 선택해 종횡단 계산")
+        self.section = QCheckBox("자동 종횡단 입력")
+        self.section.setToolTip("현재 선형과 진행 방향을 유지하고 선택한 지형에서 종횡단을 계산합니다.")
         self.terrain_spec = None
         self.terrain_info = label("현황 DXF 지형선", "muted")
         self.terrain_info.setWordWrap(True)
@@ -661,7 +662,7 @@ class PlanDialog(QDialog):
         from .design_editor import DesignEditor
         editor = DesignEditor(self)
         try:
-            editor.load(self.folder/"road.json")
+            editor.load(self.folder/"road.json", background=(self.folder/"base.dxf", self.base.digest))
             editor.exec()
         finally:
             if editor.job:

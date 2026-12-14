@@ -248,6 +248,7 @@ class StartDialog(QDialog):
 
     def set_mode(self):
         site = self.mode.currentIndex() == 0
+        self.run.setText("계산하고 편집하기" if site else "자동 종횡단 입력")
         self.site.setVisible(site)
         self.road.setVisible(not site)
         self.hint.setText("경계는 서로 겹치지 않는 볼록 다각형으로 지정하세요. 블록별 계획고·구배와 사면은 편집기에서 바꿀 수 있습니다."
@@ -349,6 +350,9 @@ class StartDialog(QDialog):
         elif self.action == "map":
             self.set_map(job.result)
         elif self.action == "terrain":
+            if not self.surface or self.surface.digest != job.result.digest:
+                self.stage.setCurrentIndex(0)
+                self.reason.clear()
             self.surface = job.result
             self.crs.setText(self.surface.crs)
             self.datum.setText(self.surface.datum)

@@ -56,7 +56,7 @@ def table(item, block):
 COLUMNS = ["구분", "본체", "좌 사면", "우 사면", "현재 합계", "편집 전", "증감"]
 
 
-def _draw(page, code, item, block, slope, revision, num, count):
+def _draw(page, code, item, block, slope, revision, num, count, data):
     row = item["row"]
     old = item["old"] and item["old"]["row"]
     page.box(0, 0, 1200, 144, _NAVY)
@@ -70,7 +70,7 @@ def _draw(page, code, item, block, slope, revision, num, count):
         lines.append(("편집 전 계획", old["design"], _BLUE, True))
         if old["ground"] != row["ground"]:
             lines.append(("편집 전 지반", old["ground"], _MUTE, True))
-    middle = (row["left_m"]+row["right_m"])/2
+    middle = data[-1]["offset_m"] if data[-1] else None
     page.chart(244, "횡거리 / 표고   (m)", lines, middle)
     for n, line in enumerate(geometry(row, slope)):
         page.text(60, 570+39*n, 1080, line, 20, _TEAL if not n else _MUTE, not n)
@@ -78,14 +78,17 @@ def _draw(page, code, item, block, slope, revision, num, count):
     span = f'{start["station_m"]:g} → {row["station_m"]:g} m' if start else "블록 시작"
     page.text(60, 684, 1080, "전폭 수량    /    "+span, 26, _NAVY, True)
     _grid(page, 727, [COLUMNS]+table(item, block), [180]+[150]*6)
-    page.text(60, 1082, 1080, "블록 본체·사면 증감   (㎥)", 24, _NAVY, True)
-    changes = [[name, *(fmt(delta(block, k+"_m3", p), True)
-                        for p in ("body", "left", "right", None))] for k, name in NAMES.items()]
-    _grid(page, 1128, [["공종", "본체", "좌 사면", "우 사면", "합계"]]+changes, [200]+[220]*4)
-    page.text(60, 1320, 1080, item["reason"] or "—  해당 없음, 미산정 또는 비교 범위가 다름", 20, _AMBER, True)
-    page.text(60, 1370, 1080, "구간 증감은 양 끝의 블록·측점·면·위치·방향과 거리가 같은 경우만 표시합니다.", 20, _MUTE)
-    page.text(60, 1415, 1080, "본체와 사면은 지반과 계획면 사이의 토공입니다. 옹벽 구조물과 기초는 별도입니다.", 20, _MUTE)
-    page.text(60, 1460, 1080, "횡단의 가로·세로 배율은 서로 다릅니다. 길이는 도면에서 재지 마세요.", 20, _MUTE)
+    from PySide6.QtCore import QRectF
+    from .site_locator import caption, draw
+    draw(page.p, QRectF(60, 1068, 1080, 202), row, data)
+    page.text(60, 1296, 1080, caption(data[-1]), 20, _TEAL, True)
+    for i, (key, name) in enumerate(NAMES.items()):
+        changes = "     ".join(label+" "+fmt(delta(block, key+"_m3", part), True)
+                               for label, part in (("본체", "body"), ("좌 사면", "left"), ("우 사면", "right")))
+        page.text(60, 1334+38*i, 1080, f"블록 {name} 증감 (㎥)     {changes}", 20, _NAVY)
+    page.text(60, 1415, 1080, item["reason"] or "—  해당 없음, 미산정 또는 비교 범위가 다름", 20, _AMBER, True)
+    page.text(60, 1454, 1080, "본체와 사면은 지반과 계획면 사이의 토공입니다. 옹벽 구조물과 기초는 별도입니다.", 20, _MUTE)
+    page.text(60, 1493, 1080, "종횡단의 가로·세로 배율은 서로 다릅니다. 길이는 도면에서 재지 마세요.", 20, _MUTE)
     page.box(60, 1528, 1080, 2, "#b6cdd4")
     page.text(60, 1575, 1080, "저장판   "+revision, 20, _NAVY, True)
     page.text(60, 1620, 1080, "ledger.xlsx    /    단면별 본체와 사면    /    "+code, 19, _MUTE)
@@ -111,6 +114,8 @@ def publish(parent, editor, review, selected):
             raise ValueError("이전 양식입니다. 새 판을 저장한 뒤 검토서를 묶어 주세요.")
     finally:
         book.close()
+    from .site_profile import Profiles
+    profiles = Profiles(doc, state.project)
     slopes = {b["id"]: b.get("slope") for b in state.project["blocks"]}
     rows = review["rows"]
     indices = sorted(set(selected), key=lambda i: (rows[i]["row"]["block_id"],
@@ -121,7 +126,7 @@ def publish(parent, editor, review, selected):
         name = item["row"]["block_id"]
         code = f"S{i+1:04}"
         pages.append((code, (code, item, review["blocks"][name], slopes[name],
-                             report["revision"], num, len(indices))))
+                             report["revision"], num, len(indices), profiles.at(item["row"]))))
 
     def build(folder):
         render_pages(folder, "KPG 단지 횡단 대조", pages, _draw)

@@ -120,6 +120,10 @@ def test_site_review_relocate_select_and_print(app, tmp_path):
     dlg = SiteReviewDialog(view)
     dlg.show()
     app.processEvents()
+    dlg.tabs.setCurrentIndex(1)
+    assert not dlg.locator.grab().isNull() and dlg.hit["cut_height_m"] == pytest.approx(.894)
+    dlg.junction.click()
+    assert dlg.tabs.currentIndex() == 0
     assert dlg.chart.plot.reading.offset == -12
     assert "+0.100" in dlg.chart.diff.text()
     dlg.chart.role.setCurrentIndex(dlg.chart.role.count()-1)
@@ -129,6 +133,7 @@ def test_site_review_relocate_select_and_print(app, tmp_path):
     assert dlg.selected() == list(range(8))
     dlg.list.setCurrentItem(dlg.entries[9])
     assert dlg.rows[dlg.index]["row"]["block_id"] == "B2"
+    assert dlg.hit["offset_m"] == 11.5 and dlg.hit["cut_height_m"] == pytest.approx(-1.178)
     assert dlg.grid.item(5, 6).text() == "+0.000"
     dlg.accept()
     assert view.selected_key == ("B2", 20, "single")

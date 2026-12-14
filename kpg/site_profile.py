@@ -7,7 +7,7 @@ from .report import write_csv
 from .terrain_link import describe, notice
 
 
-def profile(axis, block, terrain):
+def alignment(axis, block):
     """기선 누가거리로 표시한다. 볼록 블록 본체의 좌우 경계 사이만 자른다."""
     x, y = axis["start"]
     u, v = axis["end"][0]-x, axis["end"][1]-y
@@ -21,6 +21,11 @@ def profile(axis, block, terrain):
     if trace.is_empty or trace.geom_type != "LineString" or not trace.length:
         raise ValueError("블록 종단과 경계 교점을 확인하세요.")
     low, high = sorted((e-x)*u+(n-y)*v for e, n in (trace.coords[0], trace.coords[-1]))
+    return offset, low, high, a, b, u, v
+
+
+def profile(axis, block, terrain):
+    offset, low, high, a, b, u, v = alignment(axis, block)
     mid = (low+high)/2
     p = Position(mid, a+u*mid, b+v*mid, -v, u, u, v)
     original = terrain.section(p, mid-low, high-mid)
@@ -35,6 +40,51 @@ def profile(axis, block, terrain):
     if not original:
         return [row(low, None), row(high, None)]
     return [row(mid+pt.offset_m, pt.elevation_m) for pt in original]
+
+
+def crossing(rows, station):
+    """도심 종단의 범위 안에서만 교점을 구한다. 결측 표고는 그대로 남긴다."""
+    from itertools import pairwise
+
+    for a, b in pairwise(rows):
+        lo, hi = a["station_m"], b["station_m"]
+        if lo-1e-9 <= station <= hi+1e-9 and hi > lo:
+            t = max(0., min(1., (station-lo)/(hi-lo)))
+            result = dict(a, station_m=station)
+            for key in ("e_m", "n_m", "ground_m", "design_m", "cut_height_m"):
+                result[key] = (None if a[key] is None or b[key] is None else
+                               a[key]+t*(b[key]-a[key]))
+            return result
+    return None
+
+
+class Profiles:
+    """같은 기선·같은 횡거리인 판만 겹친다. 블록별 종단은 한 번만 자른다."""
+
+    def __init__(self, doc, project):
+        self.doc = doc
+        self.axis = project["axis"]
+        self.blocks = {b["id"]: b for b in project["blocks"]}
+        self.old = {b["id"]: b for b in doc.initial.project["blocks"]}
+        self.cache = {}
+
+    def at(self, row):
+        name = row["block_id"]
+        block = self.blocks[name]
+        if name not in self.cache:
+            new = profile(self.axis, block, self.doc.terrain)
+            old = []
+            axis = self.doc.initial.project["axis"]
+            if (name in self.old and all(axis[k] == self.axis[k] for k in ("start", "end"))
+                    and abs(alignment(axis, self.old[name])[0]-new[0]["offset_m"]) <= 1e-9):
+                old = profile(axis, self.old[name], self.doc.terrain)
+                lo = max(old[0]["station_m"], new[0]["station_m"])
+                hi = min(old[-1]["station_m"], new[-1]["station_m"])
+                old = ([crossing(old, lo), *(p for p in old if lo < p["station_m"] < hi),
+                        crossing(old, hi)] if hi > lo else [])
+            self.cache[name] = new, old
+        new, old = self.cache[name]
+        return block, new, old, crossing(new, row["station_m"])
 
 
 def picture(rows, warning=""):

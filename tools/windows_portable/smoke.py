@@ -497,6 +497,11 @@ def site_parts_smoke():
     editor = DesignEditor()
     editor._mount(restored[0], (moved, restored))
     view = SiteReviewDialog(editor)
+    view.tabs.setCurrentIndex(1)
+    view.locator.grab()
+    if not view.hit or abs(view.hit["offset_m"]+12) > 1e-8 or abs(view.hit["cut_height_m"]-.894) > 1e-8:
+        raise RuntimeError("도심 종단과 횡단 교점 불일치")
+    view.junction.click()
     view.pick("변경분")
     if (editor.selected_key != ("B1", 20, "single") or view.selected() != list(range(8))
             or abs(editor.record["cut_m3"]-581.4274257097) > 1e-6):
@@ -513,6 +518,39 @@ def site_parts_smoke():
     view.accept()
     editor.close()
     print("KPG site review OK / 16 sections / 8 changes / B1 20 m / -66 m3")
+
+
+def ground_smoke():
+    from shutil import copytree
+    from kpg.design_editor import DesignEditor
+    from kpg.design_history import open_folder
+    from kpg.ground_example import example
+    from kpg.ground_review import independent, reference
+    from kpg.ground_review_dialog import GroundDialog
+    from kpg.report import sha256
+    from kpg.site_review_dialog import remember
+
+    root = Path.cwd()/"지반선 대조"
+    doc = example(root)
+    folder, _ = doc.save(doc.initial, root)
+    remember(sha256(folder/"history.json"), doc.baseline["sections"][3])
+    moved = copytree(folder, root/"옮긴 판")
+    restored = open_folder(moved)
+    editor = DesignEditor()
+    editor._mount(restored[0], (moved, restored))
+    view = GroundDialog(editor)
+    view.ref = reference(editor.doc, editor.state, editor.doc.files["alignment"], "지형선", 3.)
+    view.points, _ = independent(root/"검산.csv", editor.doc.terrain.mesh)
+    view.move(0)
+    data = view.chart.data
+    if (view.index != 3 or view.grab().isNull() or len(data["samples"]) != 4
+            or "보간 칸 영향" not in {k for a, b, k in data["tin"]}
+            or abs(data["samples"][-1]["dxf_error_m"]-.24) > 1e-6
+            or abs(data["samples"][-1]["tin_error_m"]) > 1e-6):
+        raise RuntimeError("한글 경로에서 지반선·측구 대조 실패")
+    view.accept()
+    editor.close()
+    print("KPG ground review OK / 30 m / 0.24 m")
 
 
 def office_smoke():
@@ -554,6 +592,7 @@ def smoke():
     mass_smoke()
     plan_mass_smoke()
     site_parts_smoke()
+    ground_smoke()
     office_smoke()
     window.close()
     app.processEvents()

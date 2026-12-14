@@ -129,7 +129,7 @@ class _Page:
             self.line((u, top+62), (u, top+245), _RULE)
             self.text(42, v, 111, f"{y:.3f}", 17, _MUTE, right=True)
             self.text(u-42, top+270, 115, f"{x:.2f}", 17, _MUTE)
-        if x0 <= selected <= max(xx):
+        if selected is not None and x0 <= selected <= max(xx):
             u, _ = xy(selected, y0)
             self.line((u, top+48), (u, top+247), _AMBER, 2, True)
         for _, points, color, dash in reversed(legend):

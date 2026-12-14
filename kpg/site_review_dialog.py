@@ -16,15 +16,21 @@ from .site_review_book import section
 from .site_review_page import COLUMNS, fmt, geometry, location, publish, table
 
 
+def _selection(row):
+    if "block_id" in row:
+        return identity(row)
+    return (None, row["station_m"], row["face"], row["e_m"], row["n_m"], row["right_e"], row["right_n"])
+
+
 def remember(digest, row):
     if digest:
-        QSettings("KPG", "site").setValue("selection/"+digest, fingerprint(list(identity(row))))
+        QSettings("KPG", "site").setValue("selection/"+digest, fingerprint(list(_selection(row))))
 
 
 def recalled(digest, rows):
     value = QSettings("KPG", "site").value("selection/"+digest) if digest else None
     if value:
-        return next((identity(r)[:3] for r in rows if fingerprint(list(identity(r))) == value), None)
+        return next((_selection(r)[:3] for r in rows if fingerprint(list(_selection(r))) == value), None)
 
 
 def _traces(item, neighbours):
@@ -140,14 +146,24 @@ class SiteReviewDialog(QDialog):
         self.chart.role.currentIndexChanged.connect(self._legend)
         self.chart.original.setText("점선")
         self.chart.edited.setText("실선")
-        main.addWidget(self.chart, 1)
+        from .site_locator import Locator
+        from .site_profile import Profiles
+        from PySide6.QtWidgets import QTabWidget
+        self.profiles = Profiles(editor.doc, editor.state.project)
+        self.tabs = QTabWidget()
+        self.locator = Locator()
+        self.tabs.addTab(self.chart, "횡단")
+        self.tabs.addTab(self.locator, "위치도 · 종단")
+        main.addWidget(self.tabs, 1)
         edges = QHBoxLayout()
         main.addLayout(edges)
         edges.addWidget(label("횡거리 / 표고  (m)", "muted"))
         edges.addStretch()
+        self.junction = button("종단 교점", "", lambda: self._inspect())
+        edges.addWidget(self.junction)
         self.probes = []
         for i, text in enumerate(("좌 교점", "좌 본체", "중앙", "우 본체", "우 교점")):
-            key = button(text, "", lambda _, n=i: self.chart.inspect(self.offsets[n]))
+            key = button(text, "", lambda _, n=i: self._inspect(n))
             self.probes.append(key)
             edges.addWidget(key)
         self.geometry, self.status = label(), label("", "muted")
@@ -219,6 +235,10 @@ class SiteReviewDialog(QDialog):
         self.chart.original.setText(a+" · 점선")
         self.chart.edited.setText(b+" · 실선")
 
+    def _inspect(self, index=None):
+        self.tabs.setCurrentIndex(0)
+        self.chart.inspect(self.hit["offset_m"] if index is None else self.offsets[index])
+
     def _select(self, node):
         if not node:
             return
@@ -233,16 +253,23 @@ class SiteReviewDialog(QDialog):
         self.position.setToolTip(self.position.text())
         traces = _traces(item, self.by_station.get((row["station_m"], *identity(row)[3:]), []))
         self.chart.load_lines(section(row), traces, row["issue"] or "경계 꼭짓점 · 본체 폭 0 m")
+        from .site_locator import caption
+        self.locator.row = row
+        self.locator.data = self.profiles.at(row)
+        self.locator.update()
+        self.hit = self.locator.data[-1]
+        self.junction.setEnabled(bool(traces and self.hit))
+        self.junction.setToolTip(caption(self.hit))
         self._legend()
         lft, rgt = row["left_m"], row["right_m"]
         self.offsets = row["design"][0][0], lft, (lft+rgt)/2, rgt, row["design"][-1][0]
         if traces:
-            self.chart.inspect(self.offsets[2])
+            self.chart.inspect(self.hit["offset_m"] if self.hit else self.offsets[2])
         for i, probe in enumerate(self.probes):
             probe.setEnabled(bool(traces and (i in (1, 2, 3) or self.slopes[name])))
         edge, finish = geometry(row, self.slopes[name])
         self.geometry.setText(edge)
-        self.status.setText(finish+("   ·   "+item["reason"] if item["reason"] and not row["issue"] else ""))
+        self.status.setText(caption(self.hit)+"   ·   "+finish+("   ·   "+item["reason"] if item["reason"] and not row["issue"] else ""))
         for i, values in enumerate(table(item, block)):
             for j, value in enumerate(values):
                 cell = QTableWidgetItem(value)

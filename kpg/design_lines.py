@@ -134,7 +134,7 @@ class LineTerrain:
         self._xyz = _read(Path(path), layer)
         self._tree = shapely.STRtree(shapely.linestrings(self._xyz[:, :, :2]))
 
-    def section(self, position: Position, left_m: float, right_m: float) -> tuple[Point, ...]:
+    def _hits(self, position, left_m, right_m):
         """좌우 폭은 양수, 반환 횡거리는 우측이 양수다. 전폭을 덮지 못하면 빈 튜플이다."""
         left, right = -_positive(left_m, "좌측 폭"), _positive(right_m, "우측 폭")
         p = position
@@ -158,4 +158,19 @@ class LineTerrain:
         bounds = shapely.box(min(es)-tol, min(ns)-tol, max(es)+tol, max(ns)+tol)
         segments = self._xyz[self._tree.query(bounds)]
         hits, overlaps = _intersections(segments, p, left, right, self.max_gap_m, tol)
-        return _profile(hits, overlaps, left, right, self.max_gap_m, p.station_m, tol)
+        return hits, overlaps, left, right, self.max_gap_m, p.station_m, tol
+
+    def section(self, position: Position, left_m: float, right_m: float) -> tuple[Point, ...]:
+        return _profile(*self._hits(position, left_m, right_m))
+
+    def segments(self, position, left_m, right_m):
+        """검토용 유효 구간만 반환한다. 수량 계산의 전폭 조건은 그대로 둔다."""
+        hits, overlaps, lo, hi, gap, station, tol = self._hits(position, left_m, right_m)
+        _profile(hits, overlaps, lo, hi, gap, station, tol)
+        points = []
+        for x, z in hits:
+            if not points or x-points[-1][0] > tol:
+                points.append((x, z))
+        for (a, z), (b, h) in pairwise(points):
+            if b-a <= gap+tol and max(a, lo) < min(b, hi):
+                yield tuple((x, z+(h-z)*(x-a)/(b-a)) for x in (max(a, lo), min(b, hi)))

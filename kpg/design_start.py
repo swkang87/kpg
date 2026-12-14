@@ -38,7 +38,7 @@ def read_surface(source, *, expected=None):
         points = list(_csv(path, MAX_NODES, None).values())
     elif suffix == ".kpgtin":
         from .terrain_link import read
-        _, mesh, _ = read(path)
+        _, mesh, info = read(path)
         crs, datum = mesh.link["crs"], mesh.link["datum"]
         points = mesh.xyz
     elif suffix == ".dxf":
@@ -53,6 +53,10 @@ def read_surface(source, *, expected=None):
         raise ValueError("표고점 CSV, 설계 삼각망 또는 지형선 DXF를 선택하세요.")
     summary = (f"지형 {len(points):,}점    /    표고 {min(p[2] for p in points):,.3f} ~ "
                f"{max(p[2] for p in points):,.3f} m")
+    if suffix == ".kpgtin":
+        pct = info.get("observed_pct")
+        status = f"관측 {pct:.3f}%" if pct is not None else "관측률 미확인"
+        summary = f'{info.get("source", "제약 삼각망")} · {status}\n'+summary
     return Surface(path, digest, [tuple(p) for p in points[::(len(points)+1999)//2000]],
                    crs, datum, summary=summary)
 

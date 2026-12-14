@@ -6,7 +6,7 @@ from time import perf_counter
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QTimer, Qt, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QDialog, QFileDialog, QHeaderView, QHBoxLayout,
-                               QInputDialog, QLineEdit, QMessageBox, QPushButton, QSplitter, QTableView, QVBoxLayout, QWidget)
+                               QInputDialog, QLineEdit, QMessageBox, QPushButton, QSplitter, QVBoxLayout, QWidget)
 
 from .design_backup import Backups
 from .design_document import Document, State, rows_of
@@ -146,11 +146,15 @@ class DesignEditor(QDialog):
         caption.addWidget(self.profile_button)
         self.section_button = button("단면 편집", "pencil-outline", self.edit_section,
                                      tooltip="선택한 측점의 한 단면만 편집합니다.")
+        self.ground_button = button("지반선 확인", "chart-line", self.review_ground)
+        caption.addWidget(self.ground_button)
         caption.addWidget(self.section_button)
         caption.addWidget(self.prev)
         caption.addWidget(self.next)
         body.addLayout(caption)
-        self.table = QTableView()
+        from .road_navigation import StationTable
+        self.table = StationTable()
+        self.table.enter.connect(self._open_section)
         self.model = Quantities(self.table)
         self.table.setModel(self.model)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
@@ -244,6 +248,10 @@ class DesignEditor(QDialog):
         self.section_button.setVisible(bool(self.doc and not self.doc.site))
         self.section_button.setEnabled(bool(ready and not self.job and self.model.rows))
         self.warning_button.setEnabled(ready and not self.job)
+        self.ground_button.setVisible(bool(available and not self.doc.site and
+                                           getattr(self.doc.terrain, "mesh", None)))
+        self.ground_button.setEnabled(bool(ready and self.model.rows and not self.job
+                                           and not self.timer.isActive() and not self.invalid))
         self.ledger_button.setEnabled(bool(ready and not self.job and self.saved_report
                                            and self.saved_report["ledger"]["path"]
                                            and not self._unsaved()))
@@ -268,6 +276,23 @@ class DesignEditor(QDialog):
 
     def _unsaved(self):
         return self.invalid or self.state != self.saved or self.limits != self.saved_limits or bool(self.note.text().strip())
+
+    def _open_section(self):
+        if not self.doc or self.timer.isActive() or self.job or self.invalid:
+            return
+        if self.doc.site:
+            self.compare_site()
+        else:
+            self.edit_section()
+
+    def review_ground(self):
+        from .ground_review_dialog import GroundDialog
+        self._commit_focus()
+        if self.ground_button.isEnabled():
+            dialog = GroundDialog(self)
+            dialog.exec()
+            self.select(dialog.index)
+            dialog.deleteLater()
 
     def edit_section(self):
         from .design_edit_dialogs import SectionDialog
@@ -438,7 +463,7 @@ class DesignEditor(QDialog):
         self._actions()
         self.job.start()
 
-    def load(self, path):
+    def load(self, path, *, background=None):
         if self.job or not self._discard():
             return
         self.timer.stop()
@@ -449,7 +474,16 @@ class DesignEditor(QDialog):
             from .design_history import restore_history
             self._start("history", lambda job: (path.absolute().parent, restore_history(path)))
         else:
-            self._start("open", lambda job: Document(path))
+            def load_document(job):
+                document = Document(path)
+                if background:
+                    source, digest = background
+                    if sha256(source) != digest:
+                        raise ValueError("현황도 사본이 달라졌습니다. 계획을 다시 확인하세요.")
+                    document.background = source
+                    document.tracked[source] = digest
+                return document
+            self._start("open", load_document)
 
     def _mount(self, document, restored=None):
         self.quick_start = self.quick_output = None
@@ -500,9 +534,9 @@ class DesignEditor(QDialog):
         form.edited.connect(self._edited)
         views.stationSelected.connect(self.select)
         self.selected_key = None
-        if restored and document.site:
+        if restored:
             from .site_review_dialog import recalled
-            self.selected_key = recalled(self.saved_digest, record["rows"])
+            self.selected_key = recalled(self.saved_digest, rows_of(record))
         self._display(record, follow=True)
         if restored:
             self._message(f"저장한 판 {self.saved_report['revision']} 복원 완료. 원본과 현재 수량을 다시 계산했습니다.",
@@ -683,7 +717,7 @@ class DesignEditor(QDialog):
                 self.saved_report = report
                 self._capture_history()
                 self.note.clear()
-                if self.doc.site and self.index >= 0:
+                if self.index >= 0:
                     from .site_review_dialog import remember
                     remember(self.saved_digest, self.model.rows[self.index])
                 result = report["ledger"]
@@ -764,7 +798,7 @@ class DesignEditor(QDialog):
         self.index = index
         self.selected_key = row.get("block_id"), row["station_m"], row["face"]
         self.views.select(index)
-        if self.doc.site and self.saved_folder and not self._unsaved():
+        if self.saved_folder and not self._unsaved():
             from .site_review_dialog import remember
             remember(self.saved_digest, row)
         if not self.doc.site:

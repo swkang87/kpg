@@ -123,6 +123,11 @@ class Terrain:
         return points
 
     def _cut(self, e, n, u, v, left, right):
+        chords, tol = self.chords(e, n, u, v, left, right)
+        return _profile((pair for _, pair in chords if pair), left, right, tol)
+
+    def chords(self, e, n, u, v, left, right):
+        """검토용으로 유효면의 순번도 돌려준다. 표고와 교점 계산은 동일하다."""
         # 세계 좌표에서 측점 원점으로 평행이동한 후 회전한다. 좌표와 폭의
         # 표현 정밀도를 기준으로 계산 오차만 허용하고 지형 허용오차는 쓰지 않는다.
         tol = 4 * max(map(ulp, (e, n, left, right)))
@@ -135,9 +140,10 @@ class Terrain:
         low = np.minimum(xy[:-1], xy[1:]) - tol
         high = np.maximum(xy[:-1], xy[1:]) + tol
         bounds = shapely.box(*low.T, *high.T)
-        faces = self._triangles[np.unique(self._tree.query(bounds)[1])]
+        indices = np.unique(self._tree.query(bounds)[1])
+        faces = self._triangles[indices]
         if len(faces) == 0:
-            return ()
+            return (), tol
 
         # 같은 절점의 투영값은 인접한 모든 삼각형에서 재사용한다.
         nodes, inverse = np.unique(faces, return_inverse=True)
@@ -148,6 +154,5 @@ class Terrain:
         distance[np.abs(distance) <= tol] = 0.
         triangles = np.column_stack((offset, distance, z))[inverse.reshape(-1, 3)]
         d = triangles[:, :, 1]
-        crossing = triangles[(d.min(axis=1) <= 0) & (d.max(axis=1) >= 0)]
-        chords = (_chord(face) for face in crossing.tolist())
-        return _profile((pair for pair in chords if pair), left, right, tol)
+        crossing = (d.min(axis=1) <= 0) & (d.max(axis=1) >= 0)
+        return ((i, _chord(face)) for i, face in zip(indices[crossing], triangles[crossing].tolist())), tol

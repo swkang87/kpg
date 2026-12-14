@@ -588,7 +588,14 @@ class SiteViews(QWidget):
             p.setPen(QPen(QColor("#ffdc85"), 2.4))
             p.drawLine(a, end)
             p.setBrush(QColor("#ffdc85"))
-            p.drawEllipse((a+end)*.5, 3.5, 3.5)
+            from .site_profile import alignment
+            block = next(b for b in blocks if b["id"] == current)
+            _, lo, hi, e, n, u, v = alignment(axis, block)
+            p.setPen(QPen(QColor("#55d8ca"), 1.8, Qt.PenStyle.DashLine))
+            p.drawLine(pixel(e+lo*u, n+lo*v), pixel(e+hi*u, n+hi*v))
+            s = row["station_m"]
+            if lo-1e-9 <= s <= hi+1e-9:
+                p.drawEllipse(pixel(e+s*u, n+s*v), 4., 4.)
         for name, i, pos, _, _ in self._vertices:
             if self._drag and self._drag[:2] == (name, i):
                 pos = pos + self._drag[-1]
