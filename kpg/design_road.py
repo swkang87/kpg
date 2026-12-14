@@ -415,6 +415,9 @@ def run(project_path, output):
     raw = path.read_bytes()
     inputs = {path: _digest(raw)}
     data = parse_json(raw.decode("utf-8-sig"))
+    if isinstance(data, dict) and data.get("schema_version") == "KPG-road-mass/1":
+        from .road_mass import run as run_mass
+        return run_mass(path, data, output, inputs)
     project = _validate(data)
     line, interval, terrain, boundary, reference, hashes = _read_sources(path, data, inputs)
     items = build_items(data.get("work_items", {}))
@@ -470,6 +473,16 @@ def run(project_path, output):
 def command(args):
     folder, record = run(args.project, args.output)
     print(f"도로 단면 {len(record['sections'])}개 / 종단표, DXF와 검토 그림  {folder}")
+    if record["format"] == "KPG-road-mass-result/1":
+        t, = record["summaries"]
+        print(record["review_notice"])
+        print(f"공종별 시산  절토 {t['cut_m3']:.6f} m3 / 성토 {t['fill_m3']:.6f} m3")
+        print(f"순토량(환산계수 미적용) {t['net_m3']:.6f} m3 / 철거 별도 {t['waste_m3']:.6f} m3")
+        print(f"공종별 토적표  {folder / 'earthwork.xlsx'}")
+        if record["issues"]:
+            print(f"검토 사항 {len(record['issues'])}건. 확정 보류")
+            return 3
+        return 0
     print(record["terrain_review"].get("status", "DXF 지형선"))
     if record.get("review_notice"):
         print(record["review_notice"])

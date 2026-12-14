@@ -17,6 +17,13 @@ _LINES = {
     "surface": ("계획 포장", "횡단_포장", 1, "#BB3448"),
     "design": ("토공선", "횡단_토공", 5, "#205DB3"),
 }
+_EXTRA = {
+    "formation": ("노상 상단", "횡단_노상상단", 4, "#0F8292"),
+    "bottom": ("노상 하단", "횡단_노상하단", 6, "#75489A"),
+    "ripping": ("리핑암", "횡단_리핑암", 34, "#A35C1B"),
+    "blasting": ("발파암", "횡단_발파암", 8, "#647585"),
+    "step_path": ("층따기", "횡단_층따기", 200, "#B53282"),
+}
 _INK, _MUTED, _GRID = "#12334A", "#516A7A", "#D8E2E9"
 
 
@@ -43,6 +50,8 @@ def _missing(row):
 
 def _label(row):
     text = f'{row["station_label"]} {_FACE[row["face"]]}'.strip()
+    if row.get("warnings"):
+        return text + "  (검토 필요)"
     return text + "  (지반 보완)" if row.get("feature_ids") else text
 
 
@@ -63,8 +72,17 @@ def _bounds(points):
     return min(xs), min(ys), max(xs), max(ys)
 
 
+def _paths(row):
+    for k in _LINES:
+        yield k, row[k]
+    for k in ("formation", "bottom", "step_path"):
+        if row.get(k) and row[k] != row["design"]:
+            yield k, row[k]
+    yield from zip(("ripping", "blasting"), row.get("rock_lines", ()))
+
+
 def _cross_bounds(row):
-    return _bounds(p for key in _LINES for p in row[key])
+    return _bounds(p for _, path in _paths(row) for p in path)
 
 
 def _drawing(sections, warning=""):
@@ -72,7 +90,8 @@ def _drawing(sections, warning=""):
     doc.styles.add("KPG_KR", font="malgun.ttf")
     for layer, color in (("종단_계획", 1), ("종단_지반", 3), ("기준선", 8), ("주기", 7), ("미산정", 30)):
         doc.layers.add(layer, color=color)
-    for _, layer, color, _ in _LINES.values():
+    styles = _LINES | _EXTRA if "raw_m2" in sections[0] else _LINES
+    for _, layer, color, _ in styles.values():
         doc.layers.add(layer, color=color, lineweight=30)
     model = doc.modelspace()
 
@@ -139,8 +158,8 @@ def _drawing(sections, warning=""):
         note(left, ceiling-8*t, _quantities(s), t, "미산정" if _missing(s) else "주기", limit=2*half)
         note(left, baseline-3*t, f"기준고 {datum:.3f} m    |    횡거리 우측 (+)    |    높이 배율 1", t)
         note(center, baseline-1.4*t, "0", t*.8)
-        for key, (_, layer, _, _) in _LINES.items():
-            line(layer, [(center+x, baseline+z-datum) for x, z in s[key]])
+        for key, path in _paths(s):
+            line(styles[key][1], [(center+x, baseline+z-datum) for x, z in path])
     width = max(step*columns, x1-x0+12*h, 60*h)
     ymin, ymax = baseline-6*t, high+10*h
     doc.set_modelspace_vport(height=max(ymax-ymin, width*.8)*1.1, center=(x0+width/2, (ymin+ymax)/2))
@@ -150,7 +169,7 @@ def _drawing(sections, warning=""):
 def _samples(sections):
     # 장애 구간과 전후 경계를 우선하고 남은 자리는 멀리 떨어진 단면으로 채운다.
     selected = set()
-    missing = next((i for i, s in enumerate(sections) if _missing(s)), None)
+    missing = next((i for i, s in enumerate(sections) if _missing(s) or s.get("warnings")), None)
     if missing is not None:
         selected.add(missing)
     for i, s in enumerate(sections[:-1]):
@@ -212,7 +231,7 @@ def _preview(sections):
             x = point((0, 0))[0]
             d.line((x, y, x, y+span), "#8AA3B0", 2)
         for key, path in paths:
-            color = _LINES[key][-1]
+            color = (_LINES if key in _LINES else _EXTRA)[key][-1]
             coords = [point(p) for p in path]
             if len(coords) >= 2:
                 d.line(coords, color, 5 if key != "stripped" else 3, joint="curve")
@@ -225,7 +244,10 @@ def _preview(sections):
     label(48, 46, "KPG    /    도로 설계    ·    검토용", 28, "#A3DFDB")
     label(48, 103, "종단과 횡단", 48, "white", bold=True)
     missing = sum(_missing(s) for s in sections)
-    label(1150, 103, f"전체 {len(sections):,}단면    /    미산정 {missing:,}단면", 31, "white", "rm", 650)
+    state = f"미산정 {missing:,}단면"
+    if "raw_m2" in sections[0]:
+        state = f"시산 · 확인 {sum(bool(r['warnings']) for r in sections)}단면"
+    label(1150, 103, f"전체 {len(sections):,}단면    /    {state}", 31, "white", "rm", 650)
     for x, (text, _, _, color) in zip((53, 323, 643, 925), _LINES.values()):
         d.line((x, 202, x+48, 202), color, 6)
         label(x+64, 202, text, 28)
@@ -243,9 +265,15 @@ def _preview(sections):
         label(64, y+44, _label(row), 33, bold=True, width=530)
         label(1135, y+44, _quantities(row), 27, "#A33F19" if _missing(row) else _INK, "rm", 505)
         label(64, y+94, f'누가 {row["station_m"]:.3f} m    /    {_levels(row)}', 26, _MUTED, width=794)
-        paths = [(k, row[k]) for k in _LINES if k != "stripped" or row[k] != row["ground"]]
+        paths = [(k, p) for k, p in _paths(row) if k != "stripped" or p != row["ground"]]
         scale = chart(y+151, 158, _cross_bounds(row), paths)
         label(1135, y+94, f"높이 배율 {scale:.3g}배", 25, _MUTED, "rm", 248)
+    if "raw_m2" in sections[0]:
+        for j, (text, _, _, color) in enumerate(_EXTRA.values()):
+            x = 53 + j*228
+            d.line((x, height-48, x+42, height-48), color, 5)
+            label(x+54, height-48, text, 24)
+        return image
     label(48, height-48, "종단은 단면 중심을 직선으로 연결합니다. 지반 결측 구간은 비워 두었습니다.", 25, _MUTED)
     return image
 

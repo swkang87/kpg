@@ -153,6 +153,30 @@ def road_smoke():
     print("59차 한글 경로 도로판 복원, 직후 단면 수정, 도서·검산과 한 장 비교표 확인", flush=True)
 
 
+def mass_smoke():
+    from kpg.design_road import run
+    from kpg.road_mass_dialog import MassDialog
+    from kpg.road_mass_example import example
+
+    root = Path.cwd() / "공종별 도로 계산"
+    path = example(root)
+    folder, result = run(path, root)
+    view = MassDialog(None, path, root, result)
+    view.section.setCurrentIndex(5)
+    view.manual["subgrade"][2].setText("0")
+    view.note.setText("직후 노상 수동 검산")
+    view.save()
+    saved, adjusted = run(view.saved, root)
+    _, again = run(saved / "input" / "project.json", root)
+    if (not result["quantity_complete"] or not (folder / "earthwork.xlsx").is_file()
+            or not (saved / "road.dxf").is_file() or not (saved / "fieldbook.csv").is_file()
+            or adjusted["sections"] != again["sections"] or result["sections"][4] != again["sections"][4]
+            or abs(result["summaries"][0]["cut_m3"] - 1250.1) > 1e-6
+            or abs(result["summaries"][0]["fill_m3"] - again["summaries"][0]["fill_m3"] - 8.3) > 1e-6):
+        raise RuntimeError("공종별 사본과 수동 보정값 확인 실패")
+    print("63차 한글 경로 공종별 토적표, 직후 수동 0과 재계산 확인", flush=True)
+
+
 def office_smoke():
     from kpg.office_kit import run
     root = Path("사무실 시험")
@@ -189,6 +213,7 @@ def smoke():
         raise RuntimeError("KPG 데스크톱 표시 실패")
     start_smoke(app, window)
     road_smoke()
+    mass_smoke()
     office_smoke()
     window.close()
     app.processEvents()

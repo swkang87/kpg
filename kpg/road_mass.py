@@ -1,0 +1,255 @@
+"""도로 종횡단 및 토공량의 공종별 계산. GUI와 design-road가 같은 계산을 호출한다."""
+from dataclasses import asdict
+from itertools import pairwise
+from math import ceil
+from types import SimpleNamespace
+import shutil
+
+import numpy as np
+import shapely
+
+from designcore.alignment import build_road_alignment
+from designcore.geometry import number
+from designcore.road import build_profile
+from designcore.road_materials import calculate_section
+from designcore.road_mass import ledger
+from designcore.road_slopes import fields, height, positive
+from . import __version__, design_road, terrain_link
+from .design_task import _publish, _save, _verify_inputs
+from .design_terrain import Terrain
+from .report import write_csv
+
+SCHEMA = "KPG-road-mass/1"
+
+
+def _mesh(path):
+    """기존 삼각망 정점과 면의 연결을 보존한다. 점만 읽어 빈 곳을 메우지 않는다."""
+    data = design_road.parse_json(path.read_text(encoding="utf-8-sig"))
+    fields(data, "xyz triangles")
+    xyz, triangles = np.asarray(data["xyz"]), np.asarray(data["triangles"])
+    if (xyz.ndim != 2 or xyz.shape[1] != 3 or not 3 <= len(xyz) <= 50000
+            or xyz.dtype.kind not in "iuf" or not np.isfinite(xyz).all()
+            or triangles.ndim != 2 or triangles.shape[1] != 3 or not 1 <= len(triangles) <= 100000
+            or triangles.dtype.kind not in "iu" or triangles.min() < 0 or triangles.max() >= len(xyz)):
+        raise ValueError("삼각망 절점·면 형식 또는 정점 번호 확인")
+    xy = xyz[:, :2].astype(float)
+    faces = shapely.polygons(xy[triangles])
+    if len(np.unique(xy, axis=0)) < len(xy) or not shapely.is_valid(faces).all():
+        raise ValueError("중복 절점 또는 삼각망 퇴화면")
+    if hasattr(shapely, "coverage_is_valid"):
+        valid = shapely.coverage_is_valid(faces)
+    else:
+        valid = abs(shapely.union_all(faces).area-shapely.area(faces).sum()) < 1e-7
+    if not valid:
+        raise ValueError("삼각망의 면 중첩·경계 불일치 확인")
+    mesh = SimpleNamespace(xyz=xyz.astype(float), triangles=triangles,
+                           accepted=np.ones(len(triangles), dtype=bool), link=None)
+    return Terrain(mesh)
+
+
+def _schedule(data, line, interval):
+    if "stations" in data:
+        stations = data["stations"]
+    else:
+        marks = design_road._locations(data, line, interval)
+        for c in line.curves:
+            if hasattr(c, "ts_m"):
+                marks.update({c.ts_m: "완화 시작", c.st_m: "완화 끝"})
+        stations = [dict(station_m=s) for s in sorted(marks)]
+    if not isinstance(stations, list) or not 2 <= len(stations) <= 10000:
+        raise ValueError("측점은 2~10,000행으로 입력하세요")
+    edits = data.get("edits", [])
+    if not isinstance(edits, list):
+        raise ValueError("측점 보정 목록 확인")
+    mapping = {}
+    for entry in edits:
+        fields(entry, "station_m face", "manual_m2 template note")
+        key = (float(number(entry["station_m"], "보정 측점")), entry["face"])
+        if entry["face"] not in ("single", "before", "after"):
+            raise ValueError("보정 대상 전후 구분 확인")
+        if key in mapping:
+            raise ValueError("같은 단면의 보정이 중복됩니다")
+        mapping[key] = entry
+    result = []
+    for station in stations:
+        fields(station, "station_m", "face template rock_lines step removal deduction")
+        x = float(number(station["station_m"], "측점"))
+        face = station.get("face", "single")
+        if face not in ("single", "before", "after"):
+            raise ValueError("직전·직후 표시 확인")
+        item = dict(station, station_m=x, face=face)
+        item.update(mapping.pop((x, face), {}))
+        item.setdefault("template", data["template"])
+        if not isinstance(item["template"], str) or item["template"] not in data["templates"]:
+            raise ValueError(f"{x:g} m 표준횡단이 없습니다")
+        if "note" in item:
+            design_road._label(item["note"], "변경 사유")
+        result.append(item)
+    if mapping:
+        raise ValueError("보정 대상 측점의 위치와 전후 구분을 확인하세요")
+    if result[0]["face"] != "single" or result[-1]["face"] != "single":
+        raise ValueError("시종점은 단일 단면으로 지정하세요")
+    for a, b in pairwise(result):
+        same = a["station_m"] == b["station_m"]
+        if (a["station_m"] > b["station_m"] or same != (a["face"] == "before")
+                or same != (b["face"] == "after")):
+            raise ValueError("측점 순서 또는 직전·직후 쌍이 잘못됐습니다")
+    return result
+
+
+def _sources(data, base, tracked):
+    def source(spec):
+        return design_road._source(base, spec, tracked)[0]
+    spec = data["alignment"]
+    if isinstance(spec, dict) and "ips" in spec:
+        fields(spec, "ips start_sta_m station_interval_m")
+        line = build_road_alignment(spec["ips"], spec["start_sta_m"])
+        interval = positive(spec["station_interval_m"], "측점 간격")
+    else:
+        p = source(spec)
+        if p.suffix.lower() == ".dxf":
+            line, interval = design_road._alignment(p, spec)
+        else:
+            fields(spec, "path", "sha256")
+            external = design_road.design_alignment._project(p.read_bytes())
+            line = build_road_alignment(external["ips"], external["start_sta_m"])
+            interval = external["station_interval_m"]
+    spec = data["terrain"]
+    path = source(spec)
+    if spec.get("kind") == "mesh":
+        fields(spec, "kind path", "sha256")
+        terrain = _mesh(path)
+    else:
+        if spec.get("stage", data["ground_state"]) != data["ground_state"]:
+            raise ValueError("지형 기록과 입력한 철거 전후 구분이 다릅니다")
+        terrain = design_road._terrain(path, spec, data)
+    return line, interval, terrain
+
+
+def _span_check(terrain, line, rows):
+    """인접 측선 사이의 결측을 확인한다. 완화곡선은 측점 사이를 추가로 잘라 본다."""
+    mesh = getattr(terrain, "mesh", None)
+    if mesh is None:
+        return
+    accepted = terrain_link.original_only(mesh)
+    footprint = shapely.coverage_union_all(shapely.polygons(mesh.xyz[mesh.triangles[accepted], :2]))
+    if not footprint.is_valid:
+        raise ValueError("삼각망 유효 영역의 연결을 확인하세요")
+    shapely.prepare(footprint)
+    for a, b in pairwise(rows):
+        start, stop = a["axis_station_m"], b["axis_station_m"]
+        if start == stop:
+            continue
+        edges = [[], []]
+        count = max(1, ceil((stop-start)/.5))
+        if count > 200000:
+            raise ValueError("단면 간격이 너무 큽니다")
+        for j in range(count+1):
+            t = j/count
+            pos = line.at(start+(stop-start)*t if j < count else stop)
+            for edge, index in zip(edges, (0, -1)):
+                x = a["design"][index][0]*(1-t)+b["design"][index][0]*t
+                edge.append((pos.e_m+x*pos.right_e, pos.n_m+x*pos.right_n))
+        strip = shapely.Polygon(edges[0]+edges[1][::-1])
+        if not strip.is_valid:
+            raise ValueError(f"{stop:g} m 앞 구간의 토공선 경계가 교차합니다")
+        if not footprint.covers(strip) and strip.difference(footprint).area > 1e-8:
+            raise ValueError(f"{start:g}~{stop:g} m 측선 사이 지형 결측. 지형을 보완하세요")
+
+
+def compute(data, base, tracked):
+    fields(data, "schema_version name alignment_id horizontal_crs vertical_datum length_unit "
+           "alignment terrain ground_state profile templates template policy survey_half_m",
+           "stations edits")
+    if data["schema_version"] != SCHEMA or data["length_unit"] != "m":
+        raise ValueError("공종별 도로 입력 판본과 m 단위 확인")
+    for k in ("alignment_id", "name", "horizontal_crs", "vertical_datum", "template"):
+        design_road._label(data[k], k)
+    if not isinstance(data["templates"], dict) or data["template"] not in data["templates"]:
+        raise ValueError("기본 표준횡단을 선택하세요")
+    for k in data["templates"]:
+        design_road._label(k, "표준횡단")
+    width = positive(data["survey_half_m"], "측선 조사 반폭")
+    line, interval, terrain = _sources(data, base, tracked)
+    vertical = build_profile(data["profile"])
+    schedule = _schedule(data, line, interval)
+    rows = []
+    for i, item in enumerate(schedule):
+        s = item["station_m"]
+        try:
+            axis = s
+            # 소수 넷째 자리로 저장한 종점 너머로 지형을 연장하지 않는다.
+            if i == len(schedule)-1 and 0 < s-line.end_sta_m <= .00005:
+                axis = line.end_sta_m
+            pos = line.at(axis)
+            fh = vertical.at(s)
+            g = [(p.offset_m, p.elevation_m) for p in terrain.section(pos, width, width)]
+            if not g:
+                raise ValueError(f"지형 결측. 좌우 {width:g} m 지형선을 확인하세요")
+            spec = data["templates"][item["template"]]
+            r = calculate_section(g, fh, spec, item, data["ground_state"])
+        except (ValueError, ArithmeticError) as exc:
+            raise ValueError(f"{s:g} m {item['face']} / {exc}") from exc
+        r.update(asdict(pos))
+        r.update(station_id=f"S{s}", station_label=f"STA {s:g}", station_m=s, axis_station_m=axis,
+                 face=item["face"], template=item["template"], issue="", ground_z_m=height(g, 0.),
+                 design_z_m=fh, manual_m2=item.get("manual_m2", {}), note=item.get("note", ""),
+                 deduction=item.get("deduction"))
+        rows.append(r)
+    _span_check(terrain, line, rows)
+    totals = ledger(rows, data["policy"], data["alignment_id"])
+    review = ({"source": "입력 삼각망", "status": "사용자 제공 · 원본 검증 별도"} if data["terrain"]["kind"] == "mesh"
+              else terrain_link.describe(terrain))
+    warnings = [f"{r['station_label']} {r['face']} / {msg}" for r in rows for msg in r["warnings"]]
+    if terrain_link.notice(review):
+        warnings.append(terrain_link.notice(review))
+    return dict(format="KPG-road-mass-result/1", kpg_version=__version__, sections=rows,
+                summaries=[totals], terrain_review=review, curves=[asdict(c) for c in line.curves],
+                quantity_complete=not warnings, issues=warnings, standards="미검토",
+                review_notice="검토용. " + (warnings[0] if warnings else "설계기준과 공종 조건은 별도 확인"))
+
+
+def snapshot(data, base, destination, tracked):
+    """재계산 가능한 독립 입력 사본. 절대경로나 원본의 상위 폴더를 복제하지 않는다."""
+    project = data.copy()
+    destination.mkdir()
+    for key in ("terrain", "alignment"):
+        spec = data[key]
+        if "path" in spec:
+            src, digest = design_road._source(base, spec, tracked)
+            name = key+src.suffix
+            shutil.copyfile(src, destination/name)
+            _verify_inputs({destination/name: digest})
+            project[key] = dict(spec, path=name, sha256=digest)
+    _save(destination/"project.json", project)
+    return project
+
+
+def run(path, data, output, tracked):
+    from .design_road_drawing import draw
+    from .road_mass_book import write
+    result = compute(data, path.parent, tracked)
+
+    def build(folder):
+        result["input"] = snapshot(data, path.parent, folder/"input", tracked)
+        result["project_sha256"] = tracked[path]
+        rows = result["sections"]
+        names = ("station_id", "station_m", "face", "template", "e_m", "n_m", "ground_z_m",
+                 "design_z_m", "cut_m2", "fill_m2", "length_m", "cut_m3", "fill_m3", "waste_m3")
+        write_csv(folder/"profile.csv", names, [{k: r[k] for k in names} for r in rows])
+
+        def points():
+            for r in rows:
+                for role in ("ground", "design"):
+                    for i, (x, z) in enumerate(r[role], 1):
+                        yield dict(alignment_id=data["alignment_id"], station_id=r["station_id"],
+                                   station_m=r["station_m"], face=r["face"], station_label=r["station_label"],
+                                   line_role=role, point_seq=i, offset_m=x, elevation_m=z)
+        write_csv(folder/"fieldbook.csv", design_road.COLUMNS, points())
+        draw(folder, rows, result["review_notice"])
+        write(folder/"earthwork.xlsx", result)
+        _save(folder/"road.json", result)
+        _verify_inputs(tracked)
+        return result
+
+    return _publish(output, "design-road", build)

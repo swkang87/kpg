@@ -1,5 +1,6 @@
 """동·북 좌표(m)의 IP를 따라 직선과 접선 원곡선으로 평면선형을 만든다."""
 from bisect import bisect_right
+from cmath import exp
 from collections.abc import Sequence
 from dataclasses import dataclass
 from fractions import Fraction
@@ -25,6 +26,26 @@ class Curve:
 
 
 @dataclass(frozen=True)
+class TransitionCurve(Curve):
+    """bc/ec는 원호의 시종점, ts/st는 대칭 완화곡선의 바깥 접점이다."""
+    ts_m: float
+    st_m: float
+    spiral_a_m: float
+
+
+def _clothoid(s, radius, length):
+    """곡률이 0에서 1/R까지 변하는 선의 변위. 회전각은 절반 교각보다 작다."""
+    q = 1j * s * s / (2 * radius * length)
+    term = total = 1.+0j
+    for n in range(1, 32):
+        term *= q / n
+        total += term / (2*n+1)
+        if abs(term) < 1e-17:
+            break
+    return s*total
+
+
+@dataclass(frozen=True)
 class Position:
     station_m: float
     e_m: float
@@ -42,6 +63,7 @@ class _Part:
     origin: complex
     tangent: complex
     signed_radius: float = 0.
+    transition: float = 0.  # 진입 양수, 진출 음수
 
 
 @dataclass(frozen=True)
@@ -58,7 +80,20 @@ class Alignment:
         part = self._parts[bisect_right(self._parts, station_m, key=attrgetter("station"))-1]
         distance = station_m - part.station
         tangent = part.tangent
-        if part.signed_radius:
+        if part.transition:
+            length = abs(part.transition)
+            radius = part.signed_radius
+            if part.transition > 0:
+                offset = _clothoid(distance, radius, length)
+                angle = distance**2/(2*radius*length)
+            else:
+                end = _clothoid(length, radius, length)
+                rest = _clothoid(length-distance, radius, length)
+                offset = (end-rest).conjugate()*exp(0.5j*length/radius)
+                angle = distance*(1-distance/(2*length))/radius
+            point = part.origin + tangent*offset
+            tangent *= exp(1j*angle)
+        elif part.signed_radius:
             # 반각으로 현의 방향과 길이를 구한다. 큰 원의 중심에서 좌표를 빼지 않는다.
             half = distance / part.signed_radius / 2
             rotation = complex(cos(half), sin(half))
@@ -137,26 +172,37 @@ def _turn(a, b, radius, i):
     return angle, tangent
 
 
-def _build(ips, start):
+def _build(ips, start, spirals=None):
     points, radii = _read(ips)
     legs = [_leg(a, b, i) for i, (a, b) in enumerate(pairwise(points))]
     parts, curves = [], []
     # 구간마다 반올림한 누가거리를 다음 계산에 다시 사용하지 않는다.
     station = Fraction(start)
 
-    def begin(position, direction, radius=0.):
+    def begin(position, direction, radius=0., transition=0.):
         s = float(station)
         if parts and (s <= parts[-1].station or position == parts[-1].origin):
             raise ValueError("선형 경계를 구분할 수 없습니다. 좌표와 누가거리의 정밀도를 확인하세요")
         if not isfinite(position.real) or not isfinite(position.imag):
             raise ValueError("선형 좌표의 계산 범위를 초과했습니다")
-        parts.append(_Part(s, position, direction, radius))
+        parts.append(_Part(s, position, direction, radius, transition))
 
     incoming = 0.
     origin = complex(*points[0])
     for i, leg in enumerate(legs, 1):
         ip = complex(*points[i])
         angle, outgoing = _turn(leg, legs[i], radii[i], i) if i < len(legs) else (0., 0.)
+        a = spirals.get(i) if spirals else None
+        if a:
+            r = radii[i]
+            if not angle or not r:
+                raise ValueError(f"IP[{i}] 완화곡선에 원곡선이 필요합니다")
+            length = a*a/r
+            if not 0 < length < r*abs(angle):
+                raise ValueError(f"IP[{i}] 완화곡선 길이와 교각을 확인하세요")
+            turn = length/(2*r)
+            delta = _clothoid(length, r, length)
+            outgoing += delta.real-r*sin(turn) + (delta.imag-2*r*sin(turn/2)**2)*outgoing/r
         straight = fsum((leg.length, -incoming, -outgoing))
         # 시·종점 또는 인접 원곡선끼리 바로 맞닿을 때 연산 반올림만 허용한다.
         tolerance = 8*ulp(leg.length) if incoming or outgoing else 0.
@@ -166,7 +212,24 @@ def _build(ips, start):
             begin(origin, leg.tangent)
             station += Fraction(straight)
             origin = ip - outgoing*leg.tangent
-        if angle:
+        if a:
+            r = radii[i] if angle > 0 else -radii[i]
+            arc = abs(r*angle)-length
+            begin(origin, leg.tangent, r, length)
+            ts = float(station)
+            station += Fraction(length)
+            sc = origin+leg.tangent*_clothoid(length, r, length)
+            begin(sc, leg.tangent*exp(0.5j*length/r), r)
+            bc = float(station)
+            station += Fraction(arc)
+            origin = ip+outgoing*legs[i].tangent
+            cs = origin-legs[i].tangent*_clothoid(length, r, length).conjugate()
+            begin(cs, legs[i].tangent*exp(-0.5j*length/r), r, -length)
+            ec = float(station)
+            station += Fraction(length)
+            curves.append(TransitionCurve(i, "left" if angle > 0 else "right", abs(r), outgoing,
+                                          arc, bc, ec, degrees(abs(angle)), ts, float(station), a))
+        elif angle:
             radius = radii[i]
             arc = radius*abs(angle)
             begin(origin, leg.tangent, radius if angle > 0 else -radius)
@@ -188,3 +251,22 @@ def build_alignment(ips: Sequence[dict], start_sta_m: float = 0.) -> Alignment:
         return _build(ips, start)
     except OverflowError as exc:
         raise ValueError("평면선형의 수치 계산 범위를 초과했습니다") from exc
+
+
+def build_road_alignment(ips, start_sta_m=0.):
+    """공종별 도로 설계의 선택 입력 spiral_a_m. 기존 IP 계약은 바꾸지 않는다."""
+    if not isinstance(ips, list) or any(not isinstance(p, dict) for p in ips):
+        raise ValueError("시종점을 포함한 IP 목록이 필요합니다")
+    clean, spirals = [], {}
+    for i, raw in enumerate(ips):
+        p = raw.copy()
+        if "spiral_a_m" in p:
+            a = float(number(p.pop("spiral_a_m"), "완화곡선 매개변수 A"))
+            if a <= 0 or i in (0, len(ips)-1):
+                raise ValueError("양수인 완화곡선 매개변수는 내부 IP에만 지정하세요")
+            spirals[i] = a
+        clean.append(p)
+    start = float(number(start_sta_m, "시점 누가거리"))
+    if start < 0:
+        raise ValueError("음수 시점 누가거리")
+    return _build(clean, start, spirals)

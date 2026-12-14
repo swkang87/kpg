@@ -35,6 +35,10 @@ class RoadDialog(QDialog):
         head.addWidget(self.demo)
         self.detail = button("단차·사면 예제", "file-document-outline", lambda: self.example(True))
         head.addWidget(self.detail)
+        self.mass = button("공종별 예제", "", self.mass_example)
+        head.addWidget(self.mass)
+        self.edit = button("표준횡단·수량 편집", "", self.edit_mass)
+        head.addWidget(self.edit)
         body.addLayout(head)
         body.addWidget(label("평면선형, 지형, 종단 계획과 횡단 조건을 지정한 설계 JSON을 선택하세요.", "muted"))
         form = QFormLayout()
@@ -113,12 +117,43 @@ class RoadDialog(QDialog):
         else:
             self.message(f"합성 예제 {path.name}을 찾을 수 없습니다.", True)
 
+    def choose_parent(self):
+        if not self.output.text().strip():
+            self.output.setText(QFileDialog.getExistingDirectory(self, "결과 상위 폴더"))
+        return self.output.text().strip()
+
+    def mass_example(self):
+        from .road_mass_example import example
+        target = self.choose_parent()
+        if target:
+            try:
+                self.project.setText(str(example(target)))
+                self.start()
+            except OSError as exc:
+                self.message(str(exc), True)
+
+    def edit_mass(self):
+        from .road_mass_dialog import MassDialog
+        if not Path(self.project.text().strip()).is_file():
+            self.message("공종별 예제 또는 설계 JSON을 먼저 선택하세요.", True)
+            return
+        target = self.choose_parent()
+        if target:
+            try:
+                dialog = MassDialog(self, self.project.text().strip(), target, self.record)
+                if dialog.exec() and dialog.saved:
+                    self.project.setText(str(dialog.saved))
+                    self.start()
+                dialog.deleteLater()
+            except (ValueError, TypeError, KeyError, OSError, OverflowError) as exc:
+                self.message(f"공종별 입력 확인   {exc}", True)
+
     def message(self, text, warning=False):
         self.notice.setStyleSheet("color: #f5c17f" if warning else "")
         self.notice.setText(text)
 
     def clear_result(self):
-        self.folder = None
+        self.folder = self.record = None
         self.location.clear()
         self.extras.hide()
         self.overlay = False
@@ -164,11 +199,17 @@ class RoadDialog(QDialog):
             return
         self.folder, record = job.result
         self.location.setText(str(self.folder))
+        self.record = record
+        mass = record.get("format") == "KPG-road-mass-result/1"
         complete = record["quantity_complete"]
         for name, item in self.files.items():
-            item.setEnabled((name != "earthwork.xlsx" or complete) and (self.folder / name).exists())
+            item.setEnabled((name != "earthwork.xlsx" or complete or mass) and (self.folder / name).exists())
         rows = record["sections"]
-        if complete:
+        if mass:
+            totals = record["summaries"][0]
+            self.message(f'공종별 시산   ·   {len(rows)}단면   ·   절토 {totals["cut_m3"]:,.3f} ㎥'
+                         f'   ·   성토 {totals["fill_m3"]:,.3f} ㎥   ·   검토 사항 {len(record["issues"])}건')
+        elif complete:
             totals = record["summaries"][0]
             self.message(f'단면 {len(rows):,}개    ·    절토 {totals["cut_m3"]:,.3f} ㎥'
                          f'    ·    성토 {totals["fill_m3"]:,.3f} ㎥')
@@ -179,10 +220,10 @@ class RoadDialog(QDialog):
                          + reason, True)
         from .terrain_link import notice
         warning = notice(record.get("terrain_review"))
-        if warning:
+        if warning and not mass:
             self.message(self.notice.text() + "\n" + warning, True)
         if record.get("review_notice"):
-            self.message(self.notice.text() + "\n" + record["review_notice"], True)
+            self.message(self.notice.text() + "\n" + record["review_notice"], not mass or not complete)
         has_overlay = (self.folder / "overlay.png").is_file()
         has_items = complete and (self.folder / "work_items.xlsx").is_file()
         self.extras.setVisible(has_items or has_overlay)

@@ -228,3 +228,14 @@ def calculate(ground, design, *, strips, mode, ground_state, topsoil_m=0., edges
     except OverflowError as exc:
         raise ValueError("철거 단면의 수치 범위를 초과했습니다") from exc
     return result
+
+
+def lower_for_slopes(ground, strips, ground_state):
+    """사면을 찾기 전에 포장을 한 번 제거한다. 수직 경계의 두 표고를 모두 보존한다."""
+    raw = _points(ground, "지반선")
+    bands = _strips(strips)
+    if ground_state not in ("pre_demo", "post_demo") or (bands and ground_state == "post_demo"):
+        raise ValueError("철거 전후 구분 또는 아스콘 중복 공제를 확인하세요")
+    if any(b.left < raw[0].offset_m or b.right > raw[-1].offset_m for b in bands):
+        raise ValueError("철거 폭이 지형 밖입니다")
+    return _pairs(_lower(raw, bands, 0, demo=True)), _out(sum((s.right-s.left)*s.depth for s in bands))
