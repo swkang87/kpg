@@ -1,6 +1,6 @@
 # KPG 0.57.1 관보 드론 사진측량과 설계
 
-[다음 작업계획](docs/reviews/CURRENT.md) · [웹·휴대폰에서 공동 검토하기](docs/reviews/README.md)
+[다음 작업계획](docs/reviews/CURRENT.md) · [RP를 기준으로 한 설계 개발 원칙](docs/rp_workflow.md) · [웹·휴대폰에서 공동 검토하기](docs/reviews/README.md)
 
 KPG 데스크톱에서 드론 사진을 정렬하고 ODX로 밀집 점군(LAZ)과 정사사진(GeoTIFF)을 생성한다. 결과를 회전·확대해 확인하고 원래 해상도로 내보낼 수 있다. 한글·공백 경로를 고려해 만들었으며 Windows 실기 검증은 남아 있다.
 
