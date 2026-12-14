@@ -1,6 +1,8 @@
 # KPG 공동 검토
 
-[현재 안건 한 파일로 보기](CURRENT.md) · [111~120차 RP 숙련자의 첫 작업과 점군 기반 종횡단 수정안](KPG111-v1.1/README.md) · [수정안 공유 이슈 #26](https://github.com/swkang87/kpg/issues/26) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG111-v1.1)
+[현재 안건 한 파일로 보기](CURRENT.md) · [121~130차 직원 첫 작업과 현장 횡단 대조](KPG121-v1.0/README.md) · [121~130차 공유 이슈 #27](https://github.com/swkang87/kpg/issues/27) · [121~130차 의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG121-v1.0)
+
+[111~120차 RP 숙련자의 첫 작업과 점군 기반 종횡단 수정안](KPG111-v1.1/README.md) · [수정안 공유 이슈 #26](https://github.com/swkang87/kpg/issues/26) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG111-v1.1)
 
 [111~120차 단지 종단·횡단 위치 연결과 검토도 작성](KPG111-v1.0/README.md) · [111~120차 공유 이슈 #25](https://github.com/swkang87/kpg/issues/25) · [111~120차 의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG111-v1.0)
 
