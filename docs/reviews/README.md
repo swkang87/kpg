@@ -1,6 +1,8 @@
 # KPG 공동 검토
 
-[현재 안건 한 파일로 보기](CURRENT.md) · [59-10차 RP 수동 조정 확인](KPG59-10-v1.0/README.md) · [59-10차 공유 이슈 #12](https://github.com/swkang87/kpg/issues/12) · [59-10차 의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG59-10-v1.0)
+[현재 안건 한 파일로 보기](CURRENT.md) · [59-11~18차 도로 편집과 도서 검산](KPG59-11-18-v1.0/README.md) · [59-11~18차 공유 이슈 #13](https://github.com/swkang87/kpg/issues/13) · [59-11~18차 의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG59-11-18-v1.0)
+
+[59-10차 RP 수동 조정 확인](KPG59-10-v1.0/README.md) · [59-10차 공유 이슈 #12](https://github.com/swkang87/kpg/issues/12) · [59-10차 의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG59-10-v1.0)
 
 [59-9차 RP 사무실 확인](KPG59-9-v1.0/README.md) · [59-9차 공유 이슈 #11](https://github.com/swkang87/kpg/issues/11) · [59-9차 의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG59-9-v1.0)
 
