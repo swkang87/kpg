@@ -27,7 +27,7 @@ def _draw(page, report, station, prev, lines, trace, reading, status, n, count):
     page.p.setFont(font)
     page.box(0, 0, 1200, 144, _NAVY)
     page.text(60, 38, 595, "관보    /    KPG    당초·변경 횡단 대조    ·    검토용", 21, "#9ce6dd", True)
-    page.text(670, 38, 470, _pages(station), 19, "white", right=True)
+    page.text(631, 38, 509, station["sheet_id"]+"    /    "+_pages(station), 19, "white", right=True)
     page.text(60, 98, 810, station["sheet_label"]+"   /   "+station["ledger"]["template"], 34, "white", True)
     page.text(885, 98, 255, status, 28, "white", True, True)
     page.text(650, 178, 212, "당초   파란 점선", 19, _BLUE, True, True)

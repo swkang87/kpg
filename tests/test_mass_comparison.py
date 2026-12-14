@@ -183,10 +183,13 @@ def test_three_pages_and_guard(pair, tmp_path, app):
     doc = PdfReader(out/"review.pdf")
     assert count == len(doc.pages) == 3
     assert sorted(f.stem for f in out.glob("*.png")) == ["S0006","S0007","S0008"]
-    for page,name in zip(doc.pages,["STA 40","STA 50","STA 60"],strict=True):
-        assert name in " ".join(page.extract_text().split())
+    # Qt 글꼴마다 PDF의 단어 간격을 탭이나 제어문자로 추출한다. 장별 단면 번호와
+    # 해당 단면 고유의 수량으로 확인하고 앞 단면 이름이 섞여도 통과하지 않게 한다.
+    for page, key, value in zip(doc.pages, ("S0006", "S0007", "S0008"),
+                                ("1.377314", "4.402325", "73.95"), strict=True):
+        text = page.extract_text()
+        assert key in text and value in text
     assert "-0.030000" in doc.pages[0].extract_text()
-    assert "73.95" in doc.pages[2].extract_text()
     assert all(sha256(p)==h for p,h in inputs.items())
     with pytest.raises(ValueError):
         publish(tmp_path, view, book.edition, {"S0007":("없는 선",0)})
