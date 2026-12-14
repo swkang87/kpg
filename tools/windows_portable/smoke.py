@@ -241,9 +241,63 @@ def drawing_smoke(root, folder, saved):
     if editor.saved_index != 5 or restored["sections"][5]["area_m2"]["subgrade"] != 1.66:
         raise RuntimeError("한 항목 입력 후 자동 복원 실패")
     print("65차 한글 경로에서 직전·직후 이동, 검색, 연속 입력과 자동 면적 복원 확인", flush=True)
+    mass_tools_smoke(root, review, book)
     for win in (editor, dlg, book, review):
         win.close()
     print("64차 한글 경로 두 계산판 재개방, 직후 단면 수정 검산, 토적표 복귀와 비교표 확인", flush=True)
+
+
+def mass_tools_smoke(root, review, book):
+    from kpg import design_road, design_sheets, mass_forms, mass_selection
+    from kpg.mass_adjust_dialog import Adjustment
+    from kpg.mass_form_dialog import FormDialog
+    from kpg.mass_selection_dialog import SelectionDialog
+    data = book._active()
+    editor = review.editor()
+    d = Adjustment(editor)
+    d.item.setCurrentIndex(d.item.findData("subgrade"))
+    d.export()
+    w = openpyxl.load_workbook(d.output)
+    w.active["J9"] = "복원"
+    path = root/"한 단면 복원.xlsx"
+    w.save(path)
+    w.close()
+    d.load(path)
+    if d.keys != [5] or d.chosen or d.apply.isEnabled():
+        raise RuntimeError("엑셀 변경 후보 또는 최초 선택 확인 실패")
+    d.check_all(True)
+    d.note.setText("한글 경로 엑셀 사본 확인")
+    d.save()
+    _, result = design_road.run(editor.saved, root)
+    if abs(result["sections"][6]["fill_m3"] - 8.3) > 1e-6:
+        raise RuntimeError("엑셀 자동 복원 실패")
+    tools = Adjustment(editor)
+    tools.tabs.setCurrentIndex(1)
+    tools.first.setCurrentIndex(tools.first.findData("subgrade"))
+    tools.method.setCurrentIndex(tools.method.findData("clear"))
+    tools.propose()
+    tools.check_all(True)
+    if tools.after[6]["fill_m3"] != result["sections"][6]["fill_m3"]:
+        raise RuntimeError("보조기능 복원과 엑셀 결과가 다릅니다.")
+    form = FormDialog(review)
+    form.write(False)
+    table = openpyxl.load_workbook(form.folder/"quantities.xlsx", data_only=True)
+    comparison = openpyxl.load_workbook(book.folder/mass_forms.CHANGE_FILE, data_only=True)
+    if (abs(table.worksheets[0]["C7"].value-review.record["summaries"][0]["volume_m3"]["subgrade"]) > 1e-6
+            or abs(comparison["노상"]["H10"].value+8.30)>1e-6):
+        raise RuntimeError("설계변경 검산과 계산서 양식 확인 실패")
+    table.close()
+    comparison.close()
+    sections = SelectionDialog(book, book.edition, data, "S0006")
+    sections.select_ids({"S0004","S0006","S0007"})
+    out, record = mass_selection.publish(book.edition, sections.ids, root)
+    _, checked = design_sheets.check(out/"sheets.json",out/"sheets.dxf",root)
+    if ([r["interval_status"] for r in checked["rows"]] != ["start","start","same"]
+            or not (out/"sheets.pdf").is_file() or record["cut_m3"] is not None):
+        raise RuntimeError("선택 횡단면도와 누락 구간 확인 실패")
+    for view in (editor, d, tools, form, sections):
+        view.close()
+    print("66~70차 한글 경로 엑셀 입출력, 구간 보조기능, 설계변경, 양식과 선택 도면 검산 확인", flush=True)
 
 
 def office_smoke():

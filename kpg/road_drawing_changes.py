@@ -7,6 +7,7 @@ import re
 from designcore.project import parse_json
 from .design_task import _file
 from .report import sha256
+from .mass_forms import CHANGE_FILE, change_book
 
 
 _FACE = {"before": 0, "single": 1, "after": 2}
@@ -47,6 +48,8 @@ def _read(path, *, reopen=False):
     data = parse_json(raw.decode("utf-8-sig"))
     if not isinstance(data, dict) or data.get("format") != "KPG-road-drawings/1":
         raise ValueError("이전 도서의 발행 형식을 확인하세요")
+    if data.get("comparison_file") and (data["comparison_file"] != CHANGE_FILE or CHANGE_FILE not in seen):
+        raise ValueError("설계변경 계산서의 원본 지문이 누락되었습니다.")
     if (reopen or "basis" in data) and not {"sections/sheets.json", "sections/sheets.sha256"} <= seen:
         raise ValueError("기존 도서의 sections/sheets.json과 sheets.sha256이 필요합니다")
     if "basis" in data and not {"earthwork.xlsx", "cumulative.csv", "input/project.json",
@@ -156,7 +159,7 @@ def _changes(old, new, layout):
                    status=status, reason=", ".join(reasons), pages=pages, **_numbers(a, b, left, right))
 
 
-def compare(previous: Path, manifest: dict) -> list[dict]:
+def compare(previous: Path, manifest: dict, *, folder=None) -> list[dict]:
     """차이가 있는 단면만 반환한다. 변경 구간의 수량은 종점 행에 귀속한다."""
     try:
         before = _read(previous)
@@ -182,6 +185,9 @@ def compare(previous: Path, manifest: dict) -> list[dict]:
                     b["previous_cumulative_m3"] = prior
                     if prior is not None and b["cumulative_m3"] is not None:
                         b["delta_cumulative_m3"] = b["cumulative_m3"] - prior
+            if folder is not None:
+                change_book(folder/CHANGE_FILE, before, manifest, old, new)
+                manifest["comparison_file"] = CHANGE_FILE
         return list(_changes(old, new, layout))
     except (TypeError, KeyError, IndexError, AttributeError, OverflowError) as exc:
         raise ValueError("이전 도서의 필수 항목과 측점 기록을 확인하세요") from exc

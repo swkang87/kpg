@@ -81,7 +81,7 @@ def _layout(rows, cfg):
         if counts[label] > 1:
             label += f" (S{i:04d})"
         yield dict(id=f"S{i:04d}", sheet=sheet, label=label, station_m=row["station_m"],
-                   face=row["face"], block_id=row.get("block_id", ""), station_id=row.get("station_id"),
+                   face=row["face"], block_id=row.get("selection_run", row.get("block_id", "")), station_id=row.get("station_id"),
                    **({"ledger": row["ledger"]} if extra else {}),
                    removal_m2=row.get("work_items", {}).get("removal_m2"),
                    length_m=row["length_m"], cut_m2=row["cut_m2"], fill_m2=row["fill_m2"],
@@ -283,6 +283,8 @@ class _Drawing:
                 start = x+i*w/2
                 area = fmt(row[role+"_m2"])
                 volume = "시점" if row["length_m"] is None else fmt(row[role+"_m3"])+" ㎥"
+                if row.get("selection_run") and row["length_m"] is None:
+                    volume = "구간 제외"
                 if "ledger" in row:
                     name = "도형 "+name
                 self.text(start, start+w/2, y+4.5*h, f"{name}  {area} ㎡   /   {volume}", h)
@@ -301,6 +303,8 @@ class _Drawing:
             self.text(x, right, y+7.5*h, detail["template"] + flags, h,
                       "warning" if flags else "axis")
         note = "구간 시작" if row["length_m"] is None else f'L {fmt(row["length_m"])} m'
+        if row.get("selection_run") and row["length_m"] is None:
+            note = "발췌 시작"
         removal = row.get("work_items", {}).get("removal_m2")
         if removal is not None:
             note += f"     철거 {fmt(removal)} ㎡"

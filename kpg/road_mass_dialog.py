@@ -14,10 +14,10 @@ from . import design_road
 from .design_task import _file, _digest, _publish, _verify_inputs
 from .desktop_widgets import button, label
 from .road_mass import SCHEMA, snapshot
+from .mass_adjust import apply_edits, FACE as _FACE
 from .road_mass_example import from_road
 from .road_navigation import StationField
 
-_FACE = {"single": "일반", "before": "직전", "after": "직후"}
 _KIND = {"lane": "차도", "shoulder": "길어깨", "extension": "확장", "walk": "보도"}
 
 
@@ -66,6 +66,7 @@ class MassDialog(QDialog):
                         _file(self.path.parent/data[k]["path"])] for k in ("alignment", "terrain")):
                 raise ValueError("방금 계산한 입력과 현재 자료가 다릅니다. 다시 계산하세요.")
             self.rows = result["sections"]
+            self.calculated = result["input"]
         self.setWindowTitle("공종별 도로  |  표준횡단과 수량")
         self.resize(890, 690)
         layout = QVBoxLayout(self)
@@ -137,6 +138,8 @@ class MassDialog(QDialog):
         self.item.setEnabled(False)
         bar.addWidget(self.series)
         bar.addWidget(self.item)
+        self.exchange = button("엑셀 입출력 · 보조기능", "file-excel-outline", self.adjust)
+        bar.addWidget(self.exchange)
         bar.addStretch()
         self.progress = label("PgUp / PgDn   단면 이동", "muted")
         bar.addWidget(self.progress)
@@ -327,22 +330,19 @@ class MassDialog(QDialog):
         if not self.pending:
             raise ValueError("수동으로 변경한 단면이 없습니다.")
         note = design_road._label(self.note.text().strip(), "변경 사유")
-        edits = data.setdefault("edits", [])
-        by_key = {(e["station_m"], e["face"]): e for e in edits}
-        for i, value in sorted(self.pending.items()):
-            row = self.rows[i]
-            position = row["station_m"], row["face"]
-            entry = by_key.get(position)
-            if entry is None:
-                entry = dict(station_m=position[0], face=position[1])
-                edits.append(entry)
-            manual = entry.setdefault("manual_m2", {})
-            if value is None:
-                manual.pop(key, None)
-            else:
-                manual[key] = value
-            entry["note"] = note
-        return data
+        return apply_edits(data, self.rows, {i:{key:v} for i, v in self.pending.items()}, note)
+
+    def adjust(self):
+        from .mass_adjust_dialog import Adjustment
+        if (self.pending or self._local_changed() or self.raw.document().isModified()
+                or self.policy.document().isModified() or self.survey.isModified()):
+            self.info.setText("입력 중인 변경을 먼저 저장하거나 취소하세요.")
+            return
+        dialog = Adjustment(self)
+        if dialog.exec() and self.saved:
+            self.saved_index = self.index
+            self.accept()
+        dialog.deleteLater()
 
     def changed(self):
         data = parse_json(self.raw.toPlainText())
@@ -382,14 +382,17 @@ class MassDialog(QDialog):
             edit["template"] = name
         return data
 
+    def store(self, data, extra):
+        def build(folder):
+            snapshot(data, self.path.parent, folder/"input", self.tracked)
+            _verify_inputs(self.tracked)
+            _verify_inputs(extra)
+        folder, _ = _publish(self.output, "road-edit", build)
+        self.saved = folder/"input/project.json"
+
     def save(self):
         try:
-            data = self.changed()
-            def build(folder):
-                snapshot(data, self.path.parent, folder/"input", self.tracked)
-                _verify_inputs(self.tracked)
-            folder, _ = _publish(self.output, "road-edit", build)
-            self.saved = folder/"input/project.json"
+            self.store(self.changed(), {})
             if self.rows:
                 self.saved_index = (next(reversed(self.pending)) if self.pending and self.index not in self.pending
                                     else self.index)

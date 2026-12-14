@@ -105,6 +105,8 @@ class RoadSheetsDialog(QDialog):
         self.resume = button("도서 열기", "", self.pick_book)
         self.resume.hide()
         title.addWidget(self.resume)
+        self.change_book = button("당초·변경", "", self.open_changes, tooltip="공종별 설계변경 토공량 계산서 열기")
+        title.addWidget(self.change_book)
         body.addLayout(title)
         self.form = QFormLayout()
         self.form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
@@ -185,6 +187,8 @@ class RoadSheetsDialog(QDialog):
         self.page.setMinimumWidth(98)
         self.page.currentIndexChanged.connect(self._choose)
         bar.addWidget(self.page)
+        self.extract = button("선택 출력", "", self.choose_sections, tooltip="원 도서에서 횡단면도를 골라 다시 배치합니다.")
+        bar.addWidget(self.extract)
         self.preview = _Drawing()
         self.highlight = button("측점 표시", "", self._toggle, "tab", "선택 표시를 화면에만 겹쳐 봅니다.")
         self.highlight.setCheckable(True)
@@ -331,6 +335,28 @@ class RoadSheetsDialog(QDialog):
         finally:
             dialog.deleteLater()
 
+    def choose_sections(self):
+        from .mass_selection_dialog import SelectionDialog
+        try:
+            data = self._active()
+            current = self._station()["sheet_id"]
+            dialog = SelectionDialog(self, self.edition, data, current)
+            dialog.exec()
+            dialog.deleteLater()
+        except (ValueError, OSError) as exc:
+            self._message(str(exc), True)
+
+    def open_changes(self):
+        from .mass_forms import CHANGE_FILE
+        from .road_drawing_changes import _read
+        try:
+            data = self._active() if self.editor else _read(self.folder/"road_sheets.json", reopen=True)
+            if data.get("comparison_file") != CHANGE_FILE:
+                raise ValueError("이전 판을 지정해 공종별 도서를 작성하세요.")
+            self._open(CHANGE_FILE)
+        except (ValueError, OSError) as exc:
+            self._message(str(exc), True)
+
     def export_review(self):
         from .road_review_page import publish
         try:
@@ -387,6 +413,8 @@ class RoadSheetsDialog(QDialog):
     def display(self, folder, report):
         for action in (self.back, self.audit, self.summary):
             action.setVisible(bool(self.editor and report))
+        self.extract.setVisible(bool(self.editor and report and "basis" in report))
+        self.change_book.setVisible(bool(report and report.get("comparison_file")))
         self.folder, self.report = folder, report
         self.selected_sheet = None
         self.by_id = {row["sheet_id"]: row for row in report["stations"]} if report else {}

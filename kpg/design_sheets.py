@@ -107,6 +107,8 @@ def write(folder, doc, project, record, revision, cfg, source_sha256):
                     status="calculated", issues=[], cut_m3=record["cut_m3"], fill_m3=record["fill_m3"])
     if "basis" in record:
         manifest.update(basis=record["basis"], issues=list(record["issues"]))
+    if "selection" in record:
+        manifest["selection"] = record["selection"]
     _save(folder / "template.json", cfg)
     drawing = folder / "sheets.dxf"
     draw(drawing, rows_of(record), manifest)

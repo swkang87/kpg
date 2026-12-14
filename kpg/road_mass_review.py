@@ -18,6 +18,7 @@ from .report import sha256
 from .road_drawing_changes import _pages
 from .road_link import match_index, outside, check_edition
 from .road_navigation import StationField, StationTable, remember
+from .road_review_page import _Page
 
 
 def _matches(row, tokens):
@@ -28,7 +29,6 @@ def _matches(row, tokens):
         elif part not in row["terms"]:
             return False
     return True
-from .road_review_page import _Page
 
 
 class _Chart(QWidget):
@@ -75,6 +75,8 @@ class MassReview(QDialog):
         head.addWidget(label("공종별 토적표", "hero"))
         head.addWidget(label(project["name"]+"    /    "+self.saved_report["revision"], "muted"))
         head.addStretch()
+        self.forms = button("토공량 계산서", "", self.open_forms)
+        head.addWidget(self.forms)
         self.drawings = button("평면·종단·횡단 도서", "", self.open_book, "primary")
         head.addWidget(self.drawings)
         self.edit_button = button("토공량조정 · 단면 편집", "", self.edit)
@@ -237,6 +239,12 @@ class MassReview(QDialog):
             line += f'\n도형 적분    절토 {d["geometry_cut_m2"]:.4f} ㎡    성토 {d["geometry_fill_m2"]:.4f} ㎡'
         self.balance.setText(line)
         self.notes.setText(" / ".join(filter(None, (row["issue"], row["note"]))) or "설계기준 미검토")
+
+    def open_forms(self):
+        from .mass_form_dialog import FormDialog
+        dialog = FormDialog(self)
+        dialog.exec()
+        dialog.deleteLater()
 
     def open_book(self):
         from .road_sheets_dialog import RoadSheetsDialog

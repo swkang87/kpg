@@ -116,7 +116,7 @@ def _csv(folder, manifest):
 
 
 def _finish(folder, manifest, previous, inputs):
-    manifest["changes"] = road_drawing_changes.compare(previous, manifest) if previous else []
+    manifest["changes"] = road_drawing_changes.compare(previous, manifest, folder=folder) if previous else []
     manifest["status"] = "review" if manifest["issues"] else "calculated"
     _csv(folder, manifest)
     path = folder/"road_sheets.json"
