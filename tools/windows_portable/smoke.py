@@ -218,6 +218,29 @@ def drawing_smoke(root, folder, saved):
             float(editor.manual["subgrade"][2].text()) != 0 or not (page/"review.pdf").is_file() or
             abs(data["stations"][6]["delta_cumulative_m3"] - 8.30) > 1e-6):
         raise RuntimeError("공종별 도서 재개방과 검산·복귀 확인 실패")
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    review.find.setText("40")
+    QTest.keyClick(review.table, Qt.Key_PageUp)
+    if review.index != 4:
+        raise RuntimeError("직전 단면 이동 실패")
+    QTest.keyClick(review.find, Qt.Key_PageDown)
+    review.find.setText("40 직후")
+    if review.index != 5 or not review.edit_button.isEnabled():
+        raise RuntimeError("직후 단면 검색 실패")
+    editor.series.setChecked(True)
+    editor.item.setCurrentIndex(editor.item.findData("subgrade"))
+    field = editor.manual["subgrade"][2]
+    field.clear()
+    QTest.keyClick(field, Qt.Key_Return)
+    if editor.index != 6 or editor.pending != {5: None} or editor.saved:
+        raise RuntimeError("한 항목 입력 중 단면 이동 또는 임시값 확인 실패")
+    editor.note.setText("자동 복원")
+    editor.save()
+    _, restored = design_road.run(editor.saved, root)
+    if editor.saved_index != 5 or restored["sections"][5]["area_m2"]["subgrade"] != 1.66:
+        raise RuntimeError("한 항목 입력 후 자동 복원 실패")
+    print("65차 한글 경로에서 직전·직후 이동, 검색, 연속 입력과 자동 면적 복원 확인", flush=True)
     for win in (editor, dlg, book, review):
         win.close()
     print("64차 한글 경로 두 계산판 재개방, 직후 단면 수정 검산, 토적표 복귀와 비교표 확인", flush=True)

@@ -6,13 +6,14 @@ from PySide6.QtGui import QDesktopServices, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QFileDialog, QFormLayout,
                                QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPlainTextEdit,
                                QProgressBar, QPushButton, QSizePolicy, QTabBar,
-                               QTableView, QVBoxLayout)
+                               QVBoxLayout)
 
 from .design_road_dialog import _example
 from .design_tools_dialog import _Results
 from .desktop_widgets import button, label, panel
 from .report import sha256
 from .road_link import outside
+from .road_navigation import StationTable
 
 _SECTIONS = dict(sheet="장", label="측점", cut_m2="절토 (㎡)", fill_m2="성토 (㎡)")
 _CHECKS = dict(_SECTIONS, delta_cut_m2="절토 차 (㎡)", delta_fill_m2="성토 차 (㎡)",
@@ -151,7 +152,7 @@ class SheetDialog(QDialog):
         bar.addWidget(self.page)
         box.addLayout(bar)
         area = QHBoxLayout()
-        self.table = QTableView()
+        self.table = StationTable()
         self.model = _Results(self.table)
         self.table.setModel(self.model)
         self.table.setAlternatingRowColors(True)
@@ -205,6 +206,7 @@ class SheetDialog(QDialog):
 
     def connect_book(self, book, station):
         self.book = book
+        self.table.enter.connect(self.edit_selected)
         self.target_id = station["sheet_id"]
         self.original = book.folder/"sections"/"sheets.json"
         self.original_digest = sha256(self.original)
@@ -363,8 +365,12 @@ class SheetDialog(QDialog):
         if rows:
             first = next((i for i, row in enumerate(rows) if row["issue"]), 0) if mode else 0
             if self.book:
-                first = next((i for i, r in enumerate(rows) if r.get("id") == self.target_id), first)
-            self.table.selectRow(first)
+                first = next((i for i, r in enumerate(rows) if r.get("id") == self.target_id), None)
+            if first is not None:
+                self.table.selectRow(first)
+            elif self.filter.currentIndex() == 1:
+                self.reason.setPlainText("선택 단면이 목록에 없습니다. 편집할 측점을 선택하세요.")
+                self.reason.show()
         if not self.zoom.isEnabled():
             self._preview()
 
@@ -372,6 +378,8 @@ class SheetDialog(QDialog):
         if not index.isValid():
             return
         row = self.model.rows[index.row()]
+        if self.book and "id" in row:
+            self.target_id = row["id"]
         self.reason.setPlainText(row["issue"])
         self.reason.setVisible(bool(row["issue"]))
         if "sheet" in row and not self.tabs.currentIndex():

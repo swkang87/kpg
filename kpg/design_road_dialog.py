@@ -94,7 +94,6 @@ class RoadDialog(QDialog):
         layout.addLayout(row)
         for action in self.findChildren(QPushButton):
             action.setAutoDefault(False)
-        self.calculate.setDefault(True)
         self.project.textChanged.connect(self.clear_result)
         self.output.textChanged.connect(self.clear_result)
         self.clear_result()
@@ -148,6 +147,7 @@ class RoadDialog(QDialog):
 
     def resume_book(self, folder):
         from .road_link import Edition
+        from .road_navigation import recalled
         from .road_drawing_changes import _read, _index
         folder = folder.resolve()
         report = _read(folder/"road_sheets.json")
@@ -156,19 +156,22 @@ class RoadDialog(QDialog):
         _index(report)
         self.project.setText(str(folder/"input/project.json"))
         self.output.setText(str(folder.parent))
-        self.start(edition=Edition.capture(folder, report), reopen=True)
+        edition = Edition.capture(folder, report)
+        self.start(station=recalled(edition, report), edition=edition, reopen=True)
 
     def review(self):
         from .road_mass_review import MassReview
         try:
-            view = MassReview(self, self.folder, self.record, self.selected, self.edition)
+            view = MassReview(self, self.folder, self.record, self.selected, self.edition, self.query)
             view.exec()
-            self.selected = view.model.rows[view.index]
+            view.remember_selection()
+            self.query = view.find.text()
+            self.selected = view.model.rows[view.index] if view.table.currentIndex().isValid() else None
             self.edition = view.edition
             if view.saved:
-                saved, selected, edition = view.saved, self.selected, self.edition
+                saved, selected, edition, query = view.saved, self.selected, self.edition, self.query
                 self.project.setText(str(saved))
-                self.start(station=selected, edition=edition, reopen=True)
+                self.start(station=selected, edition=edition, reopen=True, query=query)
             view.deleteLater()
         except (OSError, ValueError, KeyError, TypeError) as exc:
             self.message(f"도서 또는 측점 연결 보류   {exc}", True)
@@ -182,9 +185,14 @@ class RoadDialog(QDialog):
         if target:
             try:
                 dialog = MassDialog(self, self.project.text().strip(), target, self.record)
+                if self.selected is not None and dialog.rows:
+                    from .road_link import match_index
+                    dialog.section.setCurrentIndex(match_index(dialog.rows, self.selected))
                 if dialog.exec() and dialog.saved:
+                    selected = dialog.rows[dialog.saved_index] if dialog.rows else None
+                    edition, query = self.edition, self.query
                     self.project.setText(str(dialog.saved))
-                    self.start()
+                    self.start(station=selected, edition=edition, query=query, reopen=bool(selected))
                 dialog.deleteLater()
             except (ValueError, TypeError, KeyError, OSError, OverflowError) as exc:
                 self.message(f"공종별 입력 확인   {exc}", True)
@@ -196,6 +204,7 @@ class RoadDialog(QDialog):
     def clear_result(self):
         self.folder = self.record = None
         self.selected = self.edition = None
+        self.query = ""
         self.location.clear()
         self.extras.hide()
         self.overlay = False
@@ -206,13 +215,14 @@ class RoadDialog(QDialog):
             item.setEnabled(False)
         self.message("계산할 때마다 새 결과 폴더를 만듭니다.")
 
-    def start(self, *, station=None, edition=None, reopen=False):
+    def start(self, *, station=None, edition=None, reopen=False, query=""):
         from .desktop import Job
         from .design_road import run
         if self.job:
             return
         self.clear_result()
         self.selected, self.edition, self.reopen = station, edition, reopen
+        self.query = query
         project = Path(self.project.text().strip())
         target = self.output.text().strip()
         if not project.is_file():

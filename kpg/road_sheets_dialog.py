@@ -5,7 +5,7 @@ from PySide6.QtCore import QRectF, QSignalBlocker, Qt, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QFileDialog, QFormLayout,
                                QHBoxLayout, QHeaderView, QLineEdit, QPlainTextEdit, QProgressBar,
-                               QPushButton, QStackedWidget, QTabBar, QTableView, QVBoxLayout)
+                               QPushButton, QStackedWidget, QTabBar, QVBoxLayout)
 
 from .design_road_dialog import _example
 from .design_tools_dialog import _Results
@@ -13,6 +13,7 @@ from .desktop_widgets import button, label, panel, rule
 from .imagery import ImageView
 from .report import sha256
 from .road_link import Edition, check_edition, match_index, outside
+from .road_navigation import StationTable
 
 _FILTERS = ("측점 대조", "이전 판과의 차이", "검토 사항")
 _FOLDERS = ("plan", "profile", "sections")
@@ -136,7 +137,8 @@ class RoadSheetsDialog(QDialog):
         self.filter.addItems(_FILTERS)
         self.filter.currentIndexChanged.connect(self._refresh)
         side.addWidget(self.filter)
-        self.table = QTableView()
+        self.table = StationTable()
+        self.table.enter.connect(self._enter_row)
         self.model = _Results(self.table)
         self.table.setModel(self.model)
         self.table.setAlternatingRowColors(True)
@@ -301,6 +303,10 @@ class RoadSheetsDialog(QDialog):
                 return station
         raise ValueError("현재 판에 있는 측점 행을 선택하세요.")
 
+    def _enter_row(self):
+        if self.editor and self.report and self.filter.currentIndex() != 2:
+            self.return_to_editor()
+
     def return_to_editor(self):
         try:
             self._active()
@@ -382,6 +388,7 @@ class RoadSheetsDialog(QDialog):
         for action in (self.back, self.audit, self.summary):
             action.setVisible(bool(self.editor and report))
         self.folder, self.report = folder, report
+        self.selected_sheet = None
         self.by_id = {row["sheet_id"]: row for row in report["stations"]} if report else {}
         self.viewer.setCurrentIndex(int(bool(report)))
         self.location.setText(str(folder) if report else "")
@@ -470,7 +477,15 @@ class RoadSheetsDialog(QDialog):
             header.setSectionResizeMode(1, QHeaderView.ResizeToContents)
         self.detail.hide()
         if rows:
-            self.table.selectRow(0)
+            if self.editor and self.selected_sheet and n != 2:
+                match = next((i for i, row in enumerate(rows) if row.get("sheet_id") == self.selected_sheet), None)
+                if match is not None:
+                    self.table.selectRow(match)
+                else:
+                    self.detail.setPlainText("선택 단면은 이 목록에 없습니다. 확인할 행을 선택하세요.")
+                    self.detail.show()
+            else:
+                self.table.selectRow(0)
         elif n:
             message = ("이전 판을 지정하지 않았습니다." if n == 1 and not self.previous.text().strip()
                        else "표시할 항목이 없습니다.")
@@ -489,6 +504,8 @@ class RoadSheetsDialog(QDialog):
         if not index.isValid():
             return
         row = self.model.rows[index.row()]
+        if row.get("sheet_id") in self.by_id:
+            self.selected_sheet = row["sheet_id"]
         text = row.get("issue") or ""
         if "reason" in row:
             changes = []

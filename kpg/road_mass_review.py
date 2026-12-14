@@ -1,9 +1,10 @@
 """공종별 계산 사본과 도서를 측점·직전·직후 단위로 함께 검토한다."""
+import re
 from types import SimpleNamespace
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSignalBlocker
 from PySide6.QtGui import QPainter
-from PySide6.QtWidgets import (QAbstractItemView, QDialog, QHBoxLayout, QHeaderView, QLineEdit,
+from PySide6.QtWidgets import (QAbstractItemView, QDialog, QHBoxLayout, QHeaderView,
                                QTableView, QVBoxLayout, QWidget)
 
 from designcore.project import parse_json
@@ -16,6 +17,17 @@ from .mass_review_page import legend, material_rows
 from .report import sha256
 from .road_drawing_changes import _pages
 from .road_link import match_index, outside, check_edition
+from .road_navigation import StationField, StationTable, remember
+
+
+def _matches(row, tokens):
+    for part in tokens:
+        if re.fullmatch(r"-?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?m?", part):
+            if float(part.rstrip("m").replace(",", "")) != row["station_m"]:
+                return False
+        elif part not in row["terms"]:
+            return False
+    return True
 from .road_review_page import _Page
 
 
@@ -28,8 +40,8 @@ class _Chart(QWidget):
                 _Page(painter, 330).chart(33, "횡거리 · 표고  m", self.lines, 0.)
 
 
-def _table(parent):
-    table = QTableView(parent)
+def _table(parent, table_type=QTableView):
+    table = table_type(parent)
     table.setModel(_Results(table))
     table.setAlternatingRowColors(True)
     table.verticalHeader().hide()
@@ -44,7 +56,7 @@ def _table(parent):
 
 
 class MassReview(QDialog):
-    def __init__(self, parent, folder, result, station=None, edition=None):
+    def __init__(self, parent, folder, result, station=None, edition=None, query=""):
         super().__init__(parent)
         self.setWindowTitle("공종별 토적표   |   도서와 단면 검토")
         self.resize(1210, 720)
@@ -65,7 +77,7 @@ class MassReview(QDialog):
         head.addStretch()
         self.drawings = button("평면·종단·횡단 도서", "", self.open_book, "primary")
         head.addWidget(self.drawings)
-        self.edit_button = button("선택 단면 편집", "", self.edit)
+        self.edit_button = button("토공량조정 · 단면 편집", "", self.edit)
         head.addWidget(self.edit_button)
         box.addLayout(head)
         body = QHBoxLayout()
@@ -74,17 +86,25 @@ class MassReview(QDialog):
         body.addLayout(left, 4)
         body.addSpacing(10)
         body.addLayout(right, 6)
-        self.find = QLineEdit()
+        self.find = StationField()
         self.find.setObjectName("fieldValue")
-        self.find.setPlaceholderText("측점 또는 표준횡단 찾기   ·   두 번 누르면 도서로 이동")
+        self.find.setPlaceholderText("측점·구분·표준횡단 검색    예) 40 직후")
+        self.find.setMaxLength(128)
         self.find.setClearButtonEnabled(True)
         left.addWidget(self.find)
-        self.table = _table(self)
+        self.table = _table(self, StationTable)
         self.table.setMinimumWidth(422)
         left.addWidget(self.table, 1)
+        self.count = label("", "muted")
+        left.addWidget(self.count)
         self.model = self.table.model()
-        rows = [dict(r, issue=" / ".join(r["warnings"]), flag="확인" if r["warnings"] else
-                     "수동" if any(v is not None for v in r["manual_m2"].values()) else "") for r in result["sections"]]
+        rows = []
+        for i, r in enumerate(result["sections"], 1):
+            face = {"single": "일반", "before": "직전", "after": "직후"}[r["face"]]
+            manual = "수동" if any(v is not None for v in r["manual_m2"].values()) else ""
+            flag = "확인" if r["warnings"] else manual
+            terms = f'S{i:04d} {r["station_label"]} {face} {r["template"]} {flag} {manual}'.casefold()
+            rows.append(dict(r, issue=" / ".join(r["warnings"]), flag=flag, terms=terms))
         self.model.reset(dict(station_m="측점 m", face="구분", cut_m3="절토 ㎥", fill_m3="성토 ㎥", flag="검토"), rows)
         totals = result["summaries"][0]
         left.addWidget(label(f'절토 {totals["cut_m3"]:,.3f} ㎥    성토 {totals["fill_m3"]:,.3f} ㎥', "reading"))
@@ -112,14 +132,21 @@ class MassReview(QDialog):
         bottom.addWidget(button("닫기", "", self.reject))
         box.addLayout(bottom)
         self.find.textChanged.connect(self.search)
+        self.find.advance.connect(self.open_book)
+        self.find.step.connect(self.table.step)
+        self.table.enter.connect(self.open_book)
         self.table.doubleClicked.connect(self.open_book)
         self.table.selectionModel().currentRowChanged.connect(self.select)
         for btn in self.findChildren(type(self.drawings)):
             btn.setAutoDefault(False)
         if station is not None:
             self.index = match_index(rows, station)
-        self.table.selectRow(self.index)
         self.refresh()
+        with QSignalBlocker(self.find):
+            self.find.setText(query)
+        self.search(query, self.index if station is not None else None)
+        self.find.setFocus()
+        self.find.selectAll()
 
     def verify_source(self):
         if (self.source_file.is_symlink() or sha256(self.source_file) != self.saved_digest or
@@ -153,17 +180,38 @@ class MassReview(QDialog):
                 self.notice.setText("도서 연결 보류. "+str(exc))
         self.select(self.table.currentIndex())
 
-    def search(self, text):
-        found = []
-        for i, row in enumerate(self.model.rows):
-            show = text.strip() in f'{row["station_label"]} {row["template"]} {row["flag"]}'
-            self.table.setRowHidden(i, not show)
-            if show:
-                found.append(i)
+    def search(self, text, target=None):
+        text = re.sub(r"^sta(?=[-0-9])", "sta ", text.strip().casefold())
+        tokens = re.sub(r"(?<=[0-9m])(?=일반|직전|직후)", " ", text).split()
+        matches = [i for i, row in enumerate(self.model.rows) if _matches(row, tokens)]
+        visible = set(matches)
+        extra = target is not None and target not in visible
+        if extra:
+            visible.add(target)
+        for i in range(len(self.model.rows)):
+            self.table.setRowHidden(i, i not in visible)
+        self.count.setText(f"{len(matches):,}건" + ("  ·  복귀 단면 1건 별도 표시" if extra else "")
+                           + "     PgUp / PgDn   단면 이동     Enter   도서 열기")
         for action in (self.drawings, self.edit_button):
-            action.setEnabled(bool(found))
-        if found and self.index not in found:
-            self.table.selectRow(found[0])
+            action.setEnabled(bool(visible))
+        if not visible:
+            self.table.clearSelection()
+            self.table.setCurrentIndex(self.model.index(-1, -1))
+            self.station.setText("검색 결과가 없습니다")
+            for widget in (self.location, self.notes, self.balance):
+                widget.clear()
+            self.details.model().reset({}, [])
+            self.chart.lines = ()
+            self.chart.update()
+            return
+        if target is None:
+            target = self.index if self.index in visible else matches[0]
+        self.table.selectRow(target)
+        self.select(self.table.currentIndex())
+
+    def remember_selection(self):
+        if self.book and self.edition and self.table.currentIndex().isValid():
+            remember(self.edition, self.book["stations"][self.index])
 
     def select(self, index):
         if not index.isValid():
@@ -192,14 +240,15 @@ class MassReview(QDialog):
 
     def open_book(self):
         from .road_sheets_dialog import RoadSheetsDialog
+        if not self.drawings.isEnabled():
+            return
         book = RoadSheetsDialog(self)
         try:
             book.connect_editor(self)
             book.exec()
             self.refresh()
             if book.return_index is not None:
-                self.find.clear()
-                self.table.selectRow(book.return_index)
+                self.search(self.find.text(), book.return_index)
                 self.edit()
         except (ValueError, OSError, KeyError, TypeError) as exc:
             self.notice.setText(str(exc))
@@ -208,6 +257,8 @@ class MassReview(QDialog):
 
     def editor(self):
         from .road_mass_dialog import MassDialog
+        if not self.table.currentIndex().isValid() or self.table.isRowHidden(self.index):
+            raise ValueError("표시된 단면을 선택하세요.")
         self.verify_source()
         target = self.saved_folder.parent
         outside(target, self.saved_folder, self.edition.path.parent if self.edition else None)
@@ -220,7 +271,7 @@ class MassReview(QDialog):
             dialog = self.editor()
             if dialog.exec() and dialog.saved:
                 self.saved = dialog.saved
-                self.index = dialog.section.currentIndex()
+                self.index = dialog.saved_index
                 self.accept()
             dialog.deleteLater()
         except (ValueError, OSError, TypeError, KeyError) as exc:

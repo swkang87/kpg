@@ -3,8 +3,9 @@ from copy import deepcopy
 import json
 from pathlib import Path
 
-from PySide6.QtWidgets import (QComboBox, QDialog, QFormLayout, QGridLayout, QHBoxLayout,
-                               QLineEdit, QPlainTextEdit, QTabWidget, QVBoxLayout, QWidget)
+from PySide6.QtCore import QSignalBlocker
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFormLayout, QGridLayout, QHBoxLayout,
+                               QPlainTextEdit, QPushButton, QTabWidget, QVBoxLayout, QWidget)
 
 from designcore.project import parse_json
 from designcore.road_materials import ITEMS
@@ -14,6 +15,7 @@ from .design_task import _file, _digest, _publish, _verify_inputs
 from .desktop_widgets import button, label
 from .road_mass import SCHEMA, snapshot
 from .road_mass_example import from_road
+from .road_navigation import StationField
 
 _FACE = {"single": "일반", "before": "직전", "after": "직후"}
 _KIND = {"lane": "차도", "shoulder": "길어깨", "extension": "확장", "walk": "보도"}
@@ -31,7 +33,7 @@ def _panel():
 
 
 def _field(value=""):
-    field = QLineEdit(str(value))
+    field = StationField(str(value))
     field.setObjectName("fieldValue")
     return field
 
@@ -55,6 +57,9 @@ class MassDialog(QDialog):
             if "path" in data[key]:
                 design_road._source(self.path.parent, data[key], self.tracked)
         self.rows = []
+        self.saved_index = None
+        self.pending = {}
+        self.loading = False
         if result and result.get("format") == "KPG-road-mass-result/1":
             if result["project_sha256"] != self.tracked[self.path] or any(
                     "path" in data[k] and result["input"][k]["sha256"] != self.tracked[
@@ -62,12 +67,13 @@ class MassDialog(QDialog):
                 raise ValueError("방금 계산한 입력과 현재 자료가 다릅니다. 다시 계산하세요.")
             self.rows = result["sections"]
         self.setWindowTitle("공종별 도로  |  표준횡단과 수량")
-        self.resize(850, 665)
+        self.resize(890, 690)
         layout = QVBoxLayout(self)
         layout.addWidget(label("표준횡단과 수량", "hero"))
         self.section = QComboBox()
         for r in self.rows:
-            self.section.addItem(f"{r['station_label']}    {_FACE[r['face']]}    /    {r['template']}")
+            caption = f"{r['station_label']}    {_FACE[r['face']]}    /    {r['template']}"
+            self.section.addItem(caption, caption)
         self.section.setVisible(bool(self.rows))
         layout.addWidget(self.section)
         self.tabs = QTabWidget()
@@ -109,6 +115,8 @@ class MassDialog(QDialog):
         actions.addWidget(self.back)
         actions.addWidget(self.apply)
         layout.addLayout(actions)
+        for action in self.findChildren(QPushButton):
+            action.setAutoDefault(False)
         if self.rows:
             self.select(0)
             self.section.currentIndexChanged.connect(self.select)
@@ -119,7 +127,22 @@ class MassDialog(QDialog):
 
     def _areas(self):
         tab = _panel()
-        grid = QGridLayout(tab)
+        panel = QVBoxLayout(tab)
+        bar = QHBoxLayout()
+        self.series = QCheckBox("한 항목만 입력")
+        self.item = QComboBox()
+        self.item.setAccessibleName("연속 입력 공종")
+        for key, name in ITEMS.items():
+            self.item.addItem(name, key)
+        self.item.setEnabled(False)
+        bar.addWidget(self.series)
+        bar.addWidget(self.item)
+        bar.addStretch()
+        self.progress = label("PgUp / PgDn   단면 이동", "muted")
+        bar.addWidget(self.progress)
+        panel.addLayout(bar)
+        grid = QGridLayout()
+        panel.addLayout(grid, 1)
         grid.setContentsMargins(22, 13, 22, 16)
         for i, weight in enumerate([2, 3, 3, 4]):
             grid.setColumnStretch(i, weight)
@@ -131,11 +154,17 @@ class MassDialog(QDialog):
         for j, (key, text) in enumerate(ITEMS.items(), 2):
             values = label("", "reading"), label("", "reading"), _field()
             self.manual[key] = values
+            values[2].setAccessibleName(text+" 수동 면적 ㎡")
+            values[2].advance.connect(lambda k=key: self.advance(k))
+            values[2].step.connect(self.move)
+            values[2].textChanged.connect(lambda text, k=key: self._preview(k))
             grid.addWidget(label(text, "reading"), j, 0)
             for i, w in enumerate(values, 1):
                 grid.addWidget(w, j, i)
         grid.addWidget(label("0은 면적 0으로 반영합니다. 빈칸은 자동값으로 돌아갑니다.", "muted"), 8, 0, 1, 4)
-        self.tabs.addTab(tab, "단면별 수량")
+        self.tabs.addTab(tab, "토공량조정")
+        self.series.toggled.connect(self._series_mode)
+        self.item.currentIndexChanged.connect(self._focus_item)
 
     def _widths(self):
         tab = _panel()
@@ -144,14 +173,106 @@ class MassDialog(QDialog):
         self.widths.setHorizontalSpacing(15)
         self.tabs.addTab(tab, "이 단면의 표준횡단")
 
-    def select(self, i):
-        if hasattr(self, "index") and self._local_changed():
-            self.section.blockSignals(True)
-            self.section.setCurrentIndex(self.index)
-            self.section.blockSignals(False)
-            self.info.setText("먼저 변경한 단면을 저장하거나 취소하세요.")
+    def _series_mode(self, checked):
+        if checked and (self._local_changed() or self.raw.document().isModified() or
+                        self.policy.document().isModified() or self.survey.isModified()):
+            with QSignalBlocker(self.series):
+                self.series.setChecked(False)
+            self.info.setText("한 단면의 변경을 먼저 저장하거나 취소하세요.")
             return
+        for n in range(1, self.tabs.count()):
+            self.tabs.setTabEnabled(n, not checked)
+        self.item.setEnabled(checked)
+        if checked:
+            self.note.clear()
+            self.note.setPlaceholderText("이번에 바꾼 단면에 공통으로 기록할 사유")
+            self._focus_item()
+        else:
+            self.note.setPlaceholderText("수동 면적 또는 폭·경사를 바꾼 이유를 적으세요")
+            for _, _, field in self.manual.values():
+                field.setEnabled(True)
+            self.progress.setText("PgUp / PgDn   단면 이동")
+            self._show(self.index)
+
+    def _focus_item(self):
+        key = self.item.currentData()
+        for name, (_, _, field) in self.manual.items():
+            field.setEnabled(name == key)
+        field = self.manual[key][2]
+        field.setFocus()
+        field.selectAll()
+        self._preview(key)
+
+    def _value(self, key):
+        text = self.manual[key][2].text().strip()
+        return positive(float(text), "수동 면적", zero=True) if text else None
+
+    def _preview(self, key):
+        if self.loading or not hasattr(self, "index"):
+            return
+        row = self.rows[self.index]
+        series = self.series.isChecked()
+        if series and key != self.item.currentData():
+            return
+        try:
+            value = self._value(key)
+        except (ValueError, OverflowError):
+            if series:
+                self.series.setEnabled(False)
+                self.item.setEnabled(False)
+            self.info.setText("0 이상의 유한한 면적을 입력하거나 빈칸으로 두세요.")
+            return
+        after = f"자동 {row['auto_m2'][key]:g}" if value is None else f"수동 {value:g}"
+        if series:
+            caption = self.section.itemData(self.index)
+            if value != row["manual_m2"].get(key):
+                caption += f"    ·    {ITEMS[key]}  {after} ㎡   (저장 전)"
+                self.pending[self.index] = value
+            else:
+                self.pending.pop(self.index, None)
+            self.section.setItemText(self.index, caption)
+            self.series.setEnabled(not self.pending)
+            self.item.setEnabled(not self.pending)
+            self.progress.setText(f"저장 전 {len(self.pending)}건    ·    Enter   다음 단면    ·    PgUp / PgDn   이동")
+        self.info.setText(f"{ITEMS[key]}    현재 채택 {row['area_m2'][key]:g} ㎡    →    {after} ㎡    ·    사본 저장 전")
+
+    def advance(self, key):
+        if self.series.isChecked() and self.item.currentData() == key:
+            try:
+                self._value(key)
+            except (ValueError, OverflowError):
+                self.info.setText("수동 면적을 확인한 후 이동하세요.")
+                return
+            self.move(1)
+
+    def move(self, step):
+        target = self.index + step
+        if 0 <= target < len(self.rows):
+            self.section.setCurrentIndex(target)
+        elif self.series.isChecked():
+            self._focus_item()
+            self.info.setText(("마지막" if step > 0 else "첫")+" 단면입니다. 입력값은 사본 저장 전입니다.")
+
+    def select(self, i):
+        if hasattr(self, "index"):
+            if self.series.isChecked():
+                try:
+                    self._value(self.item.currentData())
+                except (ValueError, OverflowError):
+                    with QSignalBlocker(self.section):
+                        self.section.setCurrentIndex(self.index)
+                    self.info.setText("수동 면적을 확인한 후 이동하세요.")
+                    return
+            elif self._local_changed():
+                with QSignalBlocker(self.section):
+                    self.section.setCurrentIndex(self.index)
+                self.info.setText("먼저 변경한 단면을 저장하거나 취소하세요.")
+                return
+        self._show(i)
+
+    def _show(self, i):
         self.index = i
+        self.loading = True
         row = self.rows[i]
         self.level.setText(f"지반고 {row['ground_z_m']:.3f} m     계획고 {row['design_z_m']:.3f} m     "
                            f"절토 {row['cut_m2']:.3f} ㎡     성토 {row['fill_m2']:.3f} ㎡")
@@ -159,8 +280,14 @@ class MassDialog(QDialog):
             raw.setText(f"{row['raw_m2'][k]:,.6f}")
             auto.setText(str(row["auto_m2"][k]))
             v = row["manual_m2"].get(k)
+            if self.series.isChecked() and k == self.item.currentData() and i in self.pending:
+                v = self.pending[i]
             manual.setText("" if v is None else str(v))
             manual.setPlaceholderText("자동")
+        self.loading = False
+        if self.series.isChecked():
+            self._focus_item()
+            return
         self.note.setText(row["note"])
         t = self.data["templates"][row["template"]]
         g = self.widths
@@ -194,12 +321,37 @@ class MassDialog(QDialog):
     def _local_changed(self):
         return self._local() != self.initial
 
+    def _series_edits(self, data):
+        key = self.item.currentData()
+        self._value(key)
+        if not self.pending:
+            raise ValueError("수동으로 변경한 단면이 없습니다.")
+        note = design_road._label(self.note.text().strip(), "변경 사유")
+        edits = data.setdefault("edits", [])
+        by_key = {(e["station_m"], e["face"]): e for e in edits}
+        for i, value in sorted(self.pending.items()):
+            row = self.rows[i]
+            position = row["station_m"], row["face"]
+            entry = by_key.get(position)
+            if entry is None:
+                entry = dict(station_m=position[0], face=position[1])
+                edits.append(entry)
+            manual = entry.setdefault("manual_m2", {})
+            if value is None:
+                manual.pop(key, None)
+            else:
+                manual[key] = value
+            entry["note"] = note
+        return data
+
     def changed(self):
         data = parse_json(self.raw.toPlainText())
         if not isinstance(data, dict) or data.get("schema_version") != SCHEMA:
             raise ValueError("공종별 설계 입력 판본을 확인하세요")
         data["policy"] = parse_json(self.policy.toPlainText())
         data["survey_half_m"] = positive(float(self.survey.text()), "조사 반폭")
+        if self.rows and self.series.isChecked():
+            return self._series_edits(data)
         if not self.rows or not self._local_changed():
             return data
         if self.raw.document().isModified():
@@ -238,6 +390,9 @@ class MassDialog(QDialog):
                 _verify_inputs(self.tracked)
             folder, _ = _publish(self.output, "road-edit", build)
             self.saved = folder/"input/project.json"
+            if self.rows:
+                self.saved_index = (next(reversed(self.pending)) if self.pending and self.index not in self.pending
+                                    else self.index)
         except (ValueError, TypeError, KeyError, OSError, OverflowError) as exc:
             self.info.setText(f"입력 확인    {exc}")
             return
