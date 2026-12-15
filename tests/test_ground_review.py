@@ -217,7 +217,8 @@ def test_prior_patch_id_position_and_history_damage(road, tmp_path):
     with pytest.raises(ValueError, match="기준"):
         screen_survey(path, mesh, dict(design, vertical_datum="다름"), history)
     record = history/"00000001.json"
-    record.write_text(record.read_text().replace("moved-id", "other-id"))
+    # Windows 기본 인코딩과 줄바꿈에 관계없이 관측 ID만 바꾼다.
+    record.write_bytes(record.read_bytes().replace(b"moved-id", b"other-id"))
     with pytest.raises(ValueError, match="지문"):
         screen_survey(path, mesh, design, history)
 
