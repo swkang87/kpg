@@ -4,8 +4,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
 
-from PySide6.QtCore import Qt, QPointF
-from PySide6.QtGui import QColor, QPen, QPolygonF
+from PySide6.QtCore import Qt, QPointF, QTimer
+from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout,
                                QLineEdit, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
 from shapely import Point, Polygon
@@ -24,9 +24,24 @@ class SurveyCanvas(PlanCanvas):
         self.axis = None
         self.levels = []
         self.route = None
+        self.plan_path = []
+
+    def paintEvent(self, event):
+        if self.base or not self.plan_path:
+            return super().paintEvent(event)
+        # 직접 입력은 현황도 없이도 측점의 진행 방향과 지형 위치를 확인한다.
+        east, north = zip(*self.plan_path)
+        self.anchor = QPointF((min(east)+max(east))/2, (min(north)+max(north))/2)
+        self.scale = min((self.width()-100)/max(1, max(east)-min(east)),
+                         (self.height()-80)/max(1, max(north)-min(north)))
+        with QPainter(self) as painter:
+            painter.fillRect(self.rect(), QColor("#111c27"))
+            painter.setRenderHint(QPainter.Antialiasing)
+            self._draw(painter)
 
     def _draw(self, painter):
-        super()._draw(painter)
+        if self.base:
+            super()._draw(painter)
         painter.setPen(Qt.NoPen)
         painter.setBrush(QColor("#81b2cc"))
         for x, y, _ in self.levels:
@@ -54,6 +69,11 @@ class SurveyCanvas(PlanCanvas):
             painter.drawLine(self.screen(a), self.screen(b))
             painter.drawText(self.screen(a)+QPointF(-31, -5), "시점")
             painter.drawText(self.screen(b)+QPointF(7, -5), "종점")
+        if self.plan_path:
+            painter.setPen(QPen(QColor("#ffce5c"), 3))
+            painter.drawPolyline(QPolygonF([self.screen(p) for p in self.plan_path]))
+            for code, pos in (("BP", self.plan_path[0]), ("EP", self.plan_path[-1])):
+                painter.drawText(self.screen(pos)+QPointF(5, -8), code)
         if self.route:
             painter.setPen(QPen(QColor("#ffd16a"), 2.2))
             for f in self.base.features:
@@ -94,6 +114,7 @@ class StartDialog(QDialog):
         screen = self.screen().availableGeometry()
         self.resize(min(1260, screen.width()-28), min(840, screen.height()-58))
         self.base = self.surface = self.job = self.document = self.restored = None
+        self.plan = None
         self.example_root = None
         self.started = perf_counter()
         self.chosen, self.candidates = {}, {}
@@ -104,8 +125,10 @@ class StartDialog(QDialog):
         header.addWidget(label("현황과 지형에서 종횡단·토공량까지", "muted"))
         header.addStretch()
         self.sample = button("단지 예제 열기", "map-outline", self.demo)
+        self.sample_road = button("도로 예제 열기", "map-outline", lambda: self.demo(road=True))
         self.resume = button("저장판 이어 열기", "folder-open-outline", self.reopen)
         header.addWidget(self.sample)
+        header.addWidget(self.sample_road)
         header.addWidget(self.resume)
         self.basics.addLayout(header)
         self.basics.addWidget(rule())
@@ -180,6 +203,8 @@ class StartDialog(QDialog):
         self.remove = QCheckBox("기존 포장 철거량 별도 산정")
         self.strip_width, self.depth = _input("중심 기준 전폭"), _input("깊이")
         a.addRow("중심선", self.layer)
+        self.plan_button = button("선형계획   ·   BP / IP / EP", "", self.plan_edit)
+        a.addRow(self.plan_button)
         a.addRow(self.reverse)
         a.addRow("계획고", _pair(self.start_z, self.end_z))
         a.addRow("좌 / 우 반폭", _pair(self.left, self.right))
@@ -227,6 +252,7 @@ class StartDialog(QDialog):
         self.boundary.currentIndexChanged.connect(self.boundary_changed)
         self.axis.currentIndexChanged.connect(self.reset_points)
         self.layer.currentIndexChanged.connect(self.reset_points)
+        self.reverse.toggled.connect(self.refresh)
         self.interval.textChanged.connect(self.refresh)
         self.margin.textChanged.connect(self.refresh)
         self.canvas.picked.connect(self.clicked)
@@ -264,6 +290,33 @@ class StartDialog(QDialog):
         self.canvas.points = []
         self.refresh()
 
+    def plan_edit(self):
+        from .design_plan_dialog import PlanDialog
+        seed = self.plan or {}
+        if len(self.canvas.points) == 2:
+            seed = dict(ips=[dict(e_m=e, n_m=n) for e, n in self.canvas.points])
+        if seed and self.reverse.isChecked():
+            seed = dict(seed, ips=seed["ips"][::-1])
+        dialog = PlanDialog(self, seed, self.interval.text().strip() or "10")
+        try:
+            if dialog.exec():
+                self.use_plan(dialog.plan)
+        finally:
+            dialog.deleteLater()
+
+    def use_plan(self, plan):
+        self.plan = plan
+        self.reverse.setChecked(False)
+        self.interval.setText(str(plan["station_interval_m"]))
+        title = "선형계획 · IP 직접 입력"
+        if self.layer.findText(title) < 0:
+            self.layer.addItem(title, None)
+        self.layer.setCurrentIndex(self.layer.findText(title))
+        self.reset_points()
+
+    def direct_plan(self):
+        return self.mode.currentIndex() == 1 and self.layer.currentData() is None and self.plan is not None
+
     def pick_map(self):
         path = QFileDialog.getOpenFileName(self, "현황 평면 선택", "", "현황 DXF (*.dxf)")[0]
         if path:
@@ -274,7 +327,7 @@ class StartDialog(QDialog):
         if path:
             self._start("terrain", lambda: start.read_surface(path))
 
-    def demo(self):
+    def demo(self, *, road=False):
         if not self.example_root:
             self.example_root = TemporaryDirectory(prefix="kpg-demo-")
 
@@ -282,7 +335,7 @@ class StartDialog(QDialog):
             p, t = start.example(self.example_root.name)
             return BaseMap(p), start.read_surface(t)
 
-        self._start("sample", example)
+        self._start("sample_road" if road else "sample", example)
 
     def reopen(self):
         folder = QFileDialog.getExistingDirectory(self, "다른 PC에서 받은 설계 또는 저장한 판의 폴더 선택")
@@ -322,6 +375,7 @@ class StartDialog(QDialog):
         if self.example_root and self.action in ("map", "terrain"):
             # 예제 뒤에 직원의 첫 입력을 열면 양쪽의 예제 경로와 계획고를 모두 비운다.
             self.base = self.surface = self.canvas.base = None
+            self.plan = None
             self.chosen.clear()
             self.candidates.clear()
             self.boundary.clear()
@@ -331,12 +385,20 @@ class StartDialog(QDialog):
             self.terrain_file.setText("지형 선택   ·   CSV / KPGTIN / DXF")
             self.map_file.setToolTip("")
             self.terrain_file.setToolTip("")
-            for edit in (self.name, self.level, self.start_z, self.end_z, self.crs, self.datum):
+            for edit in (self.name, self.level, self.start_z, self.end_z, self.crs, self.datum,
+                         self.pavement, self.strip_width, self.depth, self.reviewer, self.reason, self.gap):
                 edit.clear()
+            self.remove.setChecked(False)
+            self.reverse.setChecked(False)
+            self.stage.setCurrentIndex(0)
+            for edit, value in ((self.left, "3"), (self.right, "3"), (self.cross, "0"),
+                                (self.interval, "10"), (self.max_edge, "30"), (self.max_slope, "70")):
+                edit.setText(value)
             self.example_root.cleanup()
             self.example_root = None
-        if self.action == "sample":
-            self.mode.setCurrentIndex(0)
+        if self.action in ("sample", "sample_road"):
+            road = self.action == "sample_road"
+            self.mode.setCurrentIndex(1 if road else 0)
             self.set_map(job.result[0])
             self.surface = job.result[1]
             self.name.setText("연습 단지   2,400 ㎡")
@@ -349,9 +411,29 @@ class StartDialog(QDialog):
             self.max_edge.setText("30")
             self.max_slope.setText("70")
             self.boundary.setCurrentIndex(self.boundary.findData(next(iter(self.candidates))))
-            self.add_block()
+            if road:
+                self.name.setText("연습 도로   원곡선")
+                self.start_z.setText("29")
+                self.end_z.setText("29")
+                self.cross.setText("0")
+                self.pavement.setText("0")
+                self.left.setText("3")
+                self.right.setText("3")
+                self.remove.setChecked(False)
+                self.use_plan(dict(start_sta_m=0, station_interval_m=10,
+                                   ips=[dict(e_m=0, n_m=0), dict(e_m=40, n_m=0, radius_m=10),
+                                        dict(e_m=40, n_m=40)]))
+            else:
+                self.add_block()
         elif self.action == "map":
+            pending = self.plan if self.base is None and self.direct_plan() else None
+            reverse = self.reverse.isChecked()
             self.set_map(job.result)
+            if pending:
+                interval = self.interval.text()
+                self.use_plan(pending)
+                self.interval.setText(interval)
+                self.reverse.setChecked(reverse)
         elif self.action == "terrain":
             if not self.surface or self.surface.digest != job.result.digest:
                 self.stage.setCurrentIndex(0)
@@ -360,11 +442,12 @@ class StartDialog(QDialog):
             self.crs.setText(self.surface.crs)
             self.datum.setText(self.surface.datum)
         self.show_surface()
-        self.status.setText("설계 연습   /   지반고 30 m. 계획고를 바꿔 물량을 비교해 보세요." if self.action == "sample"
+        self.status.setText("설계 연습   /   지반고 30 m. 계획고를 바꿔 물량을 비교해 보세요." if self.action in ("sample", "sample_road")
                             else "현황도와 지형의 단위·위치, 사용 범위를 확인하세요.")
 
     def set_map(self, base):
         self.base = base
+        self.plan = None
         self.chosen.clear()
         self.canvas.load(base)
         self.canvas.points = []
@@ -404,6 +487,8 @@ class StartDialog(QDialog):
         self.refresh()
 
     def clicked(self, pt):
+        if self.direct_plan():
+            return
         site = self.mode.currentIndex() == 0
         if site and self.axis.currentData() != "draw" and self.boundary.currentData():
             near = [(poly.area, h) for h, (_, _, poly) in self.candidates.items()
@@ -463,6 +548,7 @@ class StartDialog(QDialog):
         c = self.canvas
         c.outlines = list(self.chosen.values()) if site else []
         c.axis = c.route = None
+        c.plan_path = []
         c.handles = [self.boundary.currentData()] if site and self.boundary.currentData() else []
         c.mode = "draw" if site or not self.layer.currentData() else "select"
         if site:
@@ -483,6 +569,16 @@ class StartDialog(QDialog):
             c.route = self.layer.currentData()
             title = "도로   /   "+(c.route or "직선 지정")
             hint = "중심선 전용 레이어를 선택하세요." if c.route else "현황에서 시점과 종점을 차례로 찍으세요."
+            if self.direct_plan():
+                from designcore.alignment import build_alignment
+                from .design_plan_dialog import trace
+                line = build_alignment(self.plan["ips"], self.plan["start_sta_m"])
+                c.plan_path = trace(line)
+                if self.reverse.isChecked():
+                    c.plan_path.reverse()
+                c.mode = "pan"
+                title = f"선형계획   /   연장 {line.end_sta_m-line.start_sta_m:,.3f} m"
+                hint = "선형계획에서 교점과 곡선 반경을 조정하세요. 계획고와 좌우는 진행 방향 기준입니다."
         self.figures.setText(title[:32])
         self.help.setText(hint)
         c.update()
@@ -492,8 +588,8 @@ class StartDialog(QDialog):
                 for i, vertices in enumerate(self.chosen.values())]
 
     def config(self):
-        if self.surface is None or self.base is None:
-            raise ValueError("현황 DXF와 지형을 선택하세요.")
+        if self.surface is None or (self.base is None and not self.direct_plan()):
+            raise ValueError("지형과 현황 DXF를 선택하거나 도로 선형계획을 직접 입력하세요.")
         if self.surface.crs:
             terrain = dict(kind="tin_link", stage=self.stage.currentData(), reviewer=self.reviewer.text().strip(),
                            reason=self.reason.text().strip())
@@ -512,7 +608,8 @@ class StartDialog(QDialog):
                 raise ValueError("여유폭은 0 이상이어야 합니다.")
             cfg.update(direction=self.axis.currentData(), margin=margin, blocks=self.blocks(_number(self.level, "계획고")))
         else:
-            cfg.update(layer=self.layer.currentData(), reverse=self.reverse.isChecked(),
+            cfg.update(layer=self.layer.currentData() or "", reverse=self.reverse.isChecked(),
+                       plan=self.plan if self.direct_plan() else None,
                        start_z=_number(self.start_z, "시점 계획고"), end_z=_number(self.end_z, "종점 계획고"),
                        left=_number(self.left, "좌측 반폭"), right=_number(self.right, "우측 반폭"),
                        pavement=_number(self.pavement, "포장 두께"), cross=_number(self.cross, "횡단경사"))
@@ -538,11 +635,16 @@ class StartDialog(QDialog):
             super().done(result)
 
 
-def launch(window, *, terrain=None, expected=None, base=None, folder=None):
+def launch(window, *, terrain=None, expected=None, base=None, folder=None, road_sample=False, plan_first=False):
     from .design_editor import DesignEditor
     start_dialog = StartDialog(window)
     try:
-        if folder is not None:
+        if plan_first:
+            start_dialog.mode.setCurrentIndex(1)
+            QTimer.singleShot(0, start_dialog.plan_edit)
+        elif road_sample:
+            start_dialog.demo(road=True)
+        elif folder is not None:
             start_dialog.resume_folder(folder)
         elif terrain is not None:
             def read_linked():

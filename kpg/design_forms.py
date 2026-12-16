@@ -4,7 +4,8 @@ from decimal import Decimal, InvalidOperation
 from math import isfinite
 import re
 
-from PySide6.QtCore import QSignalBlocker, Signal
+from PySide6.QtCore import QSignalBlocker, Signal, Qt
+from PySide6.QtGui import QShortcut, QKeySequence
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QHeaderView, QInputDialog,
     QLineEdit, QScrollArea, QSizePolicy, QStackedWidget, QStyledItemDelegate,
@@ -98,8 +99,10 @@ class _Rows(QWidget):
         layout.setSpacing(4)
         bar = QHBoxLayout()
         bar.addWidget(label(title), 1)
-        bar.addWidget(_action("행 추가", self.add))
-        bar.addWidget(_action("삭제", self.remove))
+        self.add_row = _action("행 추가", self.add)
+        self.delete_row = _action("삭제", self.remove)
+        bar.addWidget(self.add_row)
+        bar.addWidget(self.delete_row)
         layout.addLayout(bar)
         self.table = table = QTableWidget(0, len(columns))
         table.setAccessibleName(title)
@@ -163,6 +166,49 @@ class _Rows(QWidget):
                 else:
                     row[key] = _number(text, where, row.get(key))
         return result
+
+
+class PlanIPs(_Rows):
+    """RP의 X(북), Y(동) 순서로 표시하고 내부 좌표는 E,N을 유지한다."""
+    def __init__(self):
+        super().__init__("교점 IP", (("e_m", "Y · E (m)"), ("n_m", "X · N (m)"), ("radius_m", "R (m)")))
+        self.table.horizontalHeader().moveSection(1, 0)
+        self.add_row.setText("IP 삽입")
+        self.add_row.setToolTip("선택한 점 다음에 삽입합니다. EP는 마지막에 유지합니다.")
+        self.edited.connect(self._names)
+
+    def shortcuts(self):
+        for keys, slot in (("Ctrl+N", self.add), ("Ctrl+Y", self.remove)):
+            action = QShortcut(QKeySequence(keys), self)
+            action.setContext(Qt.WidgetWithChildrenShortcut)
+            action.activated.connect(slot)
+
+    def _names(self):
+        n = len(self.raw)
+        with QSignalBlocker(self.table):
+            self.table.setVerticalHeaderLabels([
+                "BP" if not i else "EP" if i == n-1 else f"IP{i}" for i in range(n)])
+
+    def load(self, rows):
+        super().load(rows)
+        self._names()
+
+    def add(self):
+        if len(self.raw) >= 2 and self.table.currentRow() in (-1, len(self.raw)-1):
+            self.table.setCurrentCell(len(self.raw)-2, 1)
+        super().add()
+        self.table.setCurrentCell(self.table.currentRow(), 1)
+
+    def remove(self):
+        if 0 < self.table.currentRow() < len(self.raw)-1:
+            super().remove()
+
+    def values(self):
+        rows = super().values()
+        for row in rows:
+            if row.get("radius_m") == 0:
+                row.pop("radius_m")
+        return rows
 
 
 class _Template(QWidget):
@@ -306,8 +352,12 @@ class RoadForms(QTabWidget):
             bar.addWidget(label(name))
             bar.addWidget(item, 1)
         plan.addLayout(bar)
-        self.ips = _Rows("교점 IP", (("e_m", "E (m)"), ("n_m", "N (m)"), ("radius_m", "R (m)")))
+        self.ips = PlanIPs()
         plan.addWidget(self.ips, 1)
+        self.plan_length = _hint("")
+        plan.addWidget(self.plan_length)
+        self.direction = _action("진행 방향 반전", self.reverse_plan)
+        plan.addWidget(self.direction)
         vertical = tab("종단")
         vertical.addWidget(_hint("시점부터 종점까지 거리순으로 입력하세요. 종곡선이 없으면 VCL은 비워 둡니다."))
         self.profile = _Rows("종단 교점 VPI", (("station_m", "거리 (m)"), ("elevation_m", "계획고 (m)"),
@@ -358,8 +408,8 @@ class RoadForms(QTabWidget):
         self._specs = self._project["templates"].copy()
         editable = alignment is not None
         axis = alignment if editable else project["alignment"]
-        note = "꺾이는 내부 교점에만 반경 R을 입력하세요." if editable else (
-            "DXF 중심선은 읽기 전용입니다. 원본 도면에서 수정하세요.")
+        note = "선형계획   /   X는 북쪽, Y는 동쪽입니다. 꺾이는 IP에 R을 입력하세요." if editable else (
+            "DXF 중심선은 읽기 전용입니다. 새 도로에서 선형계획으로 직접 입력할 수 있습니다.")
         if "stations" in project:
             note += " 지정 측점이 정규 간격에 우선합니다."
         self.plan_note.setText(note)
@@ -368,6 +418,19 @@ class RoadForms(QTabWidget):
             item.setReadOnly(not editable)
         self.ips.setEnabled(editable)
         self.ips.load(axis.get("ips", []))
+        self.plan_length.clear()
+        self.linked_bounds = None
+        self.direction.setVisible(editable)
+        self.direction.setEnabled(editable and not any(project.get(k) for k in (
+            "changes", "overrides", "stations", "work_items", "pavement_boundary", "ground_features"))
+            and len(project["profile"]) == 2)
+        self.direction.setToolTip("구간 지정이나 추가 공종이 없는 단순 도로에만 적용합니다.")
+        if editable:
+            line = build_alignment(axis["ips"], axis["start_sta_m"])
+            self._show_length(line)
+            bounds = line.start_sta_m, line.end_sta_m
+            if tuple(r["station_m"] for r in project["profile"]) == bounds:
+                self.linked_bounds = bounds
         for key in ("profile", "changes", "overrides"):
             getattr(self, key).load(project.get(key, []))
         self.error.hide()
@@ -383,6 +446,26 @@ class RoadForms(QTabWidget):
                 combo.setCurrentText(key if key in self._specs else project["template"])
         self._choose(self.selector.currentText())
         self.setEnabled(True)
+
+    def _show_length(self, line):
+        self.plan_length.setText(f"연장 {line.end_sta_m-line.start_sta_m:,.3f} m    /    "
+                                 f"종점 {line.end_sta_m:,.3f} m    /    원곡선 {len(line.curves)}개")
+
+    def reverse_plan(self):
+        from PySide6.QtWidgets import QMessageBox
+        try:
+            data, axis = self.values()
+            if not axis or len(data["profile"]) != 2 or any(data.get(k) for k in ("changes", "overrides")):
+                raise ValueError("구간과 종단을 확인하세요. 단순 도로에서만 진행 방향을 바꿀 수 있습니다.")
+        except ValueError as exc:
+            self.plan_length.setText(str(exc))
+            return
+        if QMessageBox.question(self, "진행 방향 반전",
+                "BP와 EP를 바꾸고 교점을 역순으로 배치합니다.\n"
+                "시종점 계획고와 좌우 반폭은 입력한 순서대로 새 방향에 적용됩니다. 계속하시겠습니까?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes:
+            self.ips.load(axis["ips"][::-1])
+            self.edited.emit()
 
     def _choose(self, name):
         if name not in self._specs:
@@ -423,13 +506,23 @@ class RoadForms(QTabWidget):
             raise ValueError("먼저 도로 설계를 여세요")
         data, axis = deepcopy(self._project), deepcopy(self._alignment)
         if axis is not None:
+            self.plan_length.clear()
             axis["start_sta_m"] = self.start.value(axis["start_sta_m"])
             axis["station_interval_m"] = self.interval.value(axis["station_interval_m"])
             if axis["station_interval_m"] <= 0:
                 raise ValueError("측점 간격은 양수여야 합니다")
             axis["ips"] = self.ips.values()
             line = build_alignment(axis["ips"], axis["start_sta_m"])
+            self._show_length(line)
         data["profile"] = self.profile.values()
+        if self.linked_bounds and tuple(r["station_m"] for r in data["profile"]) == self.linked_bounds:
+            bounds = line.start_sta_m, line.end_sta_m
+            if bounds != self.linked_bounds:
+                for r, station in zip(data["profile"], bounds):
+                    r["station_m"] = station
+                self.profile.load(data["profile"])
+                self.linked_bounds = bounds
+                self.plan_length.setText(self.plan_length.text()+"   ·   종단 시종점 연동")
         build_profile(data["profile"])
         for name, page in self._pages.items():
             try:

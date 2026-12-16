@@ -408,7 +408,7 @@ class DesignEditor(QDialog):
                 prompt.setText(
                     "같은 지형·노선과 단면으로 별도 계산판을 만듭니다. 원 설계판은 유지됩니다.\n"
                     "포장 총두께와 노상 0 m를 적용합니다. 토사절토 수동 면적은 소수 첫째 자리로 채택합니다.\n"
-                    "계속하시겠습니까?")
+                    "선형 검토 이력은 원 설계판에서 확인하세요. 계속하시겠습니까?")
                 create = prompt.addButton("계산판 만들기", QMessageBox.AcceptRole)
                 prompt.addButton("취소", QMessageBox.RejectRole)
                 prompt.exec()

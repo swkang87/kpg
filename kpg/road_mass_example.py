@@ -61,7 +61,12 @@ def from_road(data, path, tracked, *, keep_edges=False):
     design_road._validate(data)
     base = "name alignment_id horizontal_crs vertical_datum length_unit alignment terrain profile template".split()
     extras = data.keys() - set(base) - set("schema_version revision templates changes overrides stations work_items quantity_policy".split())
-    if data.get("geometry_reviews") == []:
+    if keep_edges:
+        # 이력과 검토 결과는 저장된 도로판에 남긴다. 수동 설계기준을 공종판에 승계하지 않는다.
+        extras.difference_update(("scenario_role", "base_revision", "change_note"))
+    reviews = data.get("geometry_reviews")
+    if reviews == [] or (keep_edges and isinstance(reviews, list) and all(
+            isinstance(row, dict) and row.get("manual") is None for row in reviews)):
         extras.discard("geometry_reviews")
     if (extras or data.get("work_items") or set(data.get("quantity_policy", {})) - {"transition_mode"}
             or data.get("quantity_policy", {}).get("transition_mode") not in (None, "existing_only", "warn_and_suggest")):

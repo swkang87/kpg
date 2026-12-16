@@ -100,9 +100,18 @@ def site_axis(blocks, interval, direction="east", points=(), margin=0):
 def road_input(folder, base, cfg):
     rev = cfg["reverse"]
     interval = cfg["interval"]
+    plan = cfg.get("plan")
     if cfg["layer"]:
+        if plan is not None:
+            raise ValueError("IP 선형과 DXF 중심선 중 하나를 선택하세요.")
         spec = dict(path="existing.dxf", layer=cfg["layer"], start_sta_m=0,
                     station_interval_m=interval, reverse=rev, sha256=base.digest)
+    elif plan is not None:
+        ips = plan["ips"]
+        _save(folder/"alignment.json", dict(schema_version="KPG-alignment/1",
+              start_sta_m=plan["start_sta_m"], station_interval_m=interval,
+              ips=ips[::-1] if rev else ips))
+        spec = dict(path="alignment.json")
     else:
         pts = cfg["points"][::-1] if rev else cfg["points"]
         if len(pts) != 2:
@@ -117,7 +126,7 @@ def road_input(folder, base, cfg):
     if cfg.get("removal"):
         template["removal"] = cfg["removal"]
     return dict(alignment_id="본선", alignment=spec,
-                profile=[dict(station_m=0, elevation_m=cfg["start_z"]),
+                profile=[dict(station_m=line.start_sta_m, elevation_m=cfg["start_z"]),
                          dict(station_m=line.end_sta_m, elevation_m=cfg["end_z"])],
                 template="기본", templates={"기본": template}, work_items={},
                 quantity_policy=dict(transition_mode="existing_only"))
@@ -131,9 +140,9 @@ def _copy(path, dest, digest):
 
 def create(parent, base, surface, cfg):
     """새 프로젝트 사본에만 기록한다. 실패하면 작성 중인 사본만 정리한다."""
-    if not base or not surface:
-        raise ValueError("현황 DXF와 지형을 선택하세요.")
-    if (base.doc.units == 0 or surface.unit_missing) and not cfg.get("metric"):
+    if not surface or not base and (cfg["site"] or not cfg.get("plan") or cfg.get("layer")):
+        raise ValueError("현황 DXF와 지형을 선택하세요. 도로 선형계획 직접 입력은 지형만 필요합니다.")
+    if (base and base.doc.units == 0 or surface.unit_missing) and not cfg.get("metric"):
         raise ValueError("단위가 지정되지 않은 DXF 한 단위가 1 m인지 확인하세요.")
     name = _label(cfg["name"], "설계명")
     crs = _label(cfg["crs"], "평면좌표계")
@@ -144,7 +153,8 @@ def create(parent, base, surface, cfg):
     parent.mkdir(exist_ok=True, parents=True)
     folder = Path(mkdtemp(prefix=("단지" if site else "도로")+" 설계 ", dir=parent))
     try:
-        _copy(base.path, folder/"existing.dxf", base.digest)
+        if base:
+            _copy(base.path, folder/"existing.dxf", base.digest)
         dest = folder/("terrain"+surface.path.suffix.lower())
         _copy(surface.path, dest, surface.digest)
         terrain = dict(cfg["terrain"], path=dest.name, sha256=surface.digest)
@@ -159,7 +169,7 @@ def create(parent, base, surface, cfg):
                          horizontal_crs=crs, vertical_datum=datum, length_unit="m",
                          terrain=terrain, **args))
         doc = Document(path)
-        if site or not cfg["layer"]:
+        if base and (site or not cfg["layer"]):
             doc.background = folder/"existing.dxf"
             doc.tracked[doc.background] = base.digest
         return doc

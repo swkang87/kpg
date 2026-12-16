@@ -28,7 +28,8 @@ class DesignHome(QWidget):
         project.addSeparator()
         project.addAction("드론측량", window.show_survey)
         project.addAction("종료", QKeySequence("Ctrl+Q"), window.close)
-        plan = menu.addMenu("평면")
+        plan = menu.addMenu("평면(&P)")
+        plan.addAction("선형계획(&P)...", self.plan_road)
         plan.addAction("현황도 위 도로 계획...", window._plan)
         edit = menu.addMenu("설계")
         edit.addAction("자동 종횡단 입력...", window._start_design)
@@ -61,6 +62,8 @@ class DesignHome(QWidget):
         for btn in (self.new, self.open, self.latest):
             btn.setMinimumHeight(24)
             actions.addWidget(btn)
+        self.sample = button("도로 예제", "map-outline", self.try_road)
+        actions.addWidget(self.sample)
         actions.addStretch()
         header.addLayout(actions)
         body.addWidget(banner)
@@ -83,6 +86,14 @@ class DesignHome(QWidget):
         layout.addStretch()
         layout.addWidget(area, 0, Qt.AlignmentFlag.AlignHCenter)
         layout.addStretch()
+
+    def try_road(self):
+        from .design_start_dialog import launch
+        launch(self.owner, road_sample=True)
+
+    def plan_road(self):
+        from .design_start_dialog import launch
+        launch(self.owner, plan_first=True)
 
     def refresh(self):
         paths = self.settings.value("design/recent", [], type=list)
