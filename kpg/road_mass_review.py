@@ -1,11 +1,12 @@
 """공종별 계산 사본과 도서를 측점·직전·직후 단위로 함께 검토한다."""
 import re
+from decimal import Decimal
 from types import SimpleNamespace
 
 from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import (QAbstractItemView, QDialog, QHBoxLayout, QHeaderView,
-                               QMenuBar, QMessageBox, QTableView, QVBoxLayout, QWidget)
+                               QMenuBar, QMessageBox, QStackedWidget, QTableView, QVBoxLayout, QWidget)
 
 from designcore.project import parse_json
 from designcore.revisions import fingerprint
@@ -16,6 +17,7 @@ from .mass_drawings import revision, local_digest
 from .mass_review_page import material_rows
 from .earthwork_dialog import commands, Options
 from .earthwork_view import SectionChart
+from .earthwork_panel import AdjustmentPanel
 from .report import sha256
 from .road_drawing_changes import _pages
 from .road_link import match_index, outside, check_edition
@@ -81,8 +83,8 @@ class MassReview(QDialog):
         self.earth_actions["display"].setCheckable(True)
         self.all_action = bar.addMenu("횡단계획").addAction("횡단토공량계산", lambda: self.execute("all"))
         move = bar.addMenu("횡단이동(&M)")
-        move.addAction("이전 횡단", lambda: self.table.step(-1))
-        move.addAction("다음 횡단", lambda: self.table.step(1))
+        move.addAction("이전 횡단", lambda: self.step(-1))
+        move.addAction("다음 횡단", lambda: self.step(1))
         head = QHBoxLayout()
         head.addWidget(label("공종별 토적표", "hero"))
         head.addWidget(label(project["name"]+"    /    "+self.saved_report["revision"], "muted"))
@@ -91,13 +93,23 @@ class MassReview(QDialog):
         head.addWidget(self.forms)
         self.drawings = button("평면·종단·횡단 도서", "", self.open_book, "primary")
         head.addWidget(self.drawings)
-        self.edit_button = button("토공량조정 · 단면 편집", "", self.edit)
+        self.ledger_button = button("토적표", "", self.open_ledger)
+        head.addWidget(self.ledger_button)
+        self.advanced = button("표준횡단·엑셀", "", self.edit)
+        head.addWidget(self.advanced)
+        self.edit_button = button("토공량조정   Ctrl+E", "", lambda: self.execute("edit"))
         head.addWidget(self.edit_button)
         box.addLayout(head)
         body = QHBoxLayout()
         box.addLayout(body, 1)
-        left, right = QVBoxLayout(), QVBoxLayout()
-        body.addLayout(left, 4)
+        self.side = QStackedWidget()
+        stations = QWidget()
+        left, right = QVBoxLayout(stations), QVBoxLayout()
+        left.setContentsMargins(0, 0, 0, 0)
+        self.side.addWidget(stations)
+        self.panel = AdjustmentPanel(self)
+        self.side.addWidget(self.panel)
+        body.addWidget(self.side, 4)
         body.addSpacing(10)
         body.addLayout(right, 6)
         self.find = StationField()
@@ -211,7 +223,7 @@ class MassReview(QDialog):
             self.table.setRowHidden(i, i not in visible)
         self.count.setText(f"{len(matches):,}건" + ("  ·  복귀 단면 1건 별도 표시" if extra else "")
                            + "     PgUp / PgDn   단면 이동     Enter   도서 열기")
-        for action in (self.drawings, self.edit_button, self.earth_menu, self.all_action):
+        for action in (self.drawings, self.edit_button, self.earth_menu, self.all_action, self.advanced, self.ledger_button):
             action.setEnabled(bool(visible))
         if not visible:
             self.table.clearSelection()
@@ -235,13 +247,17 @@ class MassReview(QDialog):
         if not index.isValid():
             return
         self.index = i = index.row()
-        row = self.model.rows[i]
-        item = self.book["stations"][i] if self.book else None
+        self.show_adjusted(self.model.rows, i, False)
+
+    def show_adjusted(self, rows, i, pending):
+        row = rows[i]
+        item = self.book["stations"][i] if self.book and not pending else None
         title = item["sheet_label"] if item else row["station_label"]+" "+self.model.index(i, 1).data()
         hold = row.get("hold_soil") or row["manual_m2"].get("soil") is not None
         self.station.setText(title+"    /    "+row["template"]+("    토사 수동" if hold else "    토사 자동"))
         self.location.setText(f'GH {row["ground_z_m"]:.3f} m   FH {row["design_z_m"]:.3f} m      '
-                              + (_pages(item) if item else "도서 작성 전"))
+                              + ("저장 전 미리보기" if pending else _pages(item) if item else "도서 작성 전"))
+        self.chart.pending = pending
         self.chart.set_section(row, item.get("previous") if item else None)
         for side in ("left", "right"):
             self.earth_actions[side].setEnabled(side in row.get("earthwork_limit", {}))
@@ -253,7 +269,7 @@ class MassReview(QDialog):
         total = "미검토" if row["cumulative_m3"] is None else f'{row["cumulative_m3"]:,.3f} ㎥'
         line = f'구간 {row["length_m"]:g} m    환산 누계 {total}    철거 {row["waste_m2"]:.3f} ㎡'
         adjacent = [f'{name} {r["cut_m3"]:.3f} ㎥' for name, r in
-                    zip(("앞", "뒤"), self.model.rows[i:i+2]) if r["length_m"]]
+                    zip(("앞", "뒤"), rows[i:i+2]) if r["length_m"]]
         if adjacent:
             line += "\n절토    " + "    ".join(adjacent)
         if delta is not None:
@@ -262,7 +278,43 @@ class MassReview(QDialog):
             d = item["ledger"]
             line += f'\n도형 적분    절토 {d["geometry_cut_m2"]:.4f} ㎡    성토 {d["geometry_fill_m2"]:.4f} ㎡'
         self.balance.setText(line)
-        self.notes.setText(" / ".join(filter(None, (row["issue"], row["note"]))) or "설계기준 미검토")
+        self.notes.setText(" / ".join(filter(None, (self.model.rows[i]["issue"], self.model.rows[i]["note"]))) or "설계기준 미검토")
+
+    def adjusting(self):
+        return self.side.currentWidget() is self.panel
+
+    def step(self, direction):
+        if self.adjusting():
+            self.panel.jump(self.index + direction)
+        else:
+            self.table.step(direction)
+
+    def leave_adjustment(self):
+        if self.panel.pending:
+            ask = QMessageBox(self)
+            ask.setWindowTitle("토공량조정")
+            ask.setText("저장하지 않은 조정을 취소하고 토적표로 돌아가시겠습니까?")
+            discard = ask.addButton("변경 취소", QMessageBox.DestructiveRole)
+            ask.setDefaultButton(ask.addButton("계속 편집", QMessageBox.RejectRole))
+            ask.exec()
+            ask.deleteLater()
+            if ask.clickedButton() != discard:
+                return
+        self.side.setCurrentIndex(0)
+        self.edit_button.setText("토공량조정   Ctrl+E")
+        self.select(self.table.currentIndex())
+        self.table.setFocus()
+
+    def done(self, result):
+        if not self.saved and self.adjusting():
+            self.leave_adjustment()
+            return
+        super().done(result)
+
+    def ready(self):
+        if self.adjusting() and self.panel.pending:
+            return self.panel.error("조정 중인 값을 저장하거나 취소한 뒤 실행하세요.")
+        return True
 
     def keyPressEvent(self, event):
         if event.key() == Qt.Key_Escape and self.chart.compare:
@@ -279,13 +331,20 @@ class MassReview(QDialog):
     def execute(self, key):
         if not self.table.currentIndex().isValid() or self.find.composing:
             return
-        if key == "edit":
-            self.edit()
+        if key in ("edit", "sheet"):
+            if self.adjusting():
+                self.leave_adjustment()
+                return
+            self.side.setCurrentWidget(self.panel)
+            self.edit_button.setText("조정 닫기   Ctrl+E")
+            self.panel.begin(key == "sheet")
             return
         if key == "display":
             self.chart.compare = not self.chart.compare
             self.earth_actions[key].setChecked(self.chart.compare)
             self.chart.update()
+            return
+        if not self.ready():
             return
         from . import mass_scope
         rows, project = self.record["sections"], self.state.project
@@ -318,18 +377,57 @@ class MassReview(QDialog):
                     options.deleteLater()
             else:
                 raise ValueError("토공 명령을 확인하세요.")
-            # 기존 공종판의 사본 저장·검증과 비동기 계산 경로를 그대로 쓴다.
-            dialog = self.editor()
-            try:
-                dialog.store(data, {})
-                self.saved = dialog.saved
-                self.accept()
-            finally:
-                dialog.deleteLater()
+            self.store_change(data)
         except (ValueError, OSError, ArithmeticError, TypeError, KeyError) as exc:
             self.notice.setText(f"적용 보류   {exc}")
 
+    def store_change(self, data):
+        dialog = self.editor()
+        try:
+            dialog.store(data, {})
+            self.saved = dialog.saved
+            self.accept()
+        finally:
+            dialog.deleteLater()
+
+    def open_ledger(self):
+        if not self.ready() or not self.table.currentIndex().isValid():
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("토적표   |   토사절토")
+        dialog.resize(960, 480)
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(label("토사절토    /    양단면 평균법", "hero"))
+        table = _table(dialog, StationTable)
+        layout.addWidget(table)
+        records = []
+        total = Decimal(0)
+        for r in self.record["sections"]:
+            volume = r["volume_m3"]["soil"]
+            total += Decimal(str(volume))
+            records.append(dict(station=r["station_m"], face=r["face"], length=r["length_m"],
+                                auto=r["auto_m2"]["soil"], raw=r["manual_m2"].get("soil"),
+                                area=r["area_m2"]["soil"], volume=volume, total=float(total), note=r["note"]))
+        table.model().reset(dict(station="측점 m", face="구분", length="거리 m", auto="계산 ㎡",
+                                 raw="수동 입력 ㎡", area="채택 ㎡", volume="앞 구간 ㎥", total="누계 ㎥"), records)
+        table.selectRow(self.index)
+        table.setFocus()
+        soil = self.record["summaries"][0]["volume_m3"]["soil"]
+        layout.addWidget(label(f"토사절토 합계  {soil:,.3f} ㎥     /     Enter 또는 더블클릭으로 선택 측점 복귀", "reading"))
+        layout.addWidget(button("선택 측점으로 복귀", "", dialog.accept))
+        table.enter.connect(dialog.accept)
+        table.doubleClicked.connect(dialog.accept)
+        if dialog.exec() == QDialog.Accepted:
+            target = table.currentIndex().row()
+            if self.adjusting():
+                self.panel.jump(target)
+            else:
+                self.search(self.find.text(), target)
+        dialog.deleteLater()
+
     def open_forms(self):
+        if not self.ready():
+            return
         from .mass_form_dialog import FormDialog
         dialog = FormDialog(self)
         dialog.exec()
@@ -337,7 +435,7 @@ class MassReview(QDialog):
 
     def open_book(self):
         from .road_sheets_dialog import RoadSheetsDialog
-        if not self.drawings.isEnabled():
+        if not self.drawings.isEnabled() or not self.ready():
             return
         book = RoadSheetsDialog(self)
         try:
@@ -366,6 +464,8 @@ class MassReview(QDialog):
         return dialog
 
     def edit(self):
+        if not self.ready():
+            return
         try:
             dialog = self.editor()
             if dialog.exec() and dialog.saved:

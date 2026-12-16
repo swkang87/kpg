@@ -25,7 +25,7 @@ def updated(values, changes):
     return manual
 
 
-def apply_edits(data, rows, changes, note):
+def apply_edits(data, rows, changes, note, *, preserve_reason=False):
     """새 입력 사본에만 적용한다. 같은 단면의 표준횡단과 다른 공종은 유지한다."""
     edits = data.setdefault("edits", [])
     by_key = {(e["station_m"], e["face"]): e for e in edits}
@@ -36,7 +36,13 @@ def apply_edits(data, rows, changes, note):
         if entry is None:
             entry = dict(station_m=pos[0], face=pos[1])
             edits.append(entry)
-        entry.update(manual_m2=updated(row["manual_m2"], patch), note=note)
+        previous = row["manual_m2"]
+        keep = preserve_reason and any(k not in patch and v is not None for k, v in previous.items())
+        reason = row["note"] if keep else note
+        if keep and note != reason:
+            from .design_road import _label
+            reason = _label(reason+" / "+note, "기존 사유와 추가 사유")
+        entry.update(manual_m2=updated(previous, patch), note=reason)
     return data
 
 

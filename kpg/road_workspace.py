@@ -375,7 +375,7 @@ class RoadBar(QWidget):
         link(planning, "횡단토공량계산(&D)", editor.mass_button, lambda: editor.open_mass(command="all"))
         link(planning, "단면 편집...", editor.section_button)
         link(cross.addMenu("토공량조정/계산(&E)"), "토공량조정(&A)...", editor.mass_button,
-             lambda: editor.open_mass(command="edit"))
+             lambda: editor.open_mass(command="sheet"))
         drawings = cross.addMenu("계산서/도면(&R)")
         link(drawings, "횡단면도(&C)...", editor.book, lambda: editor.open_book(sections=True))
         link(drawings, "토적표 열기...", editor.ledger_button)

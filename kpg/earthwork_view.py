@@ -14,6 +14,7 @@ class SectionChart(QWidget):
     lines = ()
     row = None
     compare = False
+    pending = False
 
     def set_section(self, row, previous=None):
         self.row = row
@@ -70,8 +71,9 @@ class SectionChart(QWidget):
             y = 16 + i*24
             color = "#f3fbff" if not i else "#70e7dc" if i == 1 else "#c9d9e5"
             _text(p, x+9, y, name, color, 13, bold=i <= 1)
-            for dx, field, title in ((131, "area_m2", "파일"), (201, "auto_m2", "계산")):
+            for dx, field, title in ((131, "area_m2", "예정" if self.pending else "파일"), (201, "auto_m2", "계산")):
                 text = title if not key else f"{row[field][key]:.2f}"
                 changed = key and row["area_m2"][key] != row["auto_m2"][key]
                 _text(p, x+dx, y, text, "#ffce6f" if changed else color, 14, right=True, bold=i <= 1)
-        _text(p, x+9, 158, "단위 ㎡    ·    파일은 채택값", "#a9c4d2", 12)
+        note = "저장 전 채택 예정값" if self.pending else "파일은 채택값"
+        _text(p, x+9, 158, "단위 ㎡    ·    "+note, "#a9c4d2", 12)
