@@ -427,7 +427,7 @@ class RoadForms(QTabWidget):
         self.direction.setVisible(editable)
         self.direction.setEnabled(editable and not any(project.get(k) for k in (
             "changes", "overrides", "stations", "additional_stations_m", "section_edits",
-            "work_items", "pavement_boundary", "ground_features"))
+            "work_items", "pavement_boundary", "ground_features", "ground_levels"))
             and len(project["profile"]) == 2)
         self.direction.setToolTip("구간 지정이나 추가 공종이 없는 단순 도로에만 적용합니다.")
         if editable:

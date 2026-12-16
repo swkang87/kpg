@@ -1,12 +1,15 @@
 """도로 주창의 메뉴와 지반 측점. 원 설계와 공종별 판의 작업을 혼동하지 않는다."""
 from copy import deepcopy
 from math import isfinite
+import re
 
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt, QSignalBlocker
+from PySide6.QtCore import QAbstractTableModel, QEvent, QModelIndex, Qt, QSignalBlocker
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QHeaderView, QHBoxLayout, QLineEdit,
+                               QDialog, QDialogButtonBox, QLabel, QRadioButton, QStyledItemDelegate,
                                QMenuBar, QMessageBox, QPushButton, QTableView, QVBoxLayout, QWidget)
 
 from .desktop_widgets import label
+from .ground_levels import SCOPES, change_level
 
 MENU_STYLE = """
 QMenuBar, QMenu {background:#f6f8fb; color:#112638; font-size:15px; border:1px solid #afbecb;}
@@ -24,7 +27,7 @@ QHeaderView, QTableCornerButton::section {background:#e2ebf3;}
 QHeaderView::section {background:#dae5f0; color:#142f46; font-size:14px; font-weight:bold;
     padding:4px; border:0; border-right:1px solid #aebecd; border-bottom:1px solid #aebecd;}
 QTableView::item:selected {background:#075c9e; color:white;}
-QTableWidget QLineEdit, QTableWidget QComboBox {background:#fff4cc; color:#121e2e;
+QTableView QLineEdit, QTableWidget QComboBox {background:#fff4cc; color:#121e2e;
     selection-background-color:#145a91; selection-color:white; font-size:15px;
     border:2px solid #1666a7; padding:0px; min-height:0px;}
 """
@@ -35,7 +38,7 @@ def level(value):
 
 
 class GroundRows(QAbstractTableModel):
-    headers = ("누가거리 (m)", "지반고 (m)", "구분", "단면")
+    headers = ("누가거리 (m)", "지반고 (m)", "출처", "구분", "단면")
 
     def __init__(self, parent):
         super().__init__(parent)
@@ -52,17 +55,54 @@ class GroundRows(QAbstractTableModel):
         if orientation == Qt.Horizontal and role == Qt.DisplayRole:
             return self.headers[index]
 
+    def flags(self, index):
+        flags = super().flags(index)
+        if index.isValid() and index.column() == 1:
+            row = self.rows[index.row()]
+            if (not row.get("issue") and row.get("ground_z_m") is not None
+                    and (row.get("ground_level") or not row.get("feature_ids"))):
+                flags |= Qt.ItemIsEditable
+        return flags
+
     def data(self, index, role=Qt.DisplayRole):
         if not index.isValid():
             return None
         if role == Qt.TextAlignmentRole:
             return Qt.AlignCenter
+        row = self.rows[index.row()]
+        entry = row.get("ground_level")
+        if role == Qt.EditRole and index.column() == 1:
+            return level(row.get("ground_z_m"))
+        if role == Qt.ToolTipRole and entry:
+            return (f'직접 입력 · {SCOPES[entry["scope"]]} / 원지형 {level(entry["terrain_z_m"])} m'
+                    f' / 좌우 이동 {entry["side_shift_m"]:+.3f} m')
         if role == Qt.DisplayRole:
-            row = self.rows[index.row()]
             s = row["station_m"]
+            source = ("직접" if entry else "보완" if row.get("feature_ids")
+                      else "지형" if row.get("ground_z_m") is not None else "결측")
             return (level(s), level(row.get("ground_z_m")),
+                    source,
                     "추가" if s in self.extra else row["kind"].replace("점|정규", "점"),
                     {"single": "일반", "before": "직전", "after": "직후"}[row["face"]])[index.column()]
+
+
+class LevelDelegate(QStyledItemDelegate):
+    """한 칸 입력을 닫고 나서 적용 범위를 묻는다. Esc는 입력을 버린다."""
+    def createEditor(self, parent, option, index):
+        field = QLineEdit(parent)
+        field.setAccessibleName("직접 입력 지반고 (m)")
+        field.setAlignment(Qt.AlignCenter)
+        field.setMaxLength(32)
+        return field
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.KeyPress and event.key() in (Qt.Key_Return, Qt.Key_Enter):
+            obj.advance = True
+        return super().eventFilter(obj, event)
+
+    def setModelData(self, field, model, index):
+        if index.isValid() and not hasattr(field, "submission"):
+            field.submission = (index.row(), field.text().strip(), getattr(field, "advance", False))
 
 
 class GroundPage(QWidget):
@@ -70,7 +110,7 @@ class GroundPage(QWidget):
         super().__init__()
         body = QVBoxLayout(self)
         body.setContentsMargins(7, 6, 7, 6)
-        body.setSpacing(6)
+        body.setSpacing(4)
         bar = QHBoxLayout()
         self.distance = QLineEdit()
         self.distance.setPlaceholderText("누가거리 (m)")
@@ -86,11 +126,22 @@ class GroundPage(QWidget):
         self.table.setAccessibleName("종단 지반고와 측점")
         self.data = GroundRows(self.table)
         self.table.setModel(self.data)
+        delegate = LevelDelegate(self.table)
+        self.table.setItemDelegateForColumn(1, delegate)
+        # 먼저 표의 편집기를 닫아야 범위 창으로 초점이 옮겨갈 때 재적용되지 않는다.
+        delegate.closeEditor.connect(self.finish_height)
+        self.table.setEditTriggers(QAbstractItemView.EditKeyPressed | QAbstractItemView.AnyKeyPressed)
+        self.table.clicked.connect(self.edit_height)
         self.table.verticalHeader().hide()
-        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.table.verticalHeader().setDefaultSectionSize(27)
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.Stretch)
+        for i in (0, 1):
+            header.setSectionResizeMode(i, QHeaderView.ResizeToContents)
+        header.setMinimumSectionSize(61)
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.table.setMinimumHeight(78)
+        self.table.setMinimumHeight(102)
         self.table.setStyleSheet(PAPER)
         body.addWidget(self.table, 1)
         self.hint = label("", "muted")
@@ -98,10 +149,14 @@ class GroundPage(QWidget):
         body.addWidget(self.hint)
         footer = QHBoxLayout()
         self.refresh = QPushButton("지반고만 다시 읽기")
+        self.restore = QPushButton("지형값 복원")
+        self.restore.setToolTip("현재 측점의 직접 입력과 좌우 이동을 해제합니다.")
         self.reset = QPushButton("정체인 재생성...")
         footer.addWidget(self.refresh)
+        footer.addWidget(self.restore)
         footer.addWidget(self.reset)
         body.addLayout(footer)
+        self.next_cell = None
 
     def connect_editor(self, editor):
         self.editor = editor
@@ -110,7 +165,94 @@ class GroundPage(QWidget):
         self.remove.clicked.connect(self.discard)
         self.reset.clicked.connect(lambda: self.discard(all_extra=True))
         self.refresh.clicked.connect(self.recalculate)
+        self.restore.clicked.connect(self.restore_height)
         self.table.selectionModel().currentRowChanged.connect(self.selected)
+
+    def edit_height(self, index):
+        if index.column() == 1 and self.table.state() != QAbstractItemView.EditingState:
+            if index.flags() & Qt.ItemIsEditable:
+                self.table.edit(index)
+            else:
+                self.hint.setText("보완 지반과 미산정 단면은 직접 입력할 수 없습니다.")
+
+    def finish_height(self, field, hint):
+        if getattr(field, "submission", None):
+            args, field.submission = field.submission, None
+            self.submit(*args)
+
+    def choose_scope(self, row, height):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("지반고 변경")
+        dialog.setStyleSheet("""
+            QDialog {background:#f4f7fa;}
+            QLabel, QRadioButton {color:#112638; font-size:15px; padding:5px;}
+            QRadioButton:checked {font-weight:bold; color:#064d86;}
+            QPushButton {background:white; color:#12344c; padding:7px 20px; border:1px solid #8cabbf;}
+            QPushButton:default {background:#075c9e; color:white;}
+        """)
+        body = QVBoxLayout(dialog)
+        body.setContentsMargins(20, 15, 20, 18)
+        body.addWidget(QLabel(f'{row["station_m"]:g} m 지반고    {level(row["ground_z_m"])} → {level(height)} m'))
+        center = QRadioButton("중심선 지반고만 변경")
+        section = QRadioButton("중심선 지반고에 따라 횡단지반고 변경")
+        section.setChecked(True)
+        body.addWidget(center)
+        body.addWidget(section)
+        effect = QLabel()
+
+        def explain():
+            change = height - row["ground_z_m"]
+            side = f"좌우 지반도 {change:+.3f} m 이동합니다." if section.isChecked() else "좌우 지반점은 유지합니다."
+            effect.setText(side + "\n계획고는 유지하고 수량을 다시 계산합니다.")
+        section.toggled.connect(explain)
+        explain()
+        body.addWidget(effect)
+        buttons = QDialogButtonBox()
+        buttons.addButton("확인", QDialogButtonBox.AcceptRole).setDefault(True)
+        buttons.addButton("취소", QDialogButtonBox.RejectRole)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        body.addWidget(buttons)
+        try:
+            if dialog.exec() == QDialog.Accepted:
+                return "section" if section.isChecked() else "center"
+        finally:
+            dialog.deleteLater()
+
+    def submit(self, index, text, advance):
+        rows, ed = self.data.rows, self.editor
+        if not 0 <= index < len(rows) or not self.isEnabled():
+            return
+        row = rows[index]
+        try:
+            if not re.fullmatch(r"[+-]?(?:[0-9]+(?:\.[0-9]{0,3})?|\.[0-9]{1,3})", text):
+                raise ValueError
+            height = float(text)
+        except ValueError:
+            self.hint.setText("입력하지 않았습니다. 지반고는 m 단위로 소수 셋째 자리까지 입력하세요.")
+            return
+        target = min(index + int(advance), len(rows)-1)
+        if level(height) == level(row["ground_z_m"]):
+            if advance:
+                self.table.setCurrentIndex(self.data.index(target, 0))
+            return
+        scope = self.choose_scope(row, height)
+        if not scope:
+            return
+        selected = rows[target]
+        ed.selected_key = None, selected["station_m"], selected["face"]
+        self.next_cell = 0 if advance else 1
+        ed._change(change_level(ed.state, row, height, scope))
+
+    def restore_height(self):
+        ed = self.editor
+        row = self.data.rows[ed.index]
+        entry = row["ground_level"]
+        if QMessageBox.question(self, "지형값 복원",
+                f'{row["station_m"]:g} m의 중심과 좌우를 원지형으로 복원합니다.\n'
+                f'중심 지반고   {level(row["ground_z_m"])} → {level(entry["terrain_z_m"])} m',
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes:
+            ed._change(change_level(ed.state, row))
 
     def selected(self, current, previous):
         if current.isValid() and current.row() != self.editor.index:
@@ -121,8 +263,9 @@ class GroundPage(QWidget):
         self.data.rows = rows
         self.data.extra = set(project.get("additional_stations_m", []))
         self.data.endResetModel()
-        self.hint.setText("고정 측점 목록입니다. 추가·재생성을 지원하지 않습니다." if "stations" in project
-                          else "지반고는 연결한 지형에서 읽습니다. 종단 계획고는 유지합니다.")
+        self.default_hint = ("고정 측점 목록입니다. 추가·재생성을 지원하지 않습니다." if "stations" in project
+                             else "지반고 칸을 눌러 입력하세요. Enter 적용 · Esc 취소")
+        self.hint.setText(self.default_hint)
 
     def update_actions(self, enabled):
         ed = self.editor
@@ -132,8 +275,16 @@ class GroundPage(QWidget):
         self.add.setEnabled(allow)
         self.reset.setEnabled(allow and bool(self.data.extra))
         self.remove.setEnabled(allow and ed.selected_key is not None and ed.selected_key[1] in self.data.extra)
-        if enabled and self.table.currentIndex().row() != ed.index:
-            self.table.selectRow(ed.index)
+        self.restore.setEnabled(False)
+        if enabled and 0 <= ed.index < len(self.data.rows):
+            entry = self.data.rows[ed.index].get("ground_level")
+            self.restore.setEnabled(bool(entry))
+            if self.table.currentIndex().row() != ed.index or self.next_cell is not None:
+                self.table.setCurrentIndex(self.data.index(ed.index, self.next_cell or 0))
+                if self.next_cell is not None:
+                    self.next_cell = None
+                    self.table.setFocus()
+            self.hint.setText(self.data.index(ed.index, 1).data(Qt.ToolTipRole) if entry else self.default_hint)
 
     def insert(self):
         ed = self.editor
@@ -156,16 +307,16 @@ class GroundPage(QWidget):
 
     def recalculate(self):
         self.editor._queue()
-        self.editor._message("추가 측점을 유지하고 저장판의 지형으로 지반고와 수량을 다시 계산합니다.")
+        self.editor._message("추가 측점과 직접 입력 지반고를 유지하고 지형과 수량을 다시 계산합니다.")
 
     def discard(self, checked=False, *, all_extra=False):
         ed = self.editor
         points = self.data.extra if all_extra else {ed.selected_key[1]}
         desc = ", ".join(f"{s:.3f}" for s in sorted(points)[:8]) + (" 외" if len(points)>8 else "")
         data = ed.state.project
-        for key in ("changes", "overrides", "section_edits", "removal_by_station"):
+        for key in ("changes", "overrides", "section_edits", "removal_by_station", "ground_levels"):
             if any(row["station_m"] in points for row in data.get(key, [])):
-                self.hint.setText("단면 지정·개별 편집 또는 철거 입력이 연결된 추가점이 있어 삭제를 중단했습니다.")
+                self.hint.setText("지반고·단면 또는 철거 입력이 연결된 추가점이 있어 삭제를 중단했습니다.")
                 return
         title = "정체인 재생성" if all_extra else "추가점 삭제"
         if QMessageBox.question(self, title,
@@ -304,6 +455,10 @@ class RoadBar(QWidget):
         self.sync()
 
     def tab_changed(self, tab):
+        # 좁은 창에서도 측점 입력줄, 표와 복원 버튼이 겹치지 않게 한다.
+        form = self.ed.form
+        if hasattr(form, "ground"):
+            form.setMinimumHeight(255 if tab == 4 else 0)
         if self.ed.views.focus_plot is not None:
             self.ed.views.focus_on({4: 1, 3: 2}.get(tab, tab))
             self.sync()

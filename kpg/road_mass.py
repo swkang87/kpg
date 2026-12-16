@@ -18,6 +18,7 @@ from designcore.road_slopes import fields, height, positive
 from . import __version__, design_road, terrain_link
 from .design_task import _publish, _save, _verify_inputs
 from .design_terrain import Terrain
+from .ground_levels import apply_level, index_levels
 from .report import write_csv
 
 SCHEMA = "KPG-road-mass/1"
@@ -162,7 +163,7 @@ def _span_check(terrain, line, rows):
 def _compute(data, base, tracked):
     fields(data, "schema_version name alignment_id horizontal_crs vertical_datum length_unit "
            "alignment terrain ground_state profile templates template policy survey_half_m",
-           "stations edits")
+           "stations edits ground_levels")
     if data["schema_version"] != SCHEMA or data["length_unit"] != "m":
         raise ValueError("공종별 도로 입력 판본과 m 단위 확인")
     for k in ("alignment_id", "name", "horizontal_crs", "vertical_datum", "template"):
@@ -175,6 +176,7 @@ def _compute(data, base, tracked):
     line, interval, terrain = _sources(data, base, tracked)
     vertical = build_profile(data["profile"])
     schedule = _schedule(data, line, interval)
+    levels = index_levels(data)
     rows = []
     for i, item in enumerate(schedule):
         s = item["station_m"]
@@ -189,6 +191,8 @@ def _compute(data, base, tracked):
             shape = planned_shape(spec, fh) if isinstance(spec, dict) and "plan_edges" in spec else None
             points = (design_road._observe(terrain, pos, shape[1], shape[0], survey_half=width)
                       if shape else terrain.section(pos, width, width))
+            level = levels.pop((s, item["face"]), None)
+            points = apply_level(points, pos, level)
             g = [(p.offset_m, p.elevation_m) for p in points]
             if not g:
                 raise ValueError(f"지형 결측. 좌우 {width:g} m 지형선을 확인하세요")
@@ -196,11 +200,16 @@ def _compute(data, base, tracked):
         except (ValueError, ArithmeticError) as exc:
             raise ValueError(f"{s:g} m {item['face']} / {exc}") from exc
         r.update(asdict(pos))
+        if level:
+            r.update(ground_level=level, ground_source="manual_" + level["scope"])
+            r["warnings"].append("직접 입력 지반고 적용 · 원지형 대조 필요")
         r.update(station_id=f"S{s}", station_label=f"STA {s:g}", station_m=s, axis_station_m=axis,
                  face=item["face"], template=item["template"], issue="", ground_z_m=height(g, 0.),
                  design_z_m=fh, manual_m2=item.get("manual_m2", {}), note=item.get("note", ""),
                  deduction=item.get("deduction"))
         rows.append(r)
+    if levels:
+        raise ValueError("직접 입력 지반고와 일치하지 않는 공종판 측점이 있습니다")
     _span_check(terrain, line, rows)
     totals = ledger(rows, data["policy"], data["alignment_id"])
     review = ({"source": "입력 삼각망", "status": "사용자 제공 · 원본 검증 별도"} if data["terrain"]["kind"] == "mesh"

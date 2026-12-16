@@ -167,7 +167,7 @@ class DesignViews(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setMinimumSize(520, 430)
+        self.setMinimumSize(520, 410)
         self.focus_plot = None
         self.setFocusPolicy(Qt.StrongFocus)
         self.setMouseTracking(True)
@@ -337,7 +337,9 @@ class DesignViews(QWidget):
             points = self._row.get(key)
             if not points or key == "stripped" and points == self._row.get("ground"):
                 continue
-            dashed = key == "stripped" or (key == "design" and bool(self._row.get("issue")))
+            dashed = key in ("surface", "stripped") or (key == "design" and bool(self._row.get("issue")))
+            if key == "ground" and self._row.get("ground_level"):
+                name = "입력 지반"
             self._cross.append((color, name, _path(points), dashed))
         self._bounds[2] = _bounds(_points(point for key in ("ground", "stripped", "surface", "design")
                                           for point in self._row.get(key) or ()))
@@ -426,7 +428,8 @@ class DesignViews(QWidget):
         compact = i == 2 and r.width() < 620
         x = 102 if compact else 118
         for j, (color, name) in enumerate(labels):
-            dashed = i == 2 and j < len(self._cross) and self._cross[j][3]
+            dashed = (i == 2 and j < len(self._cross) and self._cross[j][3]) or (
+                i == 1 and color == _PAVE and not self.profile_reference)
             if color == _TANGENT and editable:
                 self._grip(p, QPointF(x+6, y))
             else:
@@ -490,7 +493,7 @@ class DesignViews(QWidget):
         elif i == 1:
             plot.line(p, self._tangents[i], _TANGENT, 1.5, True)
             plot.line(p, self._paths[1], _GROUND)
-            plot.line(p, self._paths[2], _PAVE, 2.5)
+            plot.line(p, self._paths[2], _PAVE, 2.5, not self.profile_reference)
             for path, color, dashed in self._profile_lines:
                 plot.line(p, path, color, 1.8, dashed)
             if self.profile_reference:

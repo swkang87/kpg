@@ -17,6 +17,7 @@ from designcore.road_items import build_items
 
 from . import __version__, design_alignment, terrain_span
 from .design_section import edited_template, index_edits
+from .ground_levels import apply_level, index_levels
 from .design_task import _digest, _file, _inputs, _publish, _render, _save, _verify_inputs
 from .report import sha256, write_csv
 
@@ -242,6 +243,7 @@ def _generate(data, line, interval, terrain, boundary, items, *, section_cache=N
     templates = {_label(k, "표준횡단 이름"): _template(v) for k, v in data["templates"].items()}
     sections, rows = [], []
     individual = index_edits(data)
+    levels = index_levels(data)
     removals = {}
     if "removal_by_station" in data:
         from designcore.widen import bands
@@ -279,7 +281,8 @@ def _generate(data, line, interval, terrain, boundary, items, *, section_cache=N
                 raise ValueError("철거 승인 측선이 변경됐습니다. 현황도에서 범위를 다시 확인하세요")
             removal = record[:2]
         # 확장 대안의 같은 지형, 측선과 표준단면만 재사용한다. 구간량은 항상 다시 계산한다.
-        cacheable = section_cache is not None and not features
+        level = levels.pop((s, face), None)
+        cacheable = section_cache is not None and not features and not level
         if cacheable:
             key_cache = (terrain, position, template, edges, items, fh,
                          (tuple(removal[0]), removal[1]) if removal else None)
@@ -289,6 +292,10 @@ def _generate(data, line, interval, terrain, boundary, items, *, section_cache=N
             base = template.design(fh)
             original = _observe(terrain, position, edges, base)
             ground, applied = apply_features(original, features, s, face)
+            if level:
+                if applied:
+                    raise ValueError(f"{s:g} m 보완 지반과 직접 입력 지반고가 겹칩니다")
+                ground = apply_level(ground, position, level)
             stripped, design = edges.extend(base, items.strip(template, ground, bands=removal))
             if stripped:
                 ground = clip(ground, design[0].offset_m, design[-1].offset_m)
@@ -308,6 +315,9 @@ def _generate(data, line, interval, terrain, boundary, items, *, section_cache=N
             "feature_ids": list(applied),
             "ground_source": ", ".join(roles[k] for k in applied) or "terrain",
         }
+        if level:
+            row.update(ground_source="manual_" + level["scope"], feature_ids=["ground_level"],
+                       original_ground=_pairs(original), ground_level=level)
         if observed:
             row["observed_left_m"], row["observed_right_m"] = observed
         if change:
@@ -317,6 +327,8 @@ def _generate(data, line, interval, terrain, boundary, items, *, section_cache=N
         if "work_items" in data:
             row["work_items"] = items.areas(template, ground, design, stripped=stripped, bands=removal)
         rows.append(row)
+    if levels:
+        raise ValueError("직접 입력 지반고의 측점 또는 전후 구분이 달라졌습니다")
     if removals:
         raise ValueError("철거 범위가 연결되지 않은 측점이 있습니다")
     if individual:
@@ -391,7 +403,7 @@ def _validate(data):
             "alignment terrain profile templates template",
             "stations axis_stations_m additional_stations_m overrides changes standards quantity_policy geometry_checks "
             "change_note scenario_role base_revision ground_features pavement_boundary work_items reference "
-            "geometry_reviews section_edits removal_by_station")
+            "geometry_reviews section_edits removal_by_station ground_levels")
     if data["schema_version"] != "KPG-road/1" or data["length_unit"] != "m":
         raise ValueError("도로 입력에는 KPG-road/1 규격과 길이 단위 m를 사용하세요")
     _label(data["alignment_id"], "노선명")
@@ -465,7 +477,9 @@ def run(project_path, output):
             write_csv(folder / "ground_changes.csv",
                       ("station_m", "face", "stage", "source_ids", "roles",
                        "point_seq", "offset_m", "elevation_m"), _ground_log(rows))
-        if any(f["role"] in ("drawing", "trial") for f in data.get("ground_features", [])):
+        if data.get("ground_levels"):
+            record["review_notice"] = "직접 입력한 지반고가 있습니다. 원지형과 대조하고 독립 검증에서 제외하세요."
+        elif any(f["role"] in ("drawing", "trial") for f in data.get("ground_features", [])):
             record["review_notice"] = "도면 또는 시험 표고를 반영한 조건부 계산입니다. 독립 검증에서 제외하세요."
         if "work_items" in data:
             from .design_item_table import write_items

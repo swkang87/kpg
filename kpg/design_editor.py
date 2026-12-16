@@ -165,7 +165,7 @@ class DesignEditor(QDialog):
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setAlternatingRowColors(True)
         self.table.verticalHeader().hide()
-        self.table.verticalHeader().setDefaultSectionSize(31)
+        self.table.verticalHeader().setDefaultSectionSize(28)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.table.setMinimumHeight(85)
         self.table.selectionModel().currentRowChanged.connect(self._selected)
@@ -190,16 +190,18 @@ class DesignEditor(QDialog):
         self.notice = label("", "muted")
         self.notice.setWordWrap(True)
         self.notice.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        layout.addWidget(self.notice)
         footer = QHBoxLayout()
-        footer.addWidget(self.notice, 1)
         self.note = QLineEdit()
         self.note.setObjectName("fieldValue")
         self.note.setPlaceholderText("변경 사유 (선택)")
         self.note.setAccessibleName("변경 사유")
         self.note.setMaxLength(240)
-        self.note.setFixedWidth(202)
+        self.note.setMinimumWidth(150)
+        self.note.setMaximumWidth(420)
         self.note.textChanged.connect(self._actions)
-        footer.addWidget(self.note)
+        footer.addWidget(self.note, 1)
+        footer.addStretch(1)
         self.drawing = button("DXF 열기", "vector-polyline", self.open_drawing)
         self.outputs = button("이 판의 성과품 열기", "folder-open-outline", self.open_outputs,
                               tooltip="저장한 토적표와 종횡단 DXF를 함께 엽니다")
@@ -242,6 +244,7 @@ class DesignEditor(QDialog):
         self._actions()
 
     def _message(self, text, alert=False):
+        self.notice.setToolTip(text)
         self.notice.setText(text)
         self.notice.setStyleSheet("color:#ffbf70;" if alert else "color:#b2c4cf;")
 
@@ -848,7 +851,7 @@ class DesignEditor(QDialog):
             self.review = Review(self.doc.baseline, record)
             self.form.ground.fill(rows, self.state.project)
             self.views.set_data(record, self.state.alignment, self.state.project, index)
-            note = "단면 편집은 선택한 위치만 바꿉니다. 중첩을 끄고 폭을 끌면 표준횡단이 바뀌며 개별 편집한 단면은 그 위치만 바뀝니다."
+            note = "단면 편집은 현재 위치만 바꿉니다. 중첩을 끄고 폭을 끌면 표준횡단 또는 해당 개별 단면이 바뀝니다."
             if boundary_controls_width(self.state.project):
                 note = "포장 폭은 경계 DXF에서 읽습니다. 설계 폭을 바꾸려면 경계 파일을 수정하고 다시 여세요."
             checks = record.get("reviews", [])
@@ -859,6 +862,8 @@ class DesignEditor(QDialog):
             self.review_button.setToolTip(f"설계기준 검토 {len(checks)}건   ·   항목별 조건과 예외 이력 열기"
                                           if checks else "검토할 평면·종단 곡선이 없습니다.")
             self.review_button.setStyleSheet("color: #ffc58a;" if stale else "")
+            if self.state.project.get("ground_levels"):
+                note = "직접 입력 지반고가 있습니다. 원지형과 대조하세요. " + note
             if any(f["role"] in ("drawing", "trial") for f in self.state.project.get("ground_features", [])):
                 note = "도면 또는 시험 표고가 포함된 조건부 수량입니다. 독립 검증에서 제외하세요. " + note
         self.select(index, follow=follow)

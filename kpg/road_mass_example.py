@@ -64,6 +64,9 @@ def from_road(data, path, tracked, *, keep_edges=False):
     if keep_edges:
         # 이력과 검토 결과는 저장된 도로판에 남긴다. 수동 설계기준을 공종판에 승계하지 않는다.
         extras.difference_update(("scenario_role", "base_revision", "change_note", "additional_stations_m"))
+        if "ground_levels" in data:
+            base.append("ground_levels")
+            extras.discard("ground_levels")
     reviews = data.get("geometry_reviews")
     if reviews == [] or (keep_edges and isinstance(reviews, list) and all(
             isinstance(row, dict) and row.get("manual") is None for row in reviews)):
