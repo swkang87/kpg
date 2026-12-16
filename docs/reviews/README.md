@@ -1,6 +1,8 @@
 # KPG 공동 검토
 
-[현재 안건 한 파일로 보기](CURRENT.md) · [131~140차 RP5·KPG 직접 마우스 비교시험과 실동작 구현](KPG131-v1.1/README.md) · [공유 이슈 #29](https://github.com/swkang87/kpg/issues/29) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG131-v1.1)
+[현재 안건 KPG133-v1.0](CURRENT.md) · [133차 평면선형과 측점](KPG133-v1.0/README.md) · [공유 이슈 #30](https://github.com/swkang87/kpg/issues/30) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG133-v1.0)
+
+이전 안건 · [131~140차 RP5·KPG 직접 마우스 비교시험과 실동작 구현](KPG131-v1.1/README.md) · [공유 이슈 #29](https://github.com/swkang87/kpg/issues/29) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG131-v1.1)
 
 원안 · [131~140차 RP 직원 첫 작업과 도면·토적표 대조](KPG131-v1.0/README.md) · [131~140차 공유 이슈 #28](https://github.com/swkang87/kpg/issues/28) · [131~140차 의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG131-v1.0)
 
