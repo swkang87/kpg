@@ -1,6 +1,8 @@
 # KPG 공동 검토
 
-[현재 안건 KPG137-v1.0](CURRENT.md) · [137차 RP식 토공경계와 계산 범위](KPG137-v1.0/README.md) · [공유 이슈 #34](https://github.com/swkang87/kpg/issues/34) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG137-v1.0)
+[현재 안건 KPG138-v1.0](CURRENT.md) · [138차 RP식 토공량조정과 계산서](KPG138-v1.0/README.md) · [공유 이슈 #35](https://github.com/swkang87/kpg/issues/35) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG138-v1.0)
+
+이전 안건 · [137차 RP식 토공경계와 계산 범위](KPG137-v1.0/README.md) · [공유 이슈 #34](https://github.com/swkang87/kpg/issues/34) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG137-v1.0)
 
 이전 안건 · [136차 RP식 횡단 편집과 직원 첫 사용](KPG136-v1.0/README.md) · [공유 이슈 #33](https://github.com/swkang87/kpg/issues/33) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG136-v1.0)
 
