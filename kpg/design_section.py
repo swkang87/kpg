@@ -49,17 +49,22 @@ def index_edits(project):
     return found
 
 
-def edited_template(project, entry, template_name):
+def edited_spec(project, entry, template_name):
     if entry["template"] != template_name:
         raise ValueError("개별 편집한 측점의 표준횡단이 달라졌습니다. 개별 변경을 먼저 해제하세요")
     spec = deepcopy(project["templates"][template_name])
-    spec.pop("edges", None)
     for key, value in entry["values"].items():
         if key == "pavement_m":
             spec[key] = value
         else:
             side, field = key.split("_", 1)
             spec[side][field] = value
+    return spec
+
+
+def edited_template(project, entry, template_name):
+    spec = edited_spec(project, entry, template_name)
+    spec.pop("edges", None)
     return make_template(spec)
 
 

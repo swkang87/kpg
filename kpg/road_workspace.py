@@ -6,7 +6,7 @@ import re
 from PySide6.QtCore import QAbstractTableModel, QEvent, QModelIndex, Qt, QSignalBlocker
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QHeaderView, QHBoxLayout, QLineEdit,
                                QDialog, QDialogButtonBox, QLabel, QRadioButton, QStyledItemDelegate,
-                               QMenuBar, QMessageBox, QPushButton, QTableView, QVBoxLayout, QWidget)
+                               QMenuBar, QMessageBox, QPushButton, QSizePolicy, QTableView, QVBoxLayout, QWidget)
 
 from .desktop_widgets import label
 from .ground_levels import SCOPES, change_level
@@ -78,7 +78,7 @@ class GroundRows(QAbstractTableModel):
                     f' / 좌우 이동 {entry["side_shift_m"]:+.3f} m')
         if role == Qt.DisplayRole:
             s = row["station_m"]
-            source = ("직접" if entry else "보완" if row.get("feature_ids")
+            source = ("횡단" if entry and entry["scope"] == "cross" else "직접" if entry else "보완" if row.get("feature_ids")
                       else "지형" if row.get("ground_z_m") is not None else "결측")
             return (level(s), level(row.get("ground_z_m")),
                     source,
@@ -249,7 +249,7 @@ class GroundPage(QWidget):
         row = self.data.rows[ed.index]
         entry = row["ground_level"]
         if QMessageBox.question(self, "지형값 복원",
-                f'{row["station_m"]:g} m의 중심과 좌우를 원지형으로 복원합니다.\n'
+                f'{row["station_m"]:g} m의 중심과 좌우 직접 입력을 모두 해제합니다.\n'
                 f'중심 지반고   {level(row["ground_z_m"])} → {level(entry["terrain_z_m"])} m',
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes:
             ed._change(change_level(ed.state, row))
@@ -368,6 +368,8 @@ class RoadBar(QWidget):
         profile.addAction("지반고/측점(&G)", lambda: self.show_view(4))
         profile.addAction("선형계획(&V)", lambda: self.show_view(1))
         cross = menu.addMenu("횡단(&C)")
+        base = cross.addMenu("기본자료입력(&B)")
+        self.cross_ground = base.addAction("횡단지반고입력(&G)", self.edit_ground)
         planning = cross.addMenu("횡단계획(&C)")
         planning.addAction("횡단계획/토공량계산(&D)", lambda: self.show_view(2))
         link(planning, "단면 편집...", editor.section_button)
@@ -419,7 +421,11 @@ class RoadBar(QWidget):
         row.addWidget(self.gh)
         row.addSpacing(12)
         row.addWidget(self.fh)
-        row.addStretch()
+        self.widths = QLabel()
+        self.widths.setMinimumWidth(0)
+        self.widths.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.widths.setStyleSheet("color:#27425a;font-weight:bold;padding-left:6px;")
+        row.addWidget(self.widths, 1)
         self.modes = {}
         for index, text in ((None, "전체"), (0, "평면"), (1, "종단"), (2, "횡단")):
             b = QPushButton(text)
@@ -428,6 +434,30 @@ class RoadBar(QWidget):
             self.modes[index] = b
             row.addWidget(b)
             window.addAction(text+" 보기", b.click)
+
+    def _width_label(self):
+        text = self.widths.toolTip()
+        need = self.widths.fontMetrics().horizontalAdvance(text) + 12
+        self.widths.setText(text if self.widths.width() >= need else text.partition(" ")[0])
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._width_label()
+
+    def edit_ground(self):
+        from .cross_ground_dialog import CrossGroundDialog
+        ed = self.ed
+        ed._commit_focus()
+        if not self.cross_ground.isEnabled() or not ed.record or ed.doc.site:
+            return
+        dialog = CrossGroundDialog(ed)
+        try:
+            if dialog.exec() == QDialog.Accepted:
+                self.show_view(2)
+                ed.select(dialog.index)
+                ed._change(dialog.updated)
+        finally:
+            dialog.deleteLater()
 
     def choose_folder(self):
         from PySide6.QtWidgets import QFileDialog
@@ -473,6 +503,7 @@ class RoadBar(QWidget):
         self.setEnabled(not ed.loading)
         self.picker.setEnabled(ready)
         self.reload_ground.setEnabled(ready)
+        self.cross_ground.setEnabled(ready)
         for action, button in self.links:
             action.setEnabled(button.isEnabled() and (button in (ed.prev, ed.next) or not button.isHidden()))
         for index, b in self.modes.items():
@@ -481,9 +512,16 @@ class RoadBar(QWidget):
             r = ed.model.rows[ed.index]
             self.gh.setText(f"지반고  {level(r.get('ground_z_m'))} m")
             self.fh.setText(f"계획고  {level(r.get('design_z_m'))} m")
+            override = any(p["station_m"] == r["station_m"] for p in ed.state.project.get("overrides", []))
+            scope = "개별" if r.get("section_edit") else "지정" if override else "구간"
+            details = f'{scope} 반폭    좌 {r["left_width_m"]:.3f}    우 {r["right_width_m"]:.3f} m'
+            self.widths.setToolTip(details)
+            self._width_label()
             with QSignalBlocker(self.picker):
                 self.picker.setCurrentIndex(ed.index)
         else:
             self.gh.clear()
             self.fh.clear()
+            self.widths.setToolTip("")
+            self.widths.clear()
         ed.form.ground.update_actions(ready)

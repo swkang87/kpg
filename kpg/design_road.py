@@ -17,7 +17,7 @@ from designcore.road_items import build_items
 
 from . import __version__, design_alignment, terrain_span
 from .design_section import edited_template, index_edits
-from .ground_levels import apply_level, index_levels
+from .ground_levels import apply_level, entered_profile, index_levels
 from .design_task import _digest, _file, _inputs, _publish, _render, _save, _verify_inputs
 from .report import sha256, write_csv
 
@@ -318,6 +318,8 @@ def _generate(data, line, interval, terrain, boundary, items, *, section_cache=N
         if level:
             row.update(ground_source="manual_" + level["scope"], feature_ids=["ground_level"],
                        original_ground=_pairs(original), ground_level=level)
+            if level.get("sides"):
+                row["entered_ground"] = entered_profile(row)
         if observed:
             row["observed_left_m"], row["observed_right_m"] = observed
         if change:
@@ -351,7 +353,10 @@ def _ground_log(rows):
     for row in rows:
         if not row["feature_ids"]:
             continue
-        for stage, key in (("관측 범위", "original_ground"), ("보완 후 계산 범위", "ground")):
+        for stage, key in (("관측 범위", "original_ground"), ("횡단 입력 범위", "entered_ground"),
+                           ("보완 후 계산 범위", "ground")):
+            if key not in row:
+                continue
             for i, (x, z) in enumerate(row[key], 1):
                 yield dict(station_m=row["station_m"], face=row["face"], stage=stage,
                            source_ids=" / ".join(row["feature_ids"]), roles=row["ground_source"],

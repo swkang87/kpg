@@ -416,6 +416,7 @@ class DesignEditor(QDialog):
         if not self.mass_button.isEnabled():
             return
         dialog = RoadDialog(self)
+        dialog.from_editor = True
         try:
             if not self.mass_folder:
                 prompt = QMessageBox(self)
@@ -851,7 +852,7 @@ class DesignEditor(QDialog):
             self.review = Review(self.doc.baseline, record)
             self.form.ground.fill(rows, self.state.project)
             self.views.set_data(record, self.state.alignment, self.state.project, index)
-            note = "단면 편집은 현재 위치만 바꿉니다. 중첩을 끄고 폭을 끌면 표준횡단 또는 해당 개별 단면이 바뀝니다."
+            note = "반폭 절점을 끌면 현재 측점만 바뀝니다. 여러 측점의 공통 치수는 구간 표준에서 수정하세요."
             if boundary_controls_width(self.state.project):
                 note = "포장 폭은 경계 DXF에서 읽습니다. 설계 폭을 바꾸려면 경계 파일을 수정하고 다시 여세요."
             checks = record.get("reviews", [])
@@ -904,7 +905,7 @@ class DesignEditor(QDialog):
         self.station.setText(f"{text} m   {row.get('template', '')}" + (" · 개별" if row.get("section_edit") else ""))
         self.section_button.setText("개별 편집" if row.get("section_edit") else "단면 편집")
         self.station.setToolTip(row["issue"] or self.station.text())
-        self.section_button.setToolTip("선택한 단면만 변경합니다. 개별 편집된 단면에서는 포장 끝을 끌어도 이 단면만 바뀝니다.")
+        self.section_button.setToolTip("현재 측점만 변경합니다. 반폭 절점을 끌어도 구간 표준은 유지합니다.")
         self._actions()
 
     def _impact(self, index):
@@ -969,13 +970,11 @@ class DesignEditor(QDialog):
     def _width(self, side, width):
         if self.record is not None and not boundary_controls_width(self.state.project):
             row = self.model.rows[self.index]
-            if row.get("section_edit"):
-                values = {**row["section_edit"], side + "_width_m": width}
+            values = {**row.get("section_edit", {}), side + "_width_m": round(width, 3)}
+            try:
                 self._change(with_edit(self.state, row, values))
-            else:
-                new = deepcopy(self.state)
-                new.project["templates"][row["template"]][side]["width_m"] = width
-                self._change(new)
+            except ValueError as exc:
+                self._message(str(exc), True)
 
     def _vertex(self, name, index, e, n):
         new = deepcopy(self.state)

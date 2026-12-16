@@ -341,7 +341,7 @@ class DesignViews(QWidget):
             if key == "ground" and self._row.get("ground_level"):
                 name = "입력 지반"
             self._cross.append((color, name, _path(points), dashed))
-        self._bounds[2] = _bounds(_points(point for key in ("ground", "stripped", "surface", "design")
+        self._bounds[2] = _bounds(_points(point for key in ("entered_ground", "ground", "stripped", "surface", "design")
                                           for point in self._row.get(key) or ()))
         self._cancel()
 
@@ -510,6 +510,17 @@ class DesignViews(QWidget):
                     p.drawEllipse(plot.point(x, y), 2.6, 2.6)
         else:
             info = self._overlay
+            if not info and self._row.get("entered_ground"):
+                # 계산에 쓰지 않은 바깥쪽 지반은 점선으로 남기고 실제 계산 폭에서 끊는다.
+                full = self._row["entered_ground"]
+                ground = self._row["ground"]
+                for sign, end in ((-1, ground[0]), (1, ground[-1])):
+                    beyond = [pt for pt in full if (pt[0]-end[0])*sign > 0]
+                    if beyond:
+                        plot.line(p, _path(beyond+[end] if sign < 0 else [end]+beyond), _GROUND, 1.7, True)
+                    x = plot.point(*end).x()
+                    p.setPen(QPen(QColor("#4eb2bd"), 1.2, Qt.DashLine))
+                    p.drawLine(QPointF(x, plot.rect.top()), QPointF(x, plot.rect.bottom()))
             if "area_left_m" in info:
                 x = plot.point(info["area_left_m"], plot.y).x()
                 x2 = plot.point(info["area_right_m"], plot.y).x()
@@ -522,8 +533,11 @@ class DesignViews(QWidget):
         info = self._overlay
         if not info:
             if self.width() > 630:
-                _text(p, 326, self.height()-19, "편집 전 또는 기준 야장과 횡단을 대조합니다." if
-                      self._comparison.reference else "열 때의 횡단과 편집한 횡단을 대조합니다.", _FAINT, 12)
+                note = ("편집 전 또는 기준 야장과 횡단을 대조합니다." if self._comparison.reference
+                        else "열 때의 횡단과 편집한 횡단을 대조합니다.")
+                if self._row.get("entered_ground"):
+                    note = "청록 세로선은 계산 끝, 녹색 점선은 바깥 지반입니다."
+                _text(p, 326, self.height()-19, note, _FAINT, 12)
             return
         from .design_overlay import comparison_summary
 
@@ -567,8 +581,14 @@ class DesignViews(QWidget):
                 p.save()
                 p.setClipRect(plot.rect)
                 self._draw_lines(p, i, plot)
-                for _, point in self._anchors(i):
-                    self._grip(p, plot.point(*point))
+                for key, point in self._anchors(i):
+                    center = plot.point(*point)
+                    self._grip(p, center)
+                    if i == 2 and self.focus_plot == 2:
+                        side, sign = ("좌", 1) if key == "left" else ("우", -1)
+                        text = f"{side} {abs(point[0]):.3f} m"
+                        y = center.y() + (18 if center.y() < plot.rect.center().y() else -18)
+                        _text(p, center.x()+sign*53, y, text, _TANGENT, 13, center=True)
                 if self._drag and self._drag[0] == i:
                     self._preview(p, plot)
                 elif self._hover and self._hover[0] == i:
@@ -653,7 +673,9 @@ class DesignViews(QWidget):
         else:
             label = ("좌측" if key == "left" else "우측")+f" 반폭 {abs(x):.3f} m"
         if not self._drag:
-            label += ("    |    드래그", "    |    상하로 이동", "    |    좌우로 이동")[i]
+            label += ("    |    드래그", "    |    상하로 이동", "    |    현재 측점만 이동")[i]
+        elif i == 2:
+            label += "    |    Esc 취소"
         center = plot.point(x, y)
         p.setPen(QPen(QColor(_GOLD), 1.5))
         p.setBrush(Qt.NoBrush)

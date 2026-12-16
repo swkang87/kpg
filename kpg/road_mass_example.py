@@ -2,6 +2,7 @@
 from copy import deepcopy
 
 from . import design_road
+from .design_section import FACE, edited_spec, index_edits
 from .design_task import _publish, _save
 from .road_mass import SCHEMA
 
@@ -63,7 +64,8 @@ def from_road(data, path, tracked, *, keep_edges=False):
     extras = data.keys() - set(base) - set("schema_version revision templates changes overrides stations work_items quantity_policy".split())
     if keep_edges:
         # 이력과 검토 결과는 저장된 도로판에 남긴다. 수동 설계기준을 공종판에 승계하지 않는다.
-        extras.difference_update(("scenario_role", "base_revision", "change_note", "additional_stations_m"))
+        extras.difference_update(("scenario_role", "base_revision", "change_note", "additional_stations_m",
+                                  "section_edits"))
         if "ground_levels" in data:
             base.append("ground_levels")
             extras.discard("ground_levels")
@@ -76,10 +78,30 @@ def from_road(data, path, tracked, *, keep_edges=False):
         raise ValueError("단순 도로 사본만 지원합니다. 보정·별도 공종이 있는 원판은 기존 메뉴에서 계산하세요.")
     spec = data["alignment"]
     line, interval = design_road._alignment(design_road._source(path.parent, spec, tracked)[0], spec)
+    # 공종판은 단면별 표준을 참조한다. 개별 형상은 수동 수량 없이 해당 측점에만 연결한다.
+    specs = dict(data["templates"])
+    stations = []
+    edits = index_edits(data)
+    for s, _, _, face, key in design_road._schedule(data, line, interval, data["templates"], []):
+        change = edits.pop((s, face), None)
+        if change:
+            name = f"개별 {s:g} m {FACE[face]}"
+            while name in specs:
+                name += "_"
+            specs[name] = edited_spec(data, change, key)
+            key = name
+        item = dict(station_m=s, face=face, template=key)
+        r = specs[key].get("removal")
+        if r is not None:
+            design_road._fields(r, "left_m right_m depth_m")
+            item["removal"] = [dict(start_m=-r["left_m"], end_m=r["right_m"], depth_m=r["depth_m"])]
+        stations.append(item)
+    if edits:
+        raise ValueError("공종판에 연결되지 않은 개별 단면이 있습니다")
     templates = {}
     width = 0.
     planned = keep_edges or any("edges" in old for old in data["templates"].values() if isinstance(old, dict))
-    for key, old in data["templates"].items():
+    for key, old in specs.items():
         design_road._fields(old, "left right pavement_m", "removal edges")
         t = standard()
         t["pavement"] = dict(asphalt_m=0, base_m=old["pavement_m"], subbase_m=0)
@@ -98,14 +120,6 @@ def from_road(data, path, tracked, *, keep_edges=False):
                 t[side]["bands"].append(dict(kind="extension", width_m=v["extension_m"], slope_pct=0 if planned else v["slope_pct"]))
             width = max(width, v["width_m"]+v.get("extension_m", 0))
         templates[key] = t
-    stations = []
-    for s, _, _, face, key in design_road._schedule(data, line, interval, templates, []):
-        item = dict(station_m=s, face=face, template=key)
-        r = data["templates"][key].get("removal")
-        if r is not None:
-            design_road._fields(r, "left_m right_m depth_m")
-            item["removal"] = [dict(start_m=-r["left_m"], end_m=r["right_m"], depth_m=r["depth_m"])]
-        stations.append(item)
     return dict({k: deepcopy(data[k]) for k in base}, schema_version=SCHEMA,
                 ground_state=data["terrain"].get("stage", "pre_demo"), survey_half_m=width if planned else width+5,
                 templates=templates, stations=stations,

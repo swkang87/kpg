@@ -365,6 +365,7 @@ class RoadForms(QTabWidget):
         vertical.addWidget(self.profile, 1)
         cross = tab("횡단")
         bar = QHBoxLayout()
+        bar.addWidget(label("구간 표준"))
         self.selector = _combo()
         self.selector.currentTextChanged.connect(self._choose)
         bar.addWidget(self.selector, 1)

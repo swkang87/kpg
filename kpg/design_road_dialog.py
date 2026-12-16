@@ -20,6 +20,7 @@ class RoadDialog(QDialog):
     def __init__(self, window=None):
         super().__init__(window)
         self.job = self.folder = None
+        self.from_editor = False
         self.pixmap = QPixmap()
         self.setWindowTitle("현장 작업  |  도로 종횡단 및 토공량")
         self.resize(910, 704)
@@ -175,6 +176,8 @@ class RoadDialog(QDialog):
                 saved, selected, edition, query = view.saved, self.selected, self.edition, self.query
                 self.project.setText(str(saved))
                 self.start(station=selected, edition=edition, reopen=True, query=query)
+            elif self.from_editor and view.result() == QDialog.Accepted:
+                self.accept()
             view.deleteLater()
         except (OSError, ValueError, KeyError, TypeError) as exc:
             self.message(f"도서 또는 측점 연결 보류   {exc}", True)

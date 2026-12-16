@@ -7,7 +7,7 @@ from .road_review_page import save_page, _NAVY, _INK, _MUTE, _TEAL, _BLUE, _AMBE
 
 def legend(row, previous=None):
     items = [("토공선", row["design"], _BLUE, False),
-             ("원지반", row["ground"], _TEAL, False)]
+             ("입력 지반" if row.get("ground_level") else "원지반", row["ground"], _TEAL, False)]
     if list(map(tuple, row["stripped"])) != list(map(tuple, row["ground"])):
         items.append(("철거 후", row["stripped"], "#966000", True))
     for name, color, points in zip(("리핑암", "발파암"), ("#af542a", "#82387f"), row["rock_lines"]):

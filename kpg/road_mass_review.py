@@ -133,6 +133,8 @@ class MassReview(QDialog):
             self.notice.setText("토사절토는 수동 입력을 소수 첫째 자리로 채택합니다. 기존값 삭제는 0이며 자동값 복원은 별도입니다.")
         self.notice.setWordWrap(True)
         bottom.addWidget(self.notice, 1)
+        if getattr(parent, "from_editor", False):
+            bottom.addWidget(button("편집 복귀", "", self.accept, "primary"))
         bottom.addWidget(button("닫기", "", self.reject))
         box.addLayout(bottom)
         self.find.textChanged.connect(self.search)
