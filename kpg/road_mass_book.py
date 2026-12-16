@@ -90,7 +90,10 @@ def write(path, result, drawings=None):
                 manual = r["manual_m2"].get(k)
                 area.write(i, 4+3*j, manual, marked if manual is not None else f)
                 val = r["area_m2"][k]
-                area.write_formula(i, 5+3*j, f"=IF(ISNUMBER({b}{n}),{b}{n},{a}{n})", f, val)
+                adopted = f"{b}{n}"
+                if k == "soil" and policy.get("soil_manual_digits") == 1:
+                    adopted = f"ROUND({adopted},1)"
+                area.write_formula(i, 5+3*j, f"=IF(ISNUMBER({b}{n}),{adopted},{a}{n})", f, val)
                 vol.write_formula(i, 3+j, f"='단면적'!{c}{n}", f, val)
                 x = "DEFGH"[j]
                 minus = f"-{'NO'[j-3]}{n}" if j >= 3 else ""
@@ -149,6 +152,8 @@ def write(path, result, drawings=None):
             "전량 유용 가능 가정입니다. 재료 적합성과 운반 거리, 반입처는 별도 검토하세요.",
             "엑셀은 검산용입니다. 환산과 유용은 계산 당시의 값입니다. 입력 사본에서 고친 뒤 KPG에서 다시 계산하세요.",
             "입력 판 지문 SHA-256   " + result["project_sha256"]]
+        if policy.get("soil_manual_digits") == 1:
+            messages.append("토사절토 수동 면적은 입력 원값을 남기고 소수 첫째 자리로 반올림해 채택했습니다.")
         for i, text in enumerate(messages, 17):
             summary.merge_range(i, 0, i, 8, text, sub)
 

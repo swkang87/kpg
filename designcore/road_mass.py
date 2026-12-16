@@ -63,7 +63,10 @@ def _split(adjusted):
 
 
 def ledger(rows, policy, route):
-    fields(policy, "area_digits converted_digits", "factors loose_factors")
+    fields(policy, "area_digits converted_digits", "factors loose_factors soil_manual_digits")
+    if "soil_manual_digits" in policy and (type(policy["soil_manual_digits"]) is not int
+                                           or policy["soil_manual_digits"] != 1):
+        raise ValueError("토사절토 수동 면적은 소수 첫째 자리만 지원합니다.")
     for name in ("area_digits", "converted_digits"):
         n = policy[name]
         if n is not None and (type(n) is not int or not 0 <= n <= 8):
@@ -91,6 +94,8 @@ def ledger(rows, policy, route):
         for k, value in manual.items():
             if value is not None:
                 area[k] = positive(value, "수동 면적", zero=True)
+                if k == "soil" and "soil_manual_digits" in policy:
+                    area[k] = rounded(area[k], policy["soil_manual_digits"])
         delta = _d(row["station_m"])-_d(last["station_m"]) if last else Decimal(0)
         if delta < 0 or (last and not delta and (last["face"], row["face"]) != ("before", "after")):
             raise ValueError("측점 순서와 직전·직후를 확인하세요")

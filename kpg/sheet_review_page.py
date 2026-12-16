@@ -1,4 +1,5 @@
 """검산에 사용한 단면과 구간을 검토용 A4 PDF와 단면별 PNG로 저장한다."""
+import sys
 from PySide6.QtCore import QMarginsF, QRectF
 from PySide6.QtGui import QImage, QPageSize, QPainter, QPdfWriter
 
@@ -10,6 +11,18 @@ from .sheet_plot import draw_plot
 
 def needs_review(row):
     return row["status"] != "same" or row["interval_status"] in ("hold", "changed") or bool(row["issue"])
+
+
+def comparison_font(page):
+    font = page.p.font()
+    families = ["Arial", "Liberation Sans", "DejaVu Sans"]
+    if sys.platform == "win32":
+        from PySide6.QtGui import QFontDatabase
+        from .quality_pdf import _korean_family
+        korean = QFontDatabase.families(QFontDatabase.WritingSystem.Korean)
+        families.append(korean[0] if korean else _korean_family())
+    font.setFamilies([*families, *font.families()])
+    page.p.setFont(font)
 
 
 def _chart(page, y, title, traces, trace, reading, *, detail=False):
@@ -40,9 +53,7 @@ def _table(page, x, kind, title, row, prev):
 def _draw(page, row, prev, profiles, report, source, page_no, count, picked):
     # 일부 CJK 글꼴은 Qt PDF에 전각 대체 숫자의 문자 매핑을 남기지 않는다.
     # 단면 번호와 수량은 복사할 수 있도록 숫자를 먼저 라틴 글꼴로 조판한다.
-    font = page.p.font()
-    font.setFamilies(["Arial", "Liberation Sans", "DejaVu Sans", *font.families()])
-    page.p.setFont(font)
+    comparison_font(page)
     sid = row["id"]
     state = {"same": "일치", "hold": "보류", "changed": "변경"}[row["status"]]
     if row["status"] == "same" and row["interval_status"] != "same":

@@ -203,6 +203,9 @@ class DesignEditor(QDialog):
                            tooltip="이 판과 선택한 측점으로 평면·종단·횡단 도서 작성 및 검산")
         self.site_review = button("단지 수량 대조", "book-open-outline", self.compare_site)
         footer.addWidget(self.site_review)
+        self.mass_button = button("토공량조정", "", self.open_mass,
+                                  tooltip="현재 측점에서 공종별 토적표와 횡단도를 엽니다.")
+        footer.addWidget(self.mass_button)
         footer.addWidget(self.book)
         footer.addWidget(self.outputs)
         footer.addWidget(self.drawing)
@@ -261,6 +264,8 @@ class DesignEditor(QDialog):
                                          and not self.timer.isActive() and self.model.rows))
         self.book.setVisible(bool(self.doc and not self.doc.site))
         self.book.setEnabled(self.drawing.isEnabled() and bool(self.model.rows) and not self.doc.site)
+        self.mass_button.setVisible(bool(self.doc and not self.doc.site))
+        self.mass_button.setEnabled(self.book.isEnabled() and self.index >= 0)
         self.split.setEnabled(not self.loading)
         self.table.setEnabled(ready)
         self.review_button.setVisible(self.doc is not None and not self.doc.site)
@@ -371,6 +376,10 @@ class DesignEditor(QDialog):
     def _capture_history(self):
         try:
             self.saved_digest = sha256(self.saved_folder / "history.json")
+            home = getattr(self.parent(), "design_home", None)
+            if home:
+                kind = "단지" if self.doc.site else "도로"
+                home.remember(self.saved_folder, f'{self.state.project["name"]}   ·   {kind} 설계')
         except OSError:
             self.saved_digest = None
 
@@ -383,6 +392,48 @@ class DesignEditor(QDialog):
             SiteReviewDialog(self).exec()
         except ValueError as exc:
             QMessageBox.warning(self, "단지 대조 보류", str(exc))
+
+    def open_mass(self):
+        from .design_road_dialog import RoadDialog
+        from .road_link import same_section
+        from .road_mass import from_history
+        self._commit_focus()
+        if not self.mass_button.isEnabled():
+            return
+        dialog = RoadDialog(self)
+        try:
+            if not self.mass_folder:
+                prompt = QMessageBox(self)
+                prompt.setWindowTitle("공종별 계산판 만들기")
+                prompt.setText(
+                    "같은 지형·노선과 단면으로 별도 계산판을 만듭니다. 원 설계판은 유지됩니다.\n"
+                    "포장 총두께와 노상 0 m를 적용합니다. 토사절토 수동 면적은 소수 첫째 자리로 채택합니다.\n"
+                    "계속하시겠습니까?")
+                create = prompt.addButton("계산판 만들기", QMessageBox.AcceptRole)
+                prompt.addButton("취소", QMessageBox.RejectRole)
+                prompt.exec()
+                if prompt.clickedButton() != create:
+                    return
+                self.mass_folder = from_history(self.saved_folder, self.saved_digest)
+            from .road_mass import reopen
+            record = reopen(self.mass_folder)
+            if record["input"]["alignment_id"] != self.state.project["alignment_id"]:
+                raise ValueError("공종별 계산판의 노선이 변경되었습니다.")
+            rows = record["sections"]
+            current = rows[same_section(rows, self.model.rows[self.index])]
+            dialog.resume_result(self.mass_folder, current, record)
+            dialog.exec()
+            if dialog.record and dialog.record.get("format") == record["format"]:
+                if dialog.record["input"]["alignment_id"] != self.state.project["alignment_id"]:
+                    raise ValueError("다른 노선으로 전환되어 원 측점을 유지합니다.")
+                self.mass_folder = dialog.folder
+                if dialog.selected:
+                    self.select(same_section(self.model.rows, dialog.selected))
+                self._message("원 설계판입니다. 조정 수량은 최근 설계 과업의 별도 공종판에 있습니다.")
+        except (ValueError, OSError, TypeError, KeyError, ArithmeticError) as exc:
+            self._message(f"토공량조정 연결 보류   {exc}", True)
+        finally:
+            dialog.deleteLater()
 
     def open_book(self):
         from .road_sheets_dialog import RoadSheetsDialog
@@ -492,6 +543,7 @@ class DesignEditor(QDialog):
         self.quick_start = self.quick_output = None
         self.impact.setVisible(not document.site)
         self.edition = self.saved_digest = None
+        self.mass_folder = None
         self.note.setPlaceholderText("변경 사유 (선택)")
         if document.site:
             from .design_site_widgets import SiteForms, SiteViews
@@ -715,6 +767,7 @@ class DesignEditor(QDialog):
                 self.timing.setText(f"계산  {(perf_counter()-self.started)*1000:,.0f} ms")
             else:
                 self.saved_folder, report = job.result
+                self.mass_folder = None
                 self.saved = self.state
                 self.saved_limits = self.limits
                 self.saved_report = report
@@ -937,7 +990,6 @@ def launch(window):
         return None
     dialog = DesignEditor(window)
     try:
-        dialog.load(_example().with_name("road_edit.json"))
         dialog.exec()
         return dialog.saved_folder
     finally:

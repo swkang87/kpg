@@ -7,7 +7,7 @@ from .road_drawing_changes import _pages
 from .road_link import outside
 from .road_review_page import _NAVY, _INK, _MUTE, _TEAL, _BLUE, _AMBER, _RULE
 from .sheet_compare import read_at
-from .sheet_review_page import _chart, render_pages
+from .sheet_review_page import _chart, comparison_font, render_pages
 
 
 def _grid(page, y, rows, widths):
@@ -22,9 +22,7 @@ def _grid(page, y, rows, widths):
 
 
 def _draw(page, report, station, prev, lines, trace, reading, status, n, count):
-    font = page.p.font()
-    font.setFamilies(["Arial", "Liberation Sans", "DejaVu Sans", *font.families()])
-    page.p.setFont(font)
+    comparison_font(page)
     page.box(0, 0, 1200, 144, _NAVY)
     page.text(60, 38, 595, "관보    /    KPG    당초·변경 횡단 대조    ·    검토용", 21, "#9ce6dd", True)
     page.text(631, 38, 509, station["sheet_id"]+"    /    "+_pages(station), 19, "white", right=True)

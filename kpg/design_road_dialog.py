@@ -167,6 +167,9 @@ class RoadDialog(QDialog):
             view.remember_selection()
             self.query = view.find.text()
             self.selected = view.model.rows[view.index] if view.table.currentIndex().isValid() else None
+            if self.selected:
+                from .site_review_dialog import remember
+                remember(view.saved_digest, self.selected)
             self.edition = view.edition
             if view.saved:
                 saved, selected, edition, query = view.saved, self.selected, self.edition, self.query
@@ -250,7 +253,28 @@ class RoadDialog(QDialog):
         if job.error:
             self.message(f"계산 실패   {job.error}", True)
             return
-        self.folder, record = job.result
+        self.display_result(*job.result)
+
+    def resume_result(self, folder, station=None, record=None):
+        from .road_mass import reopen
+        from .site_review_dialog import recalled, _selection
+        from .road_link import match_index
+        folder = Path(folder).resolve()
+        if record is None:
+            record = reopen(folder)
+        rows = record["sections"]
+        if station is None:
+            key = recalled(record["project_sha256"], rows)
+            station = next((r for r in rows if _selection(r)[:3] == key), None)
+        else:
+            match_index(rows, station)
+        self.project.setText(str(folder/"input/project.json"))
+        self.output.setText(str(folder.parent))
+        self.selected, self.reopen = station, True
+        self.display_result(folder, record)
+
+    def display_result(self, folder, record):
+        self.folder = folder
         self.location.setText(str(self.folder))
         self.record = record
         mass = record.get("format") == "KPG-road-mass-result/1"
@@ -259,7 +283,13 @@ class RoadDialog(QDialog):
             item.setEnabled((name != "earthwork.xlsx" or complete or mass) and (self.folder / name).exists())
         rows = record["sections"]
         if mass:
+            parent = self.parent()
+            home = getattr(parent, "design_home", None) or getattr(parent.parent() if parent else None, "design_home", None)
             totals = record["summaries"][0]
+            if home:
+                project = record["input"]
+                home.remember(folder, f'{project["name"]}   /   {project["alignment_id"]}   ·   토적표   '
+                                      f'절토 {totals["cut_m3"]:,.2f} ㎥')
             self.message(f'공종별 시산   ·   {len(rows)}단면   ·   절토 {totals["cut_m3"]:,.3f} ㎥'
                          f'   ·   성토 {totals["fill_m3"]:,.3f} ㎥   ·   검토 사항 {len(record["issues"])}건')
         elif complete:
@@ -326,11 +356,19 @@ class RoadDialog(QDialog):
             super().done(result)
 
 
-def launch(window):
+def launch(window, folder=None):
     if getattr(window, "job", None):
         return None
     dialog = RoadDialog(window)
     try:
+        if folder is not None:
+            try:
+                if (folder/"road_sheets.json").is_file():
+                    dialog.resume_book(folder)
+                else:
+                    dialog.resume_result(folder)
+            except (OSError, ValueError, KeyError, TypeError, OverflowError) as exc:
+                dialog.message(f"저장판 열기 보류   {exc}", True)
         dialog.exec()
         return dialog.folder
     finally:

@@ -287,8 +287,11 @@ class StartDialog(QDialog):
     def reopen(self):
         folder = QFileDialog.getExistingDirectory(self, "다른 PC에서 받은 설계 또는 저장한 판의 폴더 선택")
         if folder:
-            from .design_history import open_folder
-            self._start("reopen", lambda: (Path(folder), open_folder(folder)))
+            self.resume_folder(Path(folder))
+
+    def resume_folder(self, folder):
+        from .design_history import open_folder
+        self._start("reopen", lambda: (folder, open_folder(folder)))
 
     def _start(self, action, fn):
         from .desktop import Job
@@ -535,11 +538,13 @@ class StartDialog(QDialog):
             super().done(result)
 
 
-def launch(window, *, terrain=None, expected=None, base=None):
+def launch(window, *, terrain=None, expected=None, base=None, folder=None):
     from .design_editor import DesignEditor
     start_dialog = StartDialog(window)
     try:
-        if terrain is not None:
+        if folder is not None:
+            start_dialog.resume_folder(folder)
+        elif terrain is not None:
             def read_linked():
                 if base:
                     base.verify()
@@ -557,6 +562,8 @@ def launch(window, *, terrain=None, expected=None, base=None):
             editor.note.setPlaceholderText("변경 사유와 막힌 점 (선택)")
             if not start_dialog.restored:
                 editor.quick_output = start_dialog.document.source.parent
+            else:
+                editor.quick_output = editor.saved_folder.parent
             editor.exec()
             return editor.saved_folder
         finally:

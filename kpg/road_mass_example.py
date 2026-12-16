@@ -56,11 +56,13 @@ def example(parent):
     return folder/"project.json"
 
 
-def from_road(data, path, tracked):
+def from_road(data, path, tracked, *, keep_edges=False):
     """단순한 도로의 선형·종단·지형·포장·철거를 복사한다. 해석 못하는 조건은 넘기지 않는다."""
     design_road._validate(data)
     base = "name alignment_id horizontal_crs vertical_datum length_unit alignment terrain profile template".split()
     extras = data.keys() - set(base) - set("schema_version revision templates changes overrides stations work_items quantity_policy".split())
+    if data.get("geometry_reviews") == []:
+        extras.discard("geometry_reviews")
     if (extras or data.get("work_items") or set(data.get("quantity_policy", {})) - {"transition_mode"}
             or data.get("quantity_policy", {}).get("transition_mode") not in (None, "existing_only", "warn_and_suggest")):
         raise ValueError("단순 도로 사본만 지원합니다. 보정·별도 공종이 있는 원판은 기존 메뉴에서 계산하세요.")
@@ -68,7 +70,7 @@ def from_road(data, path, tracked):
     line, interval = design_road._alignment(design_road._source(path.parent, spec, tracked)[0], spec)
     templates = {}
     width = 0.
-    planned = any("edges" in old for old in data["templates"].values() if isinstance(old, dict))
+    planned = keep_edges or any("edges" in old for old in data["templates"].values() if isinstance(old, dict))
     for key, old in data["templates"].items():
         design_road._fields(old, "left right pavement_m", "removal edges")
         t = standard()
@@ -98,4 +100,5 @@ def from_road(data, path, tracked):
         stations.append(item)
     return dict({k: deepcopy(data[k]) for k in base}, schema_version=SCHEMA,
                 ground_state=data["terrain"].get("stage", "pre_demo"), survey_half_m=width if planned else width+5,
-                templates=templates, stations=stations, policy=dict(area_digits=None, converted_digits=None))
+                templates=templates, stations=stations,
+                policy=dict(area_digits=None, converted_digits=None, soil_manual_digits=1))

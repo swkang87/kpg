@@ -4,10 +4,12 @@ import json
 from pathlib import Path
 
 from PySide6.QtCore import QSignalBlocker
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFormLayout, QGridLayout, QHBoxLayout,
                                QPlainTextEdit, QPushButton, QTabWidget, QVBoxLayout, QWidget)
 
 from designcore.project import parse_json
+from designcore.road_mass import rounded
 from designcore.road_materials import ITEMS
 from designcore.road_slopes import positive
 from . import design_road
@@ -18,6 +20,9 @@ from .mass_adjust import apply_edits, FACE as _FACE
 from .road_mass_example import from_road
 from .mass_range import KINDS as _KIND, layers, save_review
 from .road_navigation import StationField
+
+
+_RESTORED = "토사절토 자동값 복원"
 
 
 def _json(value):
@@ -58,6 +63,8 @@ class MassDialog(QDialog):
         self.rows = []
         self.saved_index = None
         self.pending = {}
+        self.soil_edits = {}
+        self.one_digit = data["policy"].get("soil_manual_digits") == 1
         self.loading = False
         if result and result.get("format") == "KPG-road-mass-result/1":
             if result["project_sha256"] != self.tracked[self.path] or any(
@@ -108,6 +115,7 @@ class MassDialog(QDialog):
             layout.addLayout(edit)
         self.info = label("", "reading")
         self.info.setWordWrap(True)
+        self.info.setMinimumHeight(48)
         layout.addWidget(self.info)
         actions = QHBoxLayout()
         self.back = button("취소", "", self.reject)
@@ -166,7 +174,21 @@ class MassDialog(QDialog):
             grid.addWidget(label(text, "reading"), j, 0)
             for i, w in enumerate(values, 1):
                 grid.addWidget(w, j, i)
-        grid.addWidget(label("0은 면적 0으로 반영합니다. 빈칸은 자동값으로 돌아갑니다.", "muted"), 8, 0, 1, 4)
+        self.guidance = label("", "muted")
+        grid.addWidget(self.guidance, 8, 0, 1, 4)
+        commands = QHBoxLayout()
+        self.convert = button("새 판에 토사절토 수동 1자리 적용", "", self.adopt_policy)
+        self.restore = button(_RESTORED, "", self.restore_soil)
+        self.recalc = button("현재횡단토공량 자동계산   Shift+Enter", "", self.recalculate)
+        self.recalc.setToolTip("현재 단면의 토사절토를 자동값으로 바꾸고 두 인접 구간과 누계를 다시 계산합니다.")
+        for b in (self.convert, self.restore, self.recalc):
+            commands.addWidget(b)
+        panel.addLayout(commands)
+        self.show_policy()
+        for sequence in ("Shift+Return", "Shift+Enter"):
+            shortcut = QShortcut(QKeySequence(sequence), tab)
+            shortcut.setAutoRepeat(False)
+            shortcut.activated.connect(self.recalculate)
         self.tabs.addTab(tab, "토공량조정")
         self.series.toggled.connect(self._series_mode)
         self.item.currentIndexChanged.connect(self._focus_item)
@@ -179,7 +201,7 @@ class MassDialog(QDialog):
         self.tabs.addTab(tab, "이 단면의 표준횡단")
 
     def _series_mode(self, checked):
-        if checked and (self._local_changed() or self.raw.document().isModified() or
+        if checked and (self.soil_edits or self._local_changed() or self.raw.document().isModified() or
                         self.policy.document().isModified() or self.survey.isModified()):
             with QSignalBlocker(self.series):
                 self.series.setChecked(False)
@@ -188,6 +210,7 @@ class MassDialog(QDialog):
         for n in range(1, self.tabs.count()):
             self.tabs.setTabEnabled(n, not checked)
         self.item.setEnabled(checked)
+        self.convert.setEnabled(not checked)
         if checked:
             self.note.clear()
             self.note.setPlaceholderText("이번에 바꾼 단면에 공통으로 기록할 사유")
@@ -206,13 +229,77 @@ class MassDialog(QDialog):
         field = self.manual[key][2]
         field.setFocus()
         field.selectAll()
-        self._preview(key)
+        if self.one_digit and key == "soil":
+            # 화면의 채택값을 다시 읽어 4.25 같은 입력 원값을 덮어쓰지 않는다.
+            self._soil_preview()
+        else:
+            self._preview(key)
+
+    def show_policy(self):
+        self.convert.setVisible(not self.one_digit)
+        self.guidance.setText("토사절토 수동 1자리   ·   기존값 삭제는 0, 자동 복원은 별도 선택   ·   다른 공종은 빈칸이 자동입니다."
+                              if self.one_digit else "이전 판   ·   수동 원값 유지   ·   빈칸은 자동값으로 돌아갑니다.")
+
+    def adopt_policy(self):
+        if (self._local_changed() or self.raw.document().isModified() or self.policy.document().isModified()
+                or self.series.isChecked()):
+            self.info.setText("기존 변경을 먼저 저장하거나 취소하세요.")
+            return
+        self.one_digit = True
+        self.policy.setPlainText(_json(dict(self.data["policy"], soil_manual_digits=1)))
+        self.show_policy()
+        self._show(self.index)
+        if not self.rows[self.index]["manual_m2"].get("soil"):
+            self._soil_preview()
+
+    def _soil_preview(self):
+        from .mass_adjust import preview
+        edits = self.pending if self.series.isChecked() else self.soil_edits
+        try:
+            data = dict(self.data, policy=parse_json(self.policy.toPlainText()))
+            rows, totals = preview(data, self.rows, {i: {"soil": v} for i, v in edits.items()})
+        except (ValueError, TypeError, ArithmeticError, KeyError) as exc:
+            self.info.setText(f"수량 확인   {exc}")
+            return
+        row = rows[self.index]
+        self._level(row)
+        value = row["manual_m2"].get("soil")
+        source = "자동" if value is None else f"입력 {value:g}"
+        self.info.setText(f"토사절토   {source}   →   채택 {row['area_m2']['soil']:.2f} ㎡"
+                          f"    /    절토 합계 {totals['cut_m3']:,.3f} ㎥    ·    사본 저장 전")
+
+    def restore_soil(self):
+        field = self.manual["soil"][2]
+        if not field.isEnabled() or field.composing:
+            self.info.setText("토사절토 항목을 선택하고 입력을 마치세요.")
+            return
+        with QSignalBlocker(field):
+            field.clear()
+        self._preview("soil", restore=True)
+        edits = self.pending if self.series.isChecked() else self.soil_edits
+        if not self.note.text().strip() or self.note.text() == self.rows[self.index]["note"]:
+            if not any(v is not None for v in edits.values()):
+                self.note.setText(_RESTORED)
+
+    def recalculate(self):
+        if (self.tabs.currentIndex() or any(f.composing for _, _, f in self.manual.values())
+                or not self.manual["soil"][2].isEnabled() or self.raw.document().isModified()
+                or self.survey.isModified() or self.policy.document().isModified()
+                or (not self.series.isChecked() and self._local()[2] != self.initial[2])):
+            self.info.setText("토사절토를 선택하고 설계 조건 변경을 먼저 저장하세요.")
+            return
+        self.restore_soil()
+        self.info.setText("현재 단면만 자동 계산    /    " + self.info.text())
 
     def _value(self, key):
+        if key == "soil" and self.one_digit and not self.series.isChecked():
+            if self.invalid_soil:
+                raise ValueError("토사절토 수동 면적을 확인하세요.")
+            return self.soil_edits.get(self.index, self.rows[self.index]["manual_m2"].get(key))
         text = self.manual[key][2].text().strip()
         return positive(float(text), "수동 면적", zero=True) if text else None
 
-    def _preview(self, key):
+    def _preview(self, key, *, restore=False):
         if self.loading or not hasattr(self, "index"):
             return
         row = self.rows[self.index]
@@ -220,7 +307,22 @@ class MassDialog(QDialog):
         if series and key != self.item.currentData():
             return
         try:
-            value = self._value(key)
+            if key == "soil" and self.one_digit:
+                text = self.manual[key][2].text().strip()
+                self.invalid_soil = True
+                original = row["manual_m2"].get(key)
+                edits = self.pending if series else self.soil_edits
+                value = positive(float(text), "수동 면적", zero=True) if text else None
+                if not text and not restore and (original is not None or edits.get(self.index) is not None):
+                    value = 0.
+                if value == original:
+                    edits.pop(self.index, None)
+                else:
+                    edits[self.index] = value
+                self.invalid_soil = False
+                self.manual[key][2].setPlaceholderText("삭제 → 0.00" if value == 0 else "자동")
+            else:
+                value = self._value(key)
         except (ValueError, OverflowError):
             if series:
                 self.series.setEnabled(False)
@@ -228,6 +330,8 @@ class MassDialog(QDialog):
             self.info.setText("0 이상의 유한한 면적을 입력하거나 빈칸으로 두세요.")
             return
         after = f"자동 {row['auto_m2'][key]:g}" if value is None else f"수동 {value:g}"
+        if key == "soil" and value is not None and self.note.text() == _RESTORED:
+            self.note.clear()
         if series:
             caption = self.section.itemData(self.index)
             if value != row["manual_m2"].get(key):
@@ -240,6 +344,11 @@ class MassDialog(QDialog):
             self.item.setEnabled(not self.pending)
             self.progress.setText(f"저장 전 {len(self.pending)}건    ·    Enter   다음 단면    ·    PgUp / PgDn   이동")
         self.info.setText(f"{ITEMS[key]}    현재 채택 {row['area_m2'][key]:g} ㎡    →    {after} ㎡    ·    사본 저장 전")
+        if key == "soil" and (self.one_digit or restore):
+            if self.one_digit:
+                self._soil_preview()
+            else:
+                self.info.setText(f"토사절토 자동값 {row['auto_m2']['soil']:g} ㎡   ·   사본 저장 전")
 
     def advance(self, key):
         if self.series.isChecked() and self.item.currentData() == key:
@@ -268,32 +377,49 @@ class MassDialog(QDialog):
                         self.section.setCurrentIndex(self.index)
                     self.info.setText("수동 면적을 확인한 후 이동하세요.")
                     return
-            elif self._local_changed():
+            elif self._local_changed() and not self._stage_soil():
                 with QSignalBlocker(self.section):
                     self.section.setCurrentIndex(self.index)
                 self.info.setText("먼저 변경한 단면을 저장하거나 취소하세요.")
                 return
         self._show(i)
 
+    def _stage_soil(self):
+        if not self.one_digit or self.invalid_soil or self._local()[2] != self.initial[2]:
+            return False
+        if any(key != "soil" and field.text() != before for (key, (_, _, field)), before in
+               zip(self.manual.items(), self.initial[0])):
+            return False
+        return self.note.text() == self.initial[1] or self.index in self.soil_edits
+
+    def _level(self, row):
+        self.level.setText(f"지반고 {row['ground_z_m']:.3f} m     계획고 {row['design_z_m']:.3f} m     "
+                           f"절토 {row['cut_m2']:.3f} ㎡     성토 {row['fill_m2']:.3f} ㎡")
+
     def _show(self, i):
         self.index = i
         self.loading = True
+        self.invalid_soil = False
         row = self.rows[i]
-        self.level.setText(f"지반고 {row['ground_z_m']:.3f} m     계획고 {row['design_z_m']:.3f} m     "
-                           f"절토 {row['cut_m2']:.3f} ㎡     성토 {row['fill_m2']:.3f} ㎡")
+        self._level(row)
         for k,(raw, auto, manual) in self.manual.items():
             raw.setText(f"{row['raw_m2'][k]:,.6f}")
             auto.setText(str(row["auto_m2"][k]))
             v = row["manual_m2"].get(k)
             if self.series.isChecked() and k == self.item.currentData() and i in self.pending:
                 v = self.pending[i]
-            manual.setText("" if v is None else str(v))
+            if k == "soil" and self.one_digit:
+                v = self.soil_edits.get(i, v)
+                manual.setText("" if v is None else f"{rounded(v, 1):.2f}")
+            else:
+                manual.setText("" if v is None else str(v))
             manual.setPlaceholderText("자동")
         self.loading = False
         if self.series.isChecked():
             self._focus_item()
             return
-        self.note.setText(row["note"])
+        if not self.soil_edits:
+            self.note.setText(row["note"])
         t = self.data["templates"][row["template"]]
         g = self.widths
         while g.count():
@@ -320,6 +446,8 @@ class MassDialog(QDialog):
         g.addWidget(self.range_button, step+3, 4, 1, 2)
         self.info.setText(" / ".join(row["warnings"]) or "수정한 단면의 앞뒤 구간을 포함해 전체를 다시 계산합니다.")
         self.initial = self._local()
+        if self.one_digit and (self.soil_edits or row["manual_m2"].get("soil") is not None):
+            self._soil_preview()
 
     def _local(self):
         return ([m.text() for _,_,m in self.manual.values()], self.note.text(),
@@ -338,7 +466,7 @@ class MassDialog(QDialog):
 
     def adjust(self):
         from .mass_adjust_dialog import Adjustment
-        if (self.pending or self._local_changed() or self.raw.document().isModified()
+        if (self.pending or self.soil_edits or self._local_changed() or self.raw.document().isModified()
                 or self.policy.document().isModified() or self.survey.isModified()):
             self.info.setText("입력 중인 변경을 먼저 저장하거나 취소하세요.")
             return
@@ -350,7 +478,7 @@ class MassDialog(QDialog):
 
     def edit_range(self):
         from .mass_range_dialog import RangeDialog
-        if (self.series.isChecked() or self.pending or self._local()[0] != self.initial[0]
+        if (self.series.isChecked() or self.pending or self.soil_edits or self._local()[0] != self.initial[0]
                 or self.raw.document().isModified() or self.policy.document().isModified()
                 or self.survey.isModified()):
             self.info.setText("수동 면적이나 설계 입력 변경을 먼저 저장하거나 취소하세요.")
@@ -370,9 +498,22 @@ class MassDialog(QDialog):
                 if self.data.get(key) != data.get(key):
                     raise ValueError("측선이나 측점 변경은 현황도 계획에서 새 사본을 만드세요. 수동 면적은 승계하지 않습니다.")
         data["policy"] = parse_json(self.policy.toPlainText())
+        if not isinstance(data["policy"], dict):
+            raise ValueError("면적·환산 자릿수와 계수를 확인하세요.")
+        if (data["policy"].get("soil_manual_digits") == 1) != self.one_digit:
+            raise ValueError("토사절토 입력 자릿수는 토공량조정에서 새 판에 적용하세요.")
         data["survey_half_m"] = positive(float(self.survey.text()), "조사 반폭")
         if self.rows and self.series.isChecked():
             return self._series_edits(data)
+        if self.rows and self.invalid_soil:
+            raise ValueError("토사절토 수동 면적을 확인하세요.")
+        if self.soil_edits:
+            if self.raw.document().isModified():
+                raise ValueError("설계 입력 전체 변경과 개별 단면 변경은 따로 저장하세요.")
+            note = design_road._label(self.note.text().strip(), "변경 사유")
+            apply_edits(data, self.rows, {i: {"soil": v} for i, v in self.soil_edits.items()}, note)
+            if self._stage_soil():
+                return data
         if not self.rows or not self._local_changed():
             return data
         if self.raw.document().isModified():
@@ -384,8 +525,7 @@ class MassDialog(QDialog):
         if edit is None:
             edit = dict(station_m=key[0], face=key[1])
             edits.append(edit)
-        edit["manual_m2"] = {k:positive(float(m.text()), "면적", zero=True)
-                             for k,(_,_,m) in self.manual.items() if m.text().strip()}
+        edit["manual_m2"] = {k: v for k in self.manual if (v := self._value(k)) is not None}
         edit["note"] = design_road._label(self.note.text().strip(), "변경 사유")
         if self._local()[2] != self.initial[2]:
             t = deepcopy(data["templates"][row["template"]])

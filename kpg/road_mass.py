@@ -2,6 +2,7 @@
 from dataclasses import asdict
 from itertools import pairwise
 from math import ceil
+from pathlib import Path
 from types import SimpleNamespace
 import shutil
 
@@ -247,10 +248,68 @@ def snapshot(data, base, destination, tracked):
     return project
 
 
-def run(path, data, output, tracked):
+def from_history(folder, digest):
+    """저장한 도로에서 단면 형상을 바꾸지 않고 새 공종판을 만든다."""
+    from .design_history import open_folder
+    from .design_document import rows_of
+    from .design_task import _digest
+    from .road_mass_example import from_road
+    from designcore.project import parse_json
+    folder = Path(folder).absolute()
+    _, _, record, _, _ = open_folder(folder)
+    path = folder/"input/road.json"
+    raw = path.read_bytes()
+    tracked = {folder/"history.json": digest, path: _digest(raw)}
+    _verify_inputs(tracked)
+    data = from_road(parse_json(raw.decode("utf-8-sig")), path, tracked, keep_edges=True)
+    return run(path, data, folder.parent, tracked, original=rows_of(record))[0]
+
+
+def reopen(folder):
+    """독립 사본의 입력과 보관 수량이 일치할 때만 같은 판을 다시 연다."""
+    from designcore.project import parse_json
+    from designcore.revisions import fingerprint
+    from .design_task import _file, _digest
+    folder = Path(folder).resolve()
+    path = _file(folder/"input/project.json")
+    if path.parent != folder/"input":
+        raise ValueError("계산판 내부의 입력 폴더를 확인하세요.")
+    raw = path.read_bytes()
+    tracked = {path: _digest(raw)}
+    project = parse_json(raw.decode("utf-8-sig"))
+    result = parse_json(_file(folder/"road.json").read_text(encoding="utf-8-sig"))
+    if (not isinstance(result, dict) or result.get("format") != "KPG-road-mass-result/1"
+            or not isinstance(project, dict) or result.get("input") != project):
+        raise ValueError("계산판과 입력 사본을 확인하세요.")
+    for key in ("terrain", "alignment"):
+        spec = project.get(key)
+        if not isinstance(spec, dict):
+            raise ValueError("저장한 지형과 노선 정보를 확인하세요.")
+        if "path" in spec:
+            name = spec["path"]
+            if (not isinstance(name, str) or not name or Path(name).name != name
+                    or not spec.get("sha256")):
+                raise ValueError("입력 폴더 내부의 지문이 있는 노선·지형 사본만 열 수 있습니다.")
+    actual = compute(project, path.parent, tracked)
+    for name in ("sections", "summaries", "curves", "quantity_complete", "issues"):
+        if name not in result or fingerprint(result[name]) != fingerprint(actual[name]):
+            raise ValueError("저장한 단면 또는 수량이 입력 사본과 다릅니다. 기존 판을 보존합니다.")
+    _verify_inputs(tracked)
+    return dict(result, project_sha256=tracked[path])
+
+
+def run(path, data, output, tracked, *, original=None):
     from .design_road_drawing import draw
     from .road_mass_book import write
     result = compute(data, path.parent, tracked)
+    if original is not None:
+        fields = ("station_m", "axis_station_m", "face", "e_m", "n_m", "right_e", "right_n",
+                  "ground_z_m", "design_z_m")
+        shapes = ("ground", "stripped", "surface", "design")
+        if len(original) != len(result["sections"]) or any(
+                any(a[k] != b[k] for k in fields) or any(not np.array_equal(a[k], b[k]) for k in shapes)
+                for a, b in zip(original, result["sections"])):
+            raise ValueError("원 설계의 측점·지형·계획 조건을 그대로 연결할 수 없습니다.")
 
     def build(folder):
         result["input"] = snapshot(data, path.parent, folder/"input", tracked)
@@ -259,6 +318,12 @@ def run(path, data, output, tracked):
         names = ("station_id", "station_m", "face", "template", "e_m", "n_m", "ground_z_m",
                  "design_z_m", "cut_m2", "fill_m2", "length_m", "cut_m3", "fill_m3", "waste_m3")
         write_csv(folder/"profile.csv", names, [{k: r[k] for k in names} for r in rows])
+        columns = ("station_m", "face", "soil_auto_m2", "soil_input_m2", "soil_adopted_m2", "soil_m3")
+        write_csv(folder/"soil.csv", columns, (
+            dict(station_m=r["station_m"], face=r["face"], soil_auto_m2=r["auto_m2"]["soil"],
+                 soil_input_m2=r["manual_m2"].get("soil", ""),
+                 soil_adopted_m2=f'{r["area_m2"]["soil"]:.6f}', soil_m3=r["volume_m3"]["soil"])
+            for r in rows))
 
         def points():
             for r in rows:

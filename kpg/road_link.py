@@ -36,6 +36,15 @@ def match_index(rows, station):
     return matches[0]
 
 
+def same_section(rows, selected):
+    """일반판과 공종판의 측점 번호 표기 차이(S10, S10.0)를 허용한다."""
+    fields = ("station_m", "axis_station_m", "face", "e_m", "n_m", "right_e", "right_n")
+    matches = [i for i, row in enumerate(rows) if all(row[k] == selected[k] for k in fields)]
+    if len(matches) != 1:
+        raise ValueError("같은 측점과 방향의 단면을 찾을 수 없습니다.")
+    return matches[0]
+
+
 def check_edition(report, source_digest, revision, project):
     if (source_digest not in (report["source_sha256"], report.get("snapshot_sha256", ""))
             or report["revision"] != revision

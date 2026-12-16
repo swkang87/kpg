@@ -75,7 +75,8 @@ class Window(QMainWindow):
         self.setMinimumSize(990, 660)
         root, layout = panel("main", margin=0, gap=0)
         self.setCentralWidget(root)
-        layout.addWidget(self._header())
+        self.photo_header = self._header()
+        layout.addWidget(self.photo_header)
         self.pages = QStackedWidget()
         self.pages.addWidget(self._home())
         work, body = panel("work", horizontal=True, margin=0, gap=0)
@@ -88,6 +89,11 @@ class Window(QMainWindow):
         self.right.addWidget(self.measure)
         body.addWidget(self.right)
         self.pages.addWidget(work)
+        from .design_home import DesignHome
+        self.design_home = DesignHome(self)
+        self.home_design = self.design_home.new
+        self.pages.addWidget(self.design_home)
+        self.pages.currentChanged.connect(self._workspace_changed)
         layout.addWidget(self.pages, 1)
         self.console = QPlainTextEdit()
         self.console.setReadOnly(True)
@@ -121,7 +127,30 @@ class Window(QMainWindow):
                        self.ortho.view_changed):
             signal.connect(self.session.changed)
         self._enable_controls()
+        self.show_design()
 
+    def show_design(self):
+        if not self.job:
+            self.pages.setCurrentWidget(self.design_home)
+            self.design_home.refresh()
+
+    def show_survey(self):
+        self.pages.setCurrentIndex(1 if self.data else 0)
+
+    def _workspace_changed(self):
+        design = self.pages.currentWidget() is self.design_home
+        self.photo_header.setVisible(not design)
+        self.menuBar().setEnabled(not design)
+        self.menuBar().setVisible(not design)
+        self.log_button.setVisible(not design)
+        self.console.setVisible(not design and self.log_button.isChecked())
+        if design:
+            self.setWindowTitle(f"도로·단지 설계  |  KPG {__version__}")
+            self.status.setText("설계 과업을 새로 만들거나 저장한 판을 이어 여세요.")
+        else:
+            self.refresh_project()
+            if not self.data:
+                self.status.setText("사진측량 프로젝트를 만들거나 저장한 현장을 여세요.")
 
     def read_options(self):
         return Options(self.quality.currentData(), self.ground.currentData(),
@@ -248,6 +277,8 @@ class Window(QMainWindow):
         self.open_button = button("결과 열기", "file-image-outline", self.choose_result)
         row.addWidget(self.import_button)
         row.addWidget(self.open_button)
+        self.to_design = button("도로·단지 설계", "map-outline", self.show_design)
+        row.addWidget(self.to_design)
         return widget
 
     def _home(self):
@@ -270,8 +301,7 @@ class Window(QMainWindow):
         self.home_new = button("새 프로젝트", "plus", self.session.new, "primary")
         self.home_open = button("프로젝트 열기", "folder-open-outline", self.session.choose)
         self.home_import = button("사진 폴더 선택", "folder-plus-outline", self.choose_photos)
-        self.home_design = button("단지·도로 설계", "map-outline", self._start_design)
-        for b in (self.home_new, self.home_open, self.home_import, self.home_design):
+        for b in (self.home_new, self.home_open, self.home_import):
             b.setMinimumHeight(22)
             actions.addWidget(b)
         actions.addStretch()
@@ -602,12 +632,14 @@ class Window(QMainWindow):
 
     def _start_design(self):
         if not self.job:
+            self.show_design()
             from .design_start_dialog import launch
             folder = launch(self)
             if folder:
                 self.status.setText(f"설계 저장 완료   {folder}")
 
     def _design_editor(self):
+        self.show_design()
         from .design_editor import launch
         folder = launch(self)
         if folder:
@@ -815,6 +847,7 @@ class Window(QMainWindow):
     def open_path(self, path):
         if self.job:
             return
+        self.show_survey()
         if path.suffix.lower() == ".kpg" and not path.is_dir():
             self.session.open(path)
             return
@@ -994,7 +1027,7 @@ class Window(QMainWindow):
         data = self.data
         idle = self.job is None
         for item in (self.a_photos, self.a_result, self.a_verified, self.a_site, self.import_button, self.open_button,
-                     self.home_import, self.home_design, self.home_ab, self.home_new, self.home_open, self.home_result,
+                     self.home_import, self.to_design, self.design_home, self.home_ab, self.home_new, self.home_open, self.home_result,
                      self.new_button, self.project_button, self.a_new, self.a_open, self.history,
                      self.recent, self.clear_recent):
             item.setEnabled(idle)

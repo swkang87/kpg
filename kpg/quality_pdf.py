@@ -199,6 +199,11 @@ def _korean_family():
     from PySide6.QtGui import QFontDatabase, QRawFont
 
     custom = os.environ.get("KPG_FONT_FILE")
+    # Windows의 인쇄용 Qt 하위 프로세스에서 시스템 글꼴 목록이 비어 있을 수 있다.
+    if not custom and sys.platform == "win32" and not QFontDatabase.families(QFontDatabase.WritingSystem.Korean):
+        font = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / "malgun.ttf"
+        if font.is_file():
+            custom = str(font)
     if custom:
         raw = QRawFont(custom, 16.)
         if raw.isValid() and all(raw.supportsCharacter(ord(c)) for c in "한글"):

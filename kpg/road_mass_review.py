@@ -129,6 +129,8 @@ class MassReview(QDialog):
             right.addWidget(widget)
         bottom = QHBoxLayout()
         self.notice = label("도형 적분과 공종 채택은 별도입니다. 수동란이 비면 자동값을 적용합니다.", "muted")
+        if project["policy"].get("soil_manual_digits") == 1:
+            self.notice.setText("토사절토는 수동 입력을 소수 첫째 자리로 채택합니다. 기존값 삭제는 0이며 자동값 복원은 별도입니다.")
         self.notice.setWordWrap(True)
         bottom.addWidget(self.notice, 1)
         bottom.addWidget(button("닫기", "", self.reject))
@@ -228,6 +230,8 @@ class MassReview(QDialog):
         self.chart.lines = legend(row, item.get("previous") if item else None)
         self.chart.update()
         headers = dict(name="공종", raw="산출 ㎡", auto="자동 ㎡", manual="수동 ㎡", area="채택 ㎡", volume="구간 ㎥")
+        if self.state.project["policy"].get("soil_manual_digits") == 1:
+            headers["manual"] = "수동 입력 ㎡"
         self.details.model().reset(headers, [dict(zip(headers, v)) for v in material_rows(row)])
         delta = item["delta_cumulative_m3"] if item else None
         total = "미검토" if row["cumulative_m3"] is None else f'{row["cumulative_m3"]:,.3f} ㎥'
