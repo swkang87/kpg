@@ -155,9 +155,10 @@ class RoadSheetsDialog(QDialog):
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
-        self.table.setStyleSheet("QTableView {background:#172128; alternate-background-color:#1d2932;"
-                                 "gridline-color:#31424e; selection-background-color:#196359;"
-                                 "selection-color:white;} QHeaderView::section {background:#2a3944; padding:5px;}")
+        from .road_workspace import PAPER
+        self.table.setStyleSheet(PAPER)
+        self.table.verticalHeader().setDefaultSectionSize(32)
+        self.prefer_section = False
         self.table.selectionModel().currentRowChanged.connect(self._select)
         side.addWidget(self.table, 1)
         self.detail = QPlainTextEdit()
@@ -247,7 +248,8 @@ class RoadSheetsDialog(QDialog):
             item.setAutoDefault(False)
         self._clear()
 
-    def connect_editor(self, editor):
+    def connect_editor(self, editor, *, sections=False):
+        self.prefer_section = sections
         self.editor = editor
         self.target_station = editor.model.rows[editor.index]
         self.example.hide()
@@ -507,13 +509,14 @@ class RoadSheetsDialog(QDialog):
                 self._check_book(report)
                 index = match_index(report["stations"], self.target_station)
                 self.edition = self.editor.edition = Edition.capture(folder, report)
-                if "basis" in report:
+                if "basis" in report or self.prefer_section:
                     self.tabs.setCurrentIndex(2)
+                if "basis" in report:
                     with QSignalBlocker(self.template), QSignalBlocker(self.section_template):
                         self.template.setText(str(folder/"template.json"))
                         self.section_template.setText(str(folder/"sections/template.json"))
                 self.table.selectRow(index)
-                if "basis" in report:
+                if "basis" in report or self.prefer_section:
                     self.preview.locate()
             except (OSError, ValueError) as exc:
                 self._clear()

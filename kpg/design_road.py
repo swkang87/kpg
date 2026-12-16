@@ -96,6 +96,8 @@ def _locations(data, line, interval):
     if "axis_stations_m" in data and "stations" not in data:
         raise ValueError("axis_stations_m은 명시한 stations와 함께 사용하세요")
     if "stations" in data:
+        if "additional_stations_m" in data:
+            raise ValueError("고정 측점 목록과 추가 지반 측점을 함께 지정할 수 없습니다.")
         raw = data["stations"]
         if not isinstance(raw, list) or len(raw) < 2:
             raise ValueError("stations에 증가하는 측점 두 곳 이상이 필요합니다")
@@ -126,6 +128,16 @@ def _locations(data, line, interval):
         for at in (s-h, s, s+h):
             if line.start_sta_m <= float(at) <= line.end_sta_m:
                 marks.setdefault(float(at), "종단")
+    extra = data.get("additional_stations_m", [])
+    if not isinstance(extra, list) or len(extra) > design_alignment._LIMIT:
+        raise ValueError("추가 지반 측점 목록을 확인하세요.")
+    previous = line.start_sta_m
+    for value in extra:
+        s = float(number(value, "추가 지반 측점"))
+        if not previous < s < line.end_sta_m:
+            raise ValueError("추가 지반 측점은 시종점 사이에 중복 없이 오름차순으로 지정하세요.")
+        marks.setdefault(s, "추가")
+        previous = s
     return marks
 
 
@@ -377,7 +389,7 @@ def _assign_quantities(rows, calculated):
 def _validate(data):
     _fields(data, "schema_version name revision alignment_id length_unit horizontal_crs vertical_datum "
             "alignment terrain profile templates template",
-            "stations axis_stations_m overrides changes standards quantity_policy geometry_checks "
+            "stations axis_stations_m additional_stations_m overrides changes standards quantity_policy geometry_checks "
             "change_note scenario_role base_revision ground_features pavement_boundary work_items reference "
             "geometry_reviews section_edits removal_by_station")
     if data["schema_version"] != "KPG-road/1" or data["length_unit"] != "m":

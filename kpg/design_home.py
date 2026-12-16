@@ -1,14 +1,15 @@
 """사진측량과 독립적인 설계 과업의 시작과 저장판 선택."""
 from pathlib import Path
+import re
+from datetime import datetime, timezone
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QMenuBar, QVBoxLayout, QWidget
 
 from . import __version__
-from .desktop_style import ACCENT
 from .desktop_widgets import button, icon, label, panel, rule
-from .project_widgets import Banner, LinkList
+from .project_widgets import LinkList
 
 
 class DesignHome(QWidget):
@@ -21,7 +22,9 @@ class DesignHome(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         menu = QMenuBar(self)
         layout.addWidget(menu)
-        project = menu.addMenu("프로젝트(&P)")
+        from .road_workspace import MENU_STYLE
+        menu.setStyleSheet(MENU_STYLE)
+        project = menu.addMenu("프로젝트(&F)")
         project.addAction("새 프로젝트...", QKeySequence("Ctrl+N"), window._start_design)
         project.addAction("프로젝트 열기...", QKeySequence("Ctrl+O"), self.choose)
         self.recent_menu = project.addMenu("최근 설계 과업")
@@ -45,36 +48,34 @@ class DesignHome(QWidget):
         tabs.addSpacing(12)
         tabs.addWidget(label("도로·단지 설계", "reading"))
         tabs.addStretch()
-        self.survey = button("드론측량", "camera-outline", window.show_survey)
+        self.survey = button("드론측량", "", window.show_survey)
         tabs.addWidget(self.survey)
         body.addLayout(tabs)
-        banner = Banner()
-        banner.setMinimumHeight(188)
-        header = QVBoxLayout(banner)
-        header.setContentsMargins(28, 20, 28, 20)
-        header.addWidget(label(f"관보   /   KPG {__version__}", "accent"))
-        header.addWidget(label("설계 프로젝트", "hero"))
-        header.addWidget(label("도로 중심선과 종횡단, 단지 계획을 시작하거나 마지막 측점으로 돌아갑니다."))
+        area.setStyleSheet("""
+            #landing {background:#eef3f8;border:1px solid #8a9aad;}
+            #landing QLabel {color:#132b40;font-size:15px;}
+            #landing QLabel#brand {font-size:21px;}
+            #landing QLabel#reading {font-weight:bold;color:#185588;}
+            #landing QPushButton {background:#fff;border:1px solid #92a5b6;border-radius:3px;
+                color:#112d44;font-size:15px;padding:7px 14px;}
+            #landing QPushButton#primary {background:#075a9a;color:white;border:1px solid #075a9a;}
+            #landing QPushButton:hover {background:#d6eaff;color:#052340;border-color:#11578c;}
+            #landing QListWidget#recent {background:white;color:#102a43;border:1px solid #92a5b6;font-size:15px;}
+            #landing QListWidget#recent::item {background:white;border-bottom:1px solid #d1dde6;border-radius:0px;}
+            #landing QListWidget#recent::item:hover, #landing QListWidget#recent::item:selected {
+                color:white;background:#155e99;}
+        """)
         actions = QHBoxLayout()
-        self.new = button("새 프로젝트", "plus", window._start_design, "primary")
-        self.open = button("저장판 이어 열기", "folder-open-outline", self.choose)
-        self.latest = button("마지막 판 열기", "history", lambda: self.resume_at(0))
-        for btn in (self.new, self.open, self.latest):
-            btn.setMinimumHeight(24)
-            actions.addWidget(btn)
-        self.sample = button("도로 예제", "map-outline", self.try_road)
-        actions.addWidget(self.sample)
+        self.new = button("새 프로젝트 만들기(&N)", "", window._start_design, "primary")
+        self.open = button("저장판 이어 열기(&O)...", "", self.choose)
+        self.latest = button("마지막 판 열기(&U)", "", lambda: self.resume_at(0))
+        self.sample = button("도로 예제", "", self.try_road)
+        actions.addWidget(self.new)
         actions.addStretch()
-        header.addLayout(actions)
-        body.addWidget(banner)
-        tools = QHBoxLayout()
-        for title, slot in (("설계 입력 열기", window._design_editor), ("평면 계획", window._plan),
-                            ("도로 종횡단 및 토공량", window._road), ("도로 설계도서", window._road_sheets)):
-            tools.addWidget(button(title, "", slot, "tool"))
-        tools.addStretch()
-        body.addLayout(tools)
+        actions.addWidget(self.sample)
+        body.addLayout(actions)
         body.addWidget(rule())
-        body.addWidget(label("최근 설계 과업", "title"))
+        body.addWidget(label("프로젝트 열기   /   최근 설계 과업", "title"))
         self.listing = LinkList("recent")
         self.listing.setMinimumHeight(118)
         self.listing.setMaximumHeight(218)
@@ -83,6 +84,12 @@ class DesignHome(QWidget):
         self.empty = label("아직 저장한 설계판이 없습니다. 새 프로젝트에서 지형 자료와 중심선을 지정하세요.", "muted")
         self.empty.setMinimumHeight(70)
         body.addWidget(self.empty)
+        bottom = QHBoxLayout()
+        bottom.addWidget(self.latest)
+        bottom.addStretch()
+        bottom.addWidget(label(f"KPG {__version__}","muted"))
+        bottom.addWidget(self.open)
+        body.addLayout(bottom)
         layout.addStretch()
         layout.addWidget(area, 0, Qt.AlignmentFlag.AlignHCenter)
         layout.addStretch()
@@ -105,8 +112,16 @@ class DesignHome(QWidget):
         self.listing.clear()
         for folder in self.paths:
             name = self.titles.get(folder) or folder.parent.name
-            title = f"{name}      {folder.name}"
-            self.listing.add_link(icon("map-outline", ACCENT), title, folder)
+            suffix = folder.name
+            stamp = re.fullmatch(r"design-(?:edit|road|drawings)-(\d{8}-\d{6})-[0-9a-f]+", suffix)
+            if stamp:
+                try:
+                    utc = datetime.strptime(stamp.group(1), "%Y%m%d-%H%M%S").replace(tzinfo=timezone.utc)
+                    suffix = utc.astimezone().strftime("%Y-%m-%d   %H:%M:%S")
+                except (OverflowError, OSError, ValueError):
+                    pass
+            title = f"{name}      {suffix}"
+            self.listing.add_link(icon("map-outline", "#216aa0"), title, folder)
             self.recent_menu.addAction(title.replace("&", "&&"), lambda checked=False, p=folder: self.resume(p))
         self.recent_menu.setEnabled(bool(self.paths))
         self.listing.setVisible(bool(self.paths))

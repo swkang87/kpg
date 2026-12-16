@@ -48,9 +48,9 @@ def _table(parent, table_type=QTableView):
     table.setEditTriggers(QAbstractItemView.NoEditTriggers)
     table.setSelectionBehavior(QAbstractItemView.SelectRows)
     table.setSelectionMode(QAbstractItemView.SingleSelection)
-    table.setStyleSheet("QTableView {background:#17232d; alternate-background-color:#1c2c37;"
-                        "color:#e2edf2; gridline-color:#334450; selection-background-color:#12665e;}"
-                        "QHeaderView::section {background:#283c49; color:#cce2ed; padding:7px; border:0;}")
+    from .road_workspace import PAPER
+    table.setStyleSheet(PAPER)
+    table.verticalHeader().setDefaultSectionSize(32)
     table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
     return table
 

@@ -61,7 +61,7 @@ class Quantities(QAbstractTableModel):
         if role == Qt.TextAlignmentRole:
             return Qt.AlignVCenter | (Qt.AlignRight if col else Qt.AlignLeft)
         if role == Qt.ForegroundRole and (gap or row["issue"] or messages):
-            return QColor("#ffbf77")
+            return QColor("#943d0a")
         if role == Qt.DisplayRole:
             if not col:
                 face = {"before": " 전", "after": " 후", "single": ""}[row["face"]]
@@ -93,11 +93,11 @@ class DesignEditor(QDialog):
         self.timer = QTimer(self, singleShot=True, interval=150)
         self.timer.timeout.connect(self._calculate)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(15, 12, 15, 10)
-        layout.setSpacing(9)
+        layout.setContentsMargins(8, 5, 8, 6)
+        layout.setSpacing(5)
 
         bar = QHBoxLayout()
-        bar.addWidget(label("설계 편집", "hero"))
+        bar.addWidget(label("설계 편집", "title"))
         self.name = label("", "muted")
         bar.addWidget(self.name, 1)
         self.open = button("설계 열기", "folder-open-outline", self.choose)
@@ -116,7 +116,7 @@ class DesignEditor(QDialog):
             bar.addWidget(widget)
         layout.addLayout(bar)
 
-        summary, top = panel("bottom", horizontal=True, margin=10, gap=13)
+        summary, top = panel("bottom", horizontal=True, margin=4, gap=10)
         self.scope = label("설계를 여세요.", "value")
         self.cut = label("", "reading")
         self.fill = label("", "reading")
@@ -147,6 +147,9 @@ class DesignEditor(QDialog):
         self.section_button = button("단면 편집", "pencil-outline", self.edit_section,
                                      tooltip="선택한 측점의 한 단면만 편집합니다.")
         self.ground_button = button("지반선 확인", "chart-line", self.review_ground)
+        self.changes_button = button("증감", "", None, tooltip="선택 단면과 앞뒤 구간의 편집 전후 수량 비교")
+        self.changes_button.setCheckable(True)
+        caption.addWidget(self.changes_button)
         caption.addWidget(self.ground_button)
         caption.addWidget(self.section_button)
         caption.addWidget(self.prev)
@@ -162,7 +165,7 @@ class DesignEditor(QDialog):
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setAlternatingRowColors(True)
         self.table.verticalHeader().hide()
-        self.table.verticalHeader().setDefaultSectionSize(25)
+        self.table.verticalHeader().setDefaultSectionSize(31)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.table.setMinimumHeight(85)
         self.table.selectionModel().currentRowChanged.connect(self._selected)
@@ -172,6 +175,7 @@ class DesignEditor(QDialog):
         self.impact.setStyleSheet("background:#14272f; padding:3px 7px; font-size:12px; color:#d8e6ec;")
         self.impact.setAccessibleName("편집 전과 비교한 단면과 앞뒤 구간 증감")
         self.impact.hide()
+        self.changes_button.toggled.connect(self.impact.setVisible)
         body.addWidget(self.impact)
         self.left.addWidget(quantities)
         self.left.setSizes([430, 255])
@@ -213,6 +217,10 @@ class DesignEditor(QDialog):
         self.recover = button("자동 사본", "history", self._restore_copy)
         footer.addWidget(self.recover)
         layout.addLayout(footer)
+        from .road_workspace import PAPER, RoadBar
+        self.road_bar = RoadBar(self)
+        layout.insertWidget(0, self.road_bar)
+        self.table.setStyleSheet(PAPER)
         self.setStyleSheet("""
             QTableView { background:#172128; alternate-background-color:#1d2932; gridline-color:#31424e;
                 selection-background-color:#17665f; selection-color:#ffffff; border:1px solid #374854; }
@@ -221,6 +229,9 @@ class DesignEditor(QDialog):
             QTabBar::tab { padding:7px 11px; background:#293640; color:#b6c8d4; }
             QTabBar::tab:selected { color:#76edda; background:#214541; border-bottom:2px solid #56d9c4; }
             QSplitter::handle:hover { background:#3d6470; }
+            QLabel#muted {font-size:13px;color:#d3e0e9;}
+            QLabel#accent {font-size:14px;}
+            QPushButton {padding:5px 8px; font-size:14px;}
             QLineEdit { background:#18242e; color:#f4f8f9; selection-background-color:#237a80; }
         """)
         for item in self.findChildren(QPushButton):
@@ -274,6 +285,7 @@ class DesignEditor(QDialog):
         self.next.setEnabled(ready and self.index+1 < len(self.model.rows))
         if self.views:
             self.views.setEnabled(ready)
+        self.road_bar.sync()
 
     @property
     def state(self):
@@ -435,14 +447,14 @@ class DesignEditor(QDialog):
         finally:
             dialog.deleteLater()
 
-    def open_book(self):
+    def open_book(self, *, sections=False):
         from .road_sheets_dialog import RoadSheetsDialog
         self._commit_focus()
         if not self.book.isEnabled():
             return
         dialog = RoadSheetsDialog(self)
         try:
-            dialog.connect_editor(self)
+            dialog.connect_editor(self, sections=sections)
             dialog.exec()
             if dialog.return_index is not None:
                 self.select(dialog.return_index)
@@ -541,7 +553,8 @@ class DesignEditor(QDialog):
     def _mount(self, document, restored=None):
         self.ground_inputs = None
         self.quick_start = self.quick_output = None
-        self.impact.setVisible(not document.site)
+        self.changes_button.setVisible(not document.site)
+        self.changes_button.setChecked(False)
         self.edition = self.saved_digest = None
         self.mass_folder = None
         self.note.setPlaceholderText("변경 사유 (선택)")
@@ -557,6 +570,12 @@ class DesignEditor(QDialog):
             from .design_views import DesignViews
 
             form, views = RoadForms(), DesignViews()
+            from .road_workspace import PAPER
+            form.ground.connect_editor(self)
+            form.currentChanged.connect(self.road_bar.tab_changed)
+            for group in (form.ips, form.profile, form.changes, form.overrides):
+                group.table.setStyleSheet(PAPER)
+                group.table.verticalHeader().setDefaultSectionSize(31)
             views.set_comparison(document.baseline, getattr(document, "overlay_reference", ()),
                                  document.initial.project.get("profile"))
             views.ipMoved.connect(self._ip)
@@ -568,7 +587,9 @@ class DesignEditor(QDialog):
         self.left.replaceWidget(0, form).deleteLater()
         self.split.replaceWidget(1, views).deleteLater()
         self.form, self.views, self.doc = form, views, document
-        self.left.setSizes([465, 238])
+        self.prev.setVisible(document.site)
+        self.next.setVisible(document.site)
+        self.left.setSizes([465, 238] if document.site else [322, 230])
         self.split.setSizes([467, 803])
         self.history = [document.initial]
         self.cursor, self.invalid = 0, False
@@ -583,9 +604,13 @@ class DesignEditor(QDialog):
         self.saved = self.state
         self.note.clear()
         self.name.setText(document.initial.project["name"][:24])
+        self.setWindowTitle(f"KPG   |   {document.initial.project['name'][:48]}   |   "
+                            + ("단지 설계" if document.site else "도로 설계"))
         self.name.setToolTip(str(document.source))
         self.name.setMinimumWidth(0)
         self._set_form()
+        if not document.site and self.state.alignment is None:
+            form.setCurrentWidget(form.ground)
         form.edited.connect(self._edited)
         views.stationSelected.connect(self.select)
         self.selected_key = None
@@ -617,6 +642,8 @@ class DesignEditor(QDialog):
         for item in (self.cut, self.fill, self.timing, self.delta):
             item.clear()
         self.model.update_rows([])
+        if not self.doc.site:
+            self.form.ground.fill([], self.state.project)
         self.views.clear()
         self._actions()
 
@@ -756,6 +783,7 @@ class DesignEditor(QDialog):
                 self._mount(job.result)
             elif kind == "history":
                 self._mount(job.result[1][0], job.result)
+                self.quick_output = self.saved_folder.parent
             elif kind == "restore":
                 state, record = job.result
                 self._remember(state)
@@ -818,6 +846,7 @@ class DesignEditor(QDialog):
                     note = "선택했던 측선이 없어 가까운 단면을 표시합니다. 비교 기준은 바뀌지 않습니다."
         else:
             self.review = Review(self.doc.baseline, record)
+            self.form.ground.fill(rows, self.state.project)
             self.views.set_data(record, self.state.alignment, self.state.project, index)
             note = "단면 편집은 선택한 위치만 바꿉니다. 중첩을 끄고 폭을 끌면 표준횡단이 바뀌며 개별 편집한 단면은 그 위치만 바뀝니다."
             if boundary_controls_width(self.state.project):

@@ -12,7 +12,7 @@ from .road_review import current_heights, difference, profile_pairs
 
 
 _BG, _HEAD, _GRID = "#131d25", "#1c2933", "#273541"
-_INK, _FAINT, _GOLD = "#edf5fa", "#a4b8c7", "#ffc451"
+_INK, _FAINT, _GOLD = "#f5faff", "#c3d3e0", "#ffcd57"
 _PLAN, _GROUND, _PAVE, _BED = "#56dfcc", "#8fd89b", "#ff867b", "#68afff"
 _STRIP, _TANGENT = "#e7aa67", "#b3a4f5"
 _FACES = {"before": " 직전", "after": " 직후"}
@@ -83,13 +83,13 @@ class _Plot:
             u = self.point(x, self.y).x()
             p.setPen(QColor(_GRID if x else "#435666"))
             p.drawLine(QPointF(u, r.top()), QPointF(u, r.bottom()))
-            _text(p, u, r.bottom()+12, label, _FAINT, 11, center=True)
+            _text(p, u, r.bottom()+12, label, _FAINT, 13, center=True)
         span = r.height()/2/self.sy
         for y, label in _ticks(self.y-span, self.y+span, r.height()/30):
             v = self.point(self.x, y).y()
             p.setPen(QColor(_GRID))
             p.drawLine(QPointF(r.left(), v), QPointF(r.right(), v))
-            _text(p, r.left()-9, v, label, _FAINT, 11, right=True)
+            _text(p, r.left()-9, v, label, _FAINT, 13 if len(label) <= 8 else 11, right=True)
 
     def line(self, p, path, color, width=2, dashed=False):
         p.save()
@@ -167,7 +167,8 @@ class DesignViews(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setMinimumSize(520, 480)
+        self.setMinimumSize(520, 430)
+        self.focus_plot = None
         self.setFocusPolicy(Qt.StrongFocus)
         self.setMouseTracking(True)
         self.setAccessibleName("평면·종단·횡단 연동 검토")
@@ -347,13 +348,22 @@ class DesignViews(QWidget):
         self.unsetCursor()
         self.update()
 
+    def focus_on(self, index):
+        self.focus_plot = index
+        self._cancel()
+        if self._comparison:
+            for control in (self.overlay_mode, self.ranking, self.attach):
+                control.setVisible(index in (None, 2))
+
     def _panel(self, i):
         reserve = 0 if self._comparison is None else (72 if self._overlay else 37)
+        if self.focus_plot is not None:
+            return QRectF(.5, .5, self.width()-1, self.height()-1-(reserve if i == 2 else 0))
         h = (self.height()-12-reserve)/3
         return QRectF(.5, .5+i*(h+6), self.width()-1, h-1)
 
     def _plot(self, i):
-        if self._bounds[i] is None:
+        if self._bounds[i] is None or self.focus_plot not in (None, i):
             return None
         return _Plot.fit(self._panel(i).adjusted(72, 38, -35, -26), self._bounds[i], i == 0)
 
@@ -508,8 +518,9 @@ class DesignViews(QWidget):
     def _comparison_note(self, p):
         info = self._overlay
         if not info:
-            _text(p, 226, self.height()-19, "편집 전 또는 기준 야장과 횡단을 대조합니다." if
-                  self._comparison.reference else "열 때의 횡단과 편집한 횡단을 대조합니다.", _FAINT, 12)
+            if self.width() > 630:
+                _text(p, 326, self.height()-19, "편집 전 또는 기준 야장과 횡단을 대조합니다." if
+                      self._comparison.reference else "열 때의 횡단과 편집한 횡단을 대조합니다.", _FAINT, 12)
             return
         from .design_overlay import comparison_summary
 
@@ -545,7 +556,7 @@ class DesignViews(QWidget):
         with QPainter(self) as p:
             p.setRenderHint(QPainter.Antialiasing)
             p.fillRect(self.rect(), QColor("#202931"))
-            for i in range(3):
+            for i in range(3) if self.focus_plot is None else (self.focus_plot,):
                 plot = self._plot(i)
                 self._header(p, i, plot)
                 if plot is None:
@@ -560,7 +571,7 @@ class DesignViews(QWidget):
                 elif self._hover and self._hover[0] == i:
                     self._hint(p, plot, self._hover)
                 p.restore()
-            if self._comparison:
+            if self._comparison and self.focus_plot in (None, 2):
                 self._comparison_note(p)
 
     def _hit(self, position):

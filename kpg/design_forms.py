@@ -321,8 +321,8 @@ class RoadForms(QTabWidget):
             QTabWidget#roadForms, #roadForms QStackedWidget, #roadForms QHeaderView,
             #roadForms QTableCornerButton::section { background:#202931; border:0; }
             QTabWidget#roadForms::pane { border: 1px solid #394a57; }
-            #roadForms QTabBar::tab {background:#26343e; color:#bac9d3; padding:7px 11px;}
-            #roadForms QTabBar::tab:selected {background:#245b55; color:white;}
+            #roadForms QTabBar::tab {background:#dce6f1; color:#14334b; padding:7px 11px; font-size:14px;}
+            #roadForms QTabBar::tab:selected {background:#075c9e; color:white; font-weight:bold;}
             #roadForms QTableWidget {background:#192229; color:#e2e8ed; gridline-color:#364450;
                 selection-background-color:#29625d; selection-color:white;}
             #roadForms QHeaderView::section {background:#2c3b46; color:#c5d9e5; padding:3px; border:0;}
@@ -358,8 +358,8 @@ class RoadForms(QTabWidget):
         plan.addWidget(self.plan_length)
         self.direction = _action("진행 방향 반전", self.reverse_plan)
         plan.addWidget(self.direction)
-        vertical = tab("종단")
-        vertical.addWidget(_hint("시점부터 종점까지 거리순으로 입력하세요. 종곡선이 없으면 VCL은 비워 둡니다."))
+        vertical = tab("종단계획")
+        vertical.addWidget(_hint("계획고를 편집합니다. 측량 지점은 지반고/측점에서 추가하세요."))
         self.profile = _Rows("종단 교점 VPI", (("station_m", "거리 (m)"), ("elevation_m", "계획고 (m)"),
                                             ("curve_length_m", "VCL (m)")))
         vertical.addWidget(self.profile, 1)
@@ -396,6 +396,9 @@ class RoadForms(QTabWidget):
         schedule.addWidget(self.overrides, 1)
         for group in (self.ips, self.profile, self.changes, self.overrides):
             group.edited.connect(self.edited)
+        from .road_workspace import GroundPage
+        self.ground = GroundPage()
+        self.addTab(self.ground, "지반고/측점")
         self.setEnabled(False)
 
     def set_data(self, project, alignment):
@@ -417,12 +420,14 @@ class RoadForms(QTabWidget):
             item.load(axis.get(key, ""))
             item.setReadOnly(not editable)
         self.ips.setEnabled(editable)
+        self.ips.setVisible(editable)
         self.ips.load(axis.get("ips", []))
-        self.plan_length.clear()
+        self.plan_length.setText("" if editable else "DXF 중심선의 좌표는 오른쪽 평면에서 확인하세요.")
         self.linked_bounds = None
         self.direction.setVisible(editable)
         self.direction.setEnabled(editable and not any(project.get(k) for k in (
-            "changes", "overrides", "stations", "work_items", "pavement_boundary", "ground_features"))
+            "changes", "overrides", "stations", "additional_stations_m", "section_edits",
+            "work_items", "pavement_boundary", "ground_features"))
             and len(project["profile"]) == 2)
         self.direction.setToolTip("구간 지정이나 추가 공종이 없는 단순 도로에만 적용합니다.")
         if editable:

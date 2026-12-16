@@ -19,7 +19,7 @@ MAX_BYTES = 8 * 1024 * 1024
 _FORMAT = "KPG-design-backup/1"
 _TIME = "%Y%m%dT%H%M%S%fZ"
 _NAME = re.compile(r"([0-9]{8}T[0-9]{12}Z)-([0-9a-f]{64})\.json")
-_ROAD = {"profile", "templates", "template", "changes", "overrides", "section_edits",
+_ROAD = {"profile", "templates", "template", "changes", "overrides", "section_edits", "additional_stations_m",
          "standards", "geometry_checks", "geometry_reviews"}
 _SITE = {"axis", "blocks"}
 

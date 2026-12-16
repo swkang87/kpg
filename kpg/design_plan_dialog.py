@@ -82,6 +82,8 @@ class PlanDialog(QDialog):
         body = QHBoxLayout()
         layout.addLayout(body, 1)
         self.ips = PlanIPs()
+        from .road_workspace import PAPER
+        self.ips.table.setStyleSheet(PAPER)
         self.ips.table.verticalHeader().setMinimumWidth(60)
         self.ips.table.verticalHeader().setDefaultSectionSize(36)
         self.ips.shortcuts()
