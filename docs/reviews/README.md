@@ -1,6 +1,8 @@
 # KPG 공동 검토
 
-[현재 안건 KPG135-v1.0](CURRENT.md) · [135차 RP식 종단 편집과 직원 첫 사용](KPG135-v1.0/README.md) · [공유 이슈 #32](https://github.com/swkang87/kpg/issues/32) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG135-v1.0)
+[현재 안건 KPG136-v1.0](CURRENT.md) · [136차 RP식 횡단 편집과 직원 첫 사용](KPG136-v1.0/README.md) · [공유 이슈 #33](https://github.com/swkang87/kpg/issues/33) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG136-v1.0)
+
+이전 안건 · [135차 RP식 종단 편집과 직원 첫 사용](KPG135-v1.0/README.md) · [공유 이슈 #32](https://github.com/swkang87/kpg/issues/32) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG135-v1.0)
 
 이전 안건 · [134차 추가 측점과 지반고 갱신](KPG134-v1.0/README.md) · [공유 이슈 #31](https://github.com/swkang87/kpg/issues/31) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG134-v1.0)
 
