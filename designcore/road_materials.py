@@ -150,6 +150,22 @@ def calculate_section(ground, fh, spec, station, ground_state):
     else:
         ground, stripped, line, surface = _planned(ground, stripped, shape)
         events = dict(left=[], right=[])
+    limits = {}
+    if "earthwork_limit" in station:
+        bounds = station["earthwork_limit"]
+        fields(bounds, "", "left right")
+        if not bounds or formation is not None or station.get("step") or station.get("deduction"):
+            raise ValueError("토공경계는 토공선 기준 단면에서 층따기·구간 공제 없이 지정하세요")
+        a, b = line[0][0], line[-1][0]
+        left = -positive(bounds["left"], "좌측 토공경계") if "left" in bounds else a
+        right = positive(bounds["right"], "우측 토공경계") if "right" in bounds else b
+        if not a <= left < 0 < right <= b:
+            raise ValueError("토공경계는 중심에서 좌우 토공선 끝까지 지정하세요")
+        # 범위를 제한해도 원래 포장과 사면 교점, 경계 바깥의 지반은 보존한다.
+        limits = dict(earthwork_limit=dict(bounds), full_design=line, full_ground=ground)
+        line = _crop(line, left, right)
+        ground = _crop(ground, left, right)
+        stripped = _crop(stripped, left, right)
     if any(r["start_m"] < line[0][0] or r["end_m"] > line[-1][0] for r in strips):
         raise ValueError("기존 포장 철거 범위가 토공선 밖입니다")
     warnings = ["암선 끝 확인"] if any("암선 끝 확인" in e for e in events.values()) else []
@@ -179,4 +195,4 @@ def calculate_section(ground, fh, spec, station, ground_state):
     return dict(raw_m2=raw, step_path=step["path"] if step else [], ground=ground, stripped=stripped, surface=surface,
                 design=line, formation=top, bottom=bottom, rock_lines=rocks, events=events,
                 warnings=list(dict.fromkeys(warnings)), waste_m2=waste, step_m2=extra,
-                envelope_fill_m2=envelope)
+                envelope_fill_m2=envelope, **limits)

@@ -21,6 +21,7 @@ class RoadDialog(QDialog):
         super().__init__(window)
         self.job = self.folder = None
         self.from_editor = False
+        self.earth_command = None
         self.pixmap = QPixmap()
         self.setWindowTitle("현장 작업  |  도로 종횡단 및 토공량")
         self.resize(910, 704)
@@ -164,6 +165,9 @@ class RoadDialog(QDialog):
         from .road_mass_review import MassReview
         try:
             view = MassReview(self, self.folder, self.record, self.selected, self.edition, self.query)
+            if self.earth_command:
+                command, self.earth_command = self.earth_command, None
+                QTimer.singleShot(0, view, lambda: view.execute(command))
             view.exec()
             view.remember_selection()
             self.query = view.find.text()

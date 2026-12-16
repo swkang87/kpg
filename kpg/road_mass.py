@@ -74,7 +74,9 @@ def _schedule(data, line, interval):
         mapping[key] = entry
     result = []
     for station in stations:
-        fields(station, "station_m", "face template rock_lines step removal deduction")
+        fields(station, "station_m", "face template rock_lines step removal deduction earthwork_limit hold_soil")
+        if type(station.get("hold_soil", False)) is not bool:
+            raise ValueError("경계 변경 시 토사 파일값 유지 여부를 확인하세요.")
         x = float(number(station["station_m"], "측점"))
         face = station.get("face", "single")
         if face not in ("single", "before", "after"):
@@ -200,6 +202,8 @@ def _compute(data, base, tracked):
         except (ValueError, ArithmeticError) as exc:
             raise ValueError(f"{s:g} m {item['face']} / {exc}") from exc
         r.update(asdict(pos))
+        if item.get("hold_soil"):
+            r["hold_soil"] = True
         if level:
             r.update(ground_level=level, ground_source="manual_" + level["scope"])
             r["warnings"].append("직접 입력 지반고 적용 · 원지형 대조 필요")

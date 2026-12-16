@@ -408,7 +408,7 @@ class DesignEditor(QDialog):
         except ValueError as exc:
             QMessageBox.warning(self, "단지 대조 보류", str(exc))
 
-    def open_mass(self):
+    def open_mass(self, *, command=None):
         from .design_road_dialog import RoadDialog
         from .road_link import same_section
         from .road_mass import from_history
@@ -417,6 +417,7 @@ class DesignEditor(QDialog):
             return
         dialog = RoadDialog(self)
         dialog.from_editor = True
+        dialog.earth_command = command
         try:
             if not self.mass_folder:
                 prompt = QMessageBox(self)
@@ -445,7 +446,10 @@ class DesignEditor(QDialog):
                 self.mass_folder = dialog.folder
                 if dialog.selected:
                     self.select(same_section(self.model.rows, dialog.selected))
-                self._message("원 설계판입니다. 조정 수량은 최근 설계 과업의 별도 공종판에 있습니다.")
+                totals = dialog.record["summaries"][0]
+                self.scope.setText(f"원 설계판   ·   {len(self.model.rows):,}단면")
+                self.delta.setText(f'공종판   절토 {totals["cut_m3"]:,.3f} ㎥   성토 {totals["fill_m3"]:,.3f} ㎥')
+                self._message("원 설계판입니다. 공종판은 토공 메뉴 또는 최근 설계 과업에서 다시 엽니다.")
         except (ValueError, OSError, TypeError, KeyError, ArithmeticError) as exc:
             self._message(f"토공량조정 연결 보류   {exc}", True)
         finally:

@@ -367,17 +367,21 @@ class RoadBar(QWidget):
         profile = menu.addMenu("종단(&R)")
         profile.addAction("지반고/측점(&G)", lambda: self.show_view(4))
         profile.addAction("선형계획(&V)", lambda: self.show_view(1))
-        cross = menu.addMenu("횡단(&C)")
+        self.cross = cross = menu.addMenu("횡단(&C)")
         base = cross.addMenu("기본자료입력(&B)")
         self.cross_ground = base.addAction("횡단지반고입력(&G)", self.edit_ground)
         planning = cross.addMenu("횡단계획(&C)")
         planning.addAction("횡단계획/토공량계산(&D)", lambda: self.show_view(2))
+        link(planning, "횡단토공량계산(&D)", editor.mass_button, lambda: editor.open_mass(command="all"))
         link(planning, "단면 편집...", editor.section_button)
-        link(cross.addMenu("토공량조정/계산(&E)"), "토공량조정(&A)...", editor.mass_button)
+        link(cross.addMenu("토공량조정/계산(&E)"), "토공량조정(&A)...", editor.mass_button,
+             lambda: editor.open_mass(command="edit"))
         drawings = cross.addMenu("계산서/도면(&R)")
         link(drawings, "횡단면도(&C)...", editor.book, lambda: editor.open_book(sections=True))
         link(drawings, "토적표 열기...", editor.ledger_button)
         link(drawings, "DXF 열기...", editor.drawing)
+        from .earthwork_dialog import commands
+        self.earth_menu, self.earth_actions = commands(menu, lambda key: editor.open_mass(command=key))
         analysis = menu.addMenu("설계분석/규칙참조(&A)")
         link(analysis, "기준 검토...", editor.review_button)
         link(analysis, "수량 검토...", editor.warning_button)
@@ -504,6 +508,10 @@ class RoadBar(QWidget):
         self.picker.setEnabled(ready)
         self.reload_ground.setEnabled(ready)
         self.cross_ground.setEnabled(ready)
+        planning = ed.views.focus_plot == 2
+        self.cross.setTitle("횡단" if planning else "횡단(&C)")
+        self.earth_menu.menuAction().setVisible(planning)
+        self.earth_menu.setEnabled(planning and ready and ed.mass_button.isEnabled())
         for action, button in self.links:
             action.setEnabled(button.isEnabled() and (button in (ed.prev, ed.next) or not button.isHidden()))
         for index, b in self.modes.items():

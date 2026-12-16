@@ -32,7 +32,17 @@ def _json(value):
 def _panel():
     widget = QWidget()
     widget.setObjectName("massPanel")
-    widget.setStyleSheet("QWidget#massPanel {background: #21303a;}")
+    widget.setStyleSheet("""
+      QWidget#massPanel {background:#eef3f7;}
+      #massPanel QLabel, #massPanel QCheckBox {color:#122f46; font-size:15px;}
+      #massPanel QLabel#muted {color:#385367; font-size:14px;}
+      #massPanel QLineEdit, #massPanel QComboBox, #massPanel QPlainTextEdit {
+        background:white; color:#112638; border:1px solid #8ca3b4; padding:5px; font-size:15px;}
+      #massPanel QLineEdit:focus {background:#fff5c9; border:2px solid #095b99; padding:4px;}
+      #massPanel QLineEdit:disabled, #massPanel QComboBox:disabled {background:#dce6ef;color:#466279;}
+      #massPanel QComboBox QAbstractItemView {background:white;color:#112638;selection-background-color:#095b99;
+        selection-color:white;}
+    """)
     return widget
 
 
@@ -64,6 +74,7 @@ class MassDialog(QDialog):
         self.saved_index = None
         self.pending = {}
         self.soil_edits = {}
+        self.soil_modes = {}
         self.one_digit = data["policy"].get("soil_manual_digits") == 1
         self.loading = False
         if result and result.get("format") == "KPG-road-mass-result/1":
@@ -140,11 +151,13 @@ class MassDialog(QDialog):
         tab = _panel()
         panel = QVBoxLayout(tab)
         bar = QHBoxLayout()
-        self.series = QCheckBox("한 항목만 입력")
+        self.series = QCheckBox("한 항목만 입력   F3")
+        self.series.setShortcut(QKeySequence("F3"))
         self.item = QComboBox()
+        self.item.setMinimumWidth(138)
         self.item.setAccessibleName("연속 입력 공종")
         for key, name in ITEMS.items():
-            self.item.addItem(name, key)
+            self.item.addItem("1. 토사절토" if key == "soil" else name, key)
         self.item.setEnabled(False)
         bar.addWidget(self.series)
         bar.addWidget(self.item)
@@ -171,7 +184,7 @@ class MassDialog(QDialog):
             values[2].advance.connect(lambda k=key: self.advance(k))
             values[2].step.connect(self.move)
             values[2].textChanged.connect(lambda text, k=key: self._preview(k))
-            grid.addWidget(label(text, "reading"), j, 0)
+            grid.addWidget(label("1. 토사절토" if key == "soil" else text, "reading"), j, 0)
             for i, w in enumerate(values, 1):
                 grid.addWidget(w, j, i)
         self.guidance = label("", "muted")
@@ -275,6 +288,10 @@ class MassDialog(QDialog):
             return
         with QSignalBlocker(field):
             field.clear()
+        if self.rows[self.index].get("hold_soil"):
+            self.soil_modes[self.index] = False
+        else:
+            self.soil_modes.pop(self.index, None)
         self._preview("soil", restore=True)
         edits = self.pending if self.series.isChecked() else self.soil_edits
         if not self.note.text().strip() or self.note.text() == self.rows[self.index]["note"]:
@@ -289,6 +306,9 @@ class MassDialog(QDialog):
             self.info.setText("토사절토를 선택하고 설계 조건 변경을 먼저 저장하세요.")
             return
         self.restore_soil()
+        row = self.rows[self.index]
+        if row.get("hold_soil") or row["manual_m2"].get("soil") is not None:
+            self.soil_modes[self.index] = True
         self.info.setText("현재 단면만 자동 계산    /    " + self.info.text())
 
     def _value(self, key):
@@ -490,6 +510,10 @@ class MassDialog(QDialog):
         dialog.deleteLater()
 
     def changed(self):
+        from .mass_scope import set_modes
+        return set_modes(self._changed(), self.rows, self.soil_modes)
+
+    def _changed(self):
         data = parse_json(self.raw.toPlainText())
         if not isinstance(data, dict) or data.get("schema_version") != SCHEMA:
             raise ValueError("공종별 설계 입력 판본을 확인하세요")
