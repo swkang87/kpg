@@ -1,6 +1,8 @@
 # KPG 공동 검토
 
-[현재 안건 KPG133-v1.0](CURRENT.md) · [133차 평면선형과 측점](KPG133-v1.0/README.md) · [공유 이슈 #30](https://github.com/swkang87/kpg/issues/30) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG133-v1.0)
+[현재 안건 KPG134-v1.0](CURRENT.md) · [134차 추가 측점과 지반고 갱신](KPG134-v1.0/README.md) · [공유 이슈 #31](https://github.com/swkang87/kpg/issues/31) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG134-v1.0)
+
+이전 안건 · [133차 평면선형과 측점](KPG133-v1.0/README.md) · [공유 이슈 #30](https://github.com/swkang87/kpg/issues/30) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG133-v1.0)
 
 이전 안건 · [131~140차 RP5·KPG 직접 마우스 비교시험과 실동작 구현](KPG131-v1.1/README.md) · [공유 이슈 #29](https://github.com/swkang87/kpg/issues/29) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG131-v1.1)
 
