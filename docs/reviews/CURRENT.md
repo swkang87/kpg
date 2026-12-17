@@ -1,24 +1,24 @@
-# KPG 작업계획 · [GitHub 이슈 #75](https://github.com/swkang87/kpg/issues/75) · KPG178-v1.0
+# KPG 작업계획 · [GitHub 이슈 #76](https://github.com/swkang87/kpg/issues/76) · KPG179-v1.0
 
-[계획 전문](KPG178-v1.0/README.md) · [177차 제품 기준판](https://github.com/swkang87/kpg/commit/f9419031f4edd4e6417f7b312d93778fc1a0bd93) · [이전 안건 #74](https://github.com/swkang87/kpg/issues/74) · [직전 계획 고정 링크](https://github.com/swkang87/kpg/blob/f9419031f4edd4e6417f7b312d93778fc1a0bd93/docs/reviews/CURRENT.md)
+[계획 전문](KPG179-v1.0/README.md) · [178차 제품 기준판](https://github.com/swkang87/kpg/commit/a1ce113c12d3d5cb06a5c4fce71d51f4a114a11e) · [이전 안건 #75](https://github.com/swkang87/kpg/issues/75) · [직전 계획 고정 링크](https://github.com/swkang87/kpg/blob/a1ce113c12d3d5cb06a5c4fce71d51f4a114a11e/docs/reviews/CURRENT.md)
 
-[의견 남기기](https://github.com/swkang87/kpg/issues/75#issuecomment-new) · [연결 이슈 초안](https://github.com/swkang87/kpg/issues/new?title=KPG178-v1.0-Claude&body=%2375%20KPG178-v1.0%20f941903%0A) · [회신 확인 방법](README.md)
+[의견 남기기](https://github.com/swkang87/kpg/issues/76#issuecomment-new) · [연결 이슈 초안](https://github.com/swkang87/kpg/issues/new?title=KPG179-v1.0-Claude&body=%2376%20KPG179-v1.0%20a1ce113%0A) · [회신 확인 방법](README.md)
 
-## KPG178-v1.0 · 사무실 연습판 구성과 배포 전 검증
+## KPG179-v1.0 · 배포 전 공동 검토와 직원 첫 사용의 중단 지점 확인
 
-[177차 제품 0.177.0 · f941903](https://github.com/swkang87/kpg/commit/f9419031f4edd4e6417f7b312d93778fc1a0bd93) · [직전 안건 #74](https://github.com/swkang87/kpg/issues/74) · [이전 계획](https://github.com/swkang87/kpg/blob/f9419031f4edd4e6417f7b312d93778fc1a0bd93/docs/reviews/KPG177-v1.0/README.md) · [도면과 토적표](https://github.com/swkang87/kpg/blob/f9419031f4edd4e6417f7b312d93778fc1a0bd93/docs/road_publication.md)
+[178차 제품 0.178.0 · a1ce113](https://github.com/swkang87/kpg/commit/a1ce113c12d3d5cb06a5c4fce71d51f4a114a11e) · [직전 안건 #75](https://github.com/swkang87/kpg/issues/75) · [이전 계획](https://github.com/swkang87/kpg/blob/a1ce113c12d3d5cb06a5c4fce71d51f4a114a11e/docs/reviews/KPG178-v1.0/README.md) · [도면과 토적표](https://github.com/swkang87/kpg/blob/a1ce113c12d3d5cb06a5c4fce71d51f4a114a11e/docs/road_publication.md)
 
-### 177차 결과
+### 178차 결과
 
-- KPG 홈의 도로 예제에서 75.708 m 원곡선 과업을 만들고 구간 표준 왼쪽 반폭만 3.0 m에서 3.5 m로 바꿨습니다. 편집 절토량은 454.25에서 492.10 ㎥로 바뀌었습니다. 저장 후 홈에서 다시 열어 10 m를 확인했습니다. 같은 판의 전 구간 10단면 492.102 ㎥를 독립 계산, 표, 발행 기록과 대조했습니다. 동일 곡선의 RP 수량은 미확인입니다.
-- AutoCAD 2023에서 도면 4종을 DWG로 저장하고 다시 열었습니다. 객체 1,382개와 단위를 확인했습니다. 발행 확인에서 곡선 접점 45.708 m로 이동한 뒤 편집 복귀도 확인했습니다.
-- 편집 복귀 후 재진입하면 발행 목록이 비던 문제를 수정했습니다. 저장판 지문과 마지막 기본 위치 폴더 이름 한 건으로 다시 찾아 기존 검사를 거칩니다. 화면에서 재발행과 재진입을 확인하고 관련 검사 17건이 통과했습니다.
+- 기존 Windows 환경을 사용하는 로컬 연습판 후보를 구성했습니다. 설계 홈에 연습판임을 표시하고 기존 업무용 최근 목록과 자동 복구 사본을 분리합니다. 합성 네 과업을 실제 창에서 열어 13 m 추가 측점, 수동 4.2500 ㎡와 채택 4.3000 ㎡, 세 단면 108 ㎥를 확인했습니다. 연습판을 종료하고 다시 열어 원곡선의 45.708 m와 직전 발행 4개 도면 및 표를 대조했습니다.
+- AutoCAD 2023 명령행에서 합성 원곡선과 직선의 도면 각 4종을 DWG로 저장하고 다시 열었습니다. 원곡선은 1,382개 객체, 직선은 536개 객체를 대조했습니다. 직선의 RP5 출력과 표선 144개, 주요 종단 선 19개와 문자 26개, 선형도 도각 24개·문자 37개·길어깨 좌표 42개가 일치했습니다. 원곡선 RP 수량, RP 계획평면 DWG, 노반준비공, 블록 및 삽입 단위까지 같은 것으로 판정하지 않습니다.
+- 전체 검사 3,709건 통과, 11건 건너뜀, 12건 선택 제외입니다. 이후 연습 과업의 번호 유지와 네 줄 높이만 보완하고 관련 검사 269건을 다시 통과했습니다. 직원 배포와 실사용 평가는 대기 중입니다. 계산식은 바꾸지 않았습니다.
 
-### 178차 목표와 순서
+### 179차 목표와 순서
 
-1. 기존 PC에서 설치 없이 실행할 수 있도록 실행 코드와 합성 연습 과업, 시험용 설정을 분리합니다. 사내 원본, NRP, 운영 설정은 포함하지 않습니다.
-2. 같은 코드의 전체 검사, 배포 후보의 설계 재개, 발행 및 AutoCAD 2023 확인을 수행합니다. 실패와 미시험 범위를 분리합니다.
-3. 직원 첫 사용을 위해 과업 목표와 시간·최초 중단점 기록을 준비합니다. 배포 전 공동 검토 안건을 작성하고 실제 배포와 직원 평가는 별도 진행합니다.
+1. 배포 전 공동 검토 요청입니다. Claude 검토에서는 합성 과업으로 설정과 자동 사본 격리, 다른 저장판 또는 변경된 발행물을 잘못 연결할 가능성, 원본 단위와 수량 표시를 독립적으로 확인해 주세요. RP 숙련자에게 어느 과정이 빨라지고 어떤 조작을 생략할 수 있는지도 알려 주세요.
+2. 검토 후 직원 한 명이 안내 없이 합성 과업을 진행합니다. 과업 시작·편집·저장·재개·토적표·도면 출력을 같은 조건의 RP 과업과 비교해 시간과 첫 중단 지점을 기록합니다. 확인 전에는 직원 사용 완료로 집계하지 않습니다.
+3. 기술 비교는 RP5와 같은 원곡선 및 비대칭 단면에서 진행합니다. 측점, 지반·토공선, 좌우 반폭, 수량과 도면 좌표를 대조합니다. RP 계획평면 DWG는 독립 실행에서 한 번만 출력하고 단위·선 중복과 한글 표기를 분리합니다. NRP 직접 변환은 보류합니다.
 
 ### 확인 범위
 

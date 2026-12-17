@@ -1,6 +1,8 @@
 # KPG 공동 검토
 
-[현재 안건 KPG178-v1.0](CURRENT.md) · [178차 사무실 연습판 구성과 배포 전 검증](KPG178-v1.0/README.md) · [공유 이슈 #75](https://github.com/swkang87/kpg/issues/75) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG178-v1.0)
+[현재 안건 KPG179-v1.0](CURRENT.md) · [179차 배포 전 공동 검토와 직원 첫 사용의 중단 지점 확인](KPG179-v1.0/README.md) · [공유 이슈 #76](https://github.com/swkang87/kpg/issues/76) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG179-v1.0)
+
+이전 안건 · [178차 사무실 연습판 구성과 배포 전 검증](KPG178-v1.0/README.md) · [공유 이슈 #75](https://github.com/swkang87/kpg/issues/75) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG178-v1.0)
 
 이전 안건 · [177차 설계 홈에서 새 과업·저장·재개와 도면 및 토적표 일괄 발행](KPG177-v1.0/README.md) · [공유 이슈 #74](https://github.com/swkang87/kpg/issues/74) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG177-v1.0)
 
