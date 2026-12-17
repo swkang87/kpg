@@ -1,6 +1,8 @@
 # KPG 공동 검토
 
-[현재 안건 KPG170-v1.0](CURRENT.md) · [170차 실무 순서 점검과 AutoCAD 2023 저장·재개](KPG170-v1.0/README.md) · [공유 이슈 #67](https://github.com/swkang87/kpg/issues/67) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG170-v1.0)
+[현재 안건 KPG171-v1.0](CURRENT.md) · [171차 횡단면도 장 경계와 여러 장 연속 편집](KPG171-v1.0/README.md) · [공유 이슈 #68](https://github.com/swkang87/kpg/issues/68) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG171-v1.0)
+
+이전 안건 · [170차 실무 순서 점검과 AutoCAD 2023 저장·재개](KPG170-v1.0/README.md) · [공유 이슈 #67](https://github.com/swkang87/kpg/issues/67) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG170-v1.0)
 
 이전 안건 · [169차 출력 확인에서 측점 복귀와 배치 이력 보호](KPG169-v1.0/README.md) · [공유 이슈 #66](https://github.com/swkang87/kpg/issues/66) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG169-v1.0)
 
