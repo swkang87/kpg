@@ -1,6 +1,8 @@
 # KPG 공동 검토
 
-[현재 안건 KPG175-v1.0](CURRENT.md) · [175차 독립 CAD 선택 및 수정과 도형 삭제·복구](KPG175-v1.0/README.md) · [공유 이슈 #72](https://github.com/swkang87/kpg/issues/72) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG175-v1.0)
+[현재 안건 KPG176-v1.0](CURRENT.md) · [176차 RP5 원본 호환의 지원 범위와 열기 전 확인](KPG176-v1.0/README.md) · [공유 이슈 #73](https://github.com/swkang87/kpg/issues/73) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG176-v1.0)
+
+이전 안건 · [175차 독립 CAD 선택 및 수정과 도형 삭제·복구](KPG175-v1.0/README.md) · [공유 이슈 #72](https://github.com/swkang87/kpg/issues/72) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG175-v1.0)
 
 이전 안건 · [174차 평면선형도·계획평면도 작도 및 출력 경로](KPG174-v1.0/README.md) · [공유 이슈 #71](https://github.com/swkang87/kpg/issues/71) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG174-v1.0)
 
