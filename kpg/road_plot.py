@@ -49,6 +49,7 @@ class Options:
     rp_gap: bool = False
     rp_start: bool = False  # 이전 배치의 가산 규칙을 유지한다.
     selection: list[int] | None = None
+    column_counts: list[int] | None = None
 
     def sheet_numbers(self, count):
         if (self.number_mode not in NUMBER_MODES or type(self.manual_numbers) is not str or type(self.rp_start) is not bool
@@ -246,11 +247,20 @@ def _cross(p, rows, cfg, warning):
         raise ValueError("단면이 유효범위 800 x 560 mm를 벗어납니다. 축척이나 줄 수를 확인하세요.")
     count = cfg.per_column or min(len(rows), fit_y)
     cols = cfg.columns or min(ceil(len(rows)/count), fit_x)
-    p.numbers = cfg.sheet_numbers(ceil(len(rows)/(cols*count)))
-    for i, r in enumerate(rows):
-        page, local = divmod(i, cols*count)
-        col, level = divmod(local, count)
-        if not local:
+    sizes = [min(count, len(rows)-i) for i in range(0, len(rows), count)]
+    if cfg.column_counts is not None:
+        sizes = cfg.column_counts
+        if (not isinstance(sizes, list) or any(type(n) is not int or not 1 <= n <= fit_y for n in sizes)
+                or sum(sizes) != len(rows)):
+            raise ValueError("세로줄별 단면수와 출력 범위 또는 용지 높이를 확인하세요.")
+    p.columns, p.capacity, p.sizes = cols, fit_y, sizes.copy()
+    p.numbers = cfg.sheet_numbers(ceil(len(sizes)/cols))
+    cells = ((j, k, n) for j, n in enumerate(sizes) for k in range(n))
+    for r, (j, level, size) in zip(rows, cells, strict=True):
+        page, col = divmod(j, cols)
+        if p.layout >= 5:
+            count = size  # 빈 칸을 남기지 않고 각 줄 안에서 아래부터 균등 배치
+        if col == level == 0:
             p.frame(page, cfg, warning)
         inset = 14 if p.layout >= 3 and cols == 2 and width <= 385 else 0
         cx = page*840+1.5+inset+(col+.5)*(798-2*inset)/cols
@@ -269,6 +279,8 @@ def _cross(p, rows, cfg, warning):
         p.positions.append(dict(station=r["station_m"], face=r["face"], page=page+1,
                                 center_x=cx, ground_y=gy, elevation=base, label=caption(r),
                                 foot=top-66 if table else top-3))
+        if p.layout >= 5:
+            p.positions[-1].update(column=col+1, level=level+1)
         if p.numbers:
             p.positions[-1]["drawing_number"] = p.numbers[page]
         def xy(x, z):
@@ -497,7 +509,9 @@ class Source:
                 self.item_issue = f"공종 미산정 · {exc}"
             _verify_inputs(self.tracked)
 
-    def draw(self, kind, cfg, *, layout=4):
+    def draw(self, kind, cfg, *, layout=5):
+        if cfg.column_counts is not None and (kind != "횡단면도" or layout < 5):
+            raise ValueError("이 형식에는 세로줄 배치를 적용할 수 없습니다.")
         if kind not in KINDS or cfg.form not in FORMS:
             raise ValueError("도면 종류와 출력 양식을 확인하세요.")
         if (not all(type(n) is int and 1 <= n <= 10000 for n in (cfg.horizontal, cfg.vertical))

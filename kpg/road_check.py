@@ -219,6 +219,8 @@ def check(folder, source):
         doc = _read(path)
         cfg = Options(**info["options"])
         expected_options = asdict(cfg)
+        if "column_counts" not in info["options"] and info.get("layout", 1) < 5:
+            expected_options.pop("column_counts")
         if "selection" not in info["options"]:
             expected_options.pop("selection")
         if "rp_gap" not in info["options"]:
@@ -236,7 +238,7 @@ def check(folder, source):
             raise ValueError(f"{kind}의 단위·객체·도면층·출력 설정을 확인하세요.")
         if same:
             layout = info.get("layout", 1)
-            if layout not in (1, 2, 3, 4):
+            if layout not in (1, 2, 3, 4, 5):
                 raise ValueError("지원하지 않는 도면 서식입니다.")
             plot = source.draw(kind, cfg, layout=layout)
             rows = inspect_plot(source, plot, cfg)
@@ -281,6 +283,13 @@ def changes(previous, current):
         if before.keys() == after.keys():
             result.extend((label, "도면 배치", "배치 순서", str(before[label]), str(after[label]))
                           for label in after if before[label] != after[label])
+        if before == after:
+            def cells(data):
+                for p in data.report["drawings"]["횡단면도"]["positions"]:
+                    yield (f'{p["column"]}줄 {p["level"]}단' if "column" in p else None)
+            result.extend((label, "도면 배치", "세로줄·단", a, b)
+                          for label, a, b in zip(after, cells(previous), cells(current), strict=True)
+                          if a and b and a != b)
     def order(k):
         return float((left.get(k) or right[k])[FIELDS[1]]), k
     for label in sorted(left.keys() | right.keys(), key=order):

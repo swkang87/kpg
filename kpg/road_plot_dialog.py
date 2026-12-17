@@ -2,7 +2,7 @@
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QRectF, QUrl
+from PySide6.QtCore import Qt, QRectF, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QFontMetricsF, QPainter, QPainterPath, QPen, QTransform
 from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
                                QDoubleSpinBox, QFormLayout, QGraphicsScene, QGraphicsView,
@@ -146,6 +146,10 @@ class Basic(QDialog):
             args["pole"] = None
         if "ground_only" in args:
             args["rp_gap"] = self.gap.isChecked()
+            last = self.inputs["last"].count()-1 if self.cfg.last is None else self.cfg.last
+            if args["last"] != last or any(args[k] != getattr(self.cfg, k)
+                                           for k in ("first", "interval", "columns", "per_column")):
+                args["column_counts"] = None
             if (args["first"], args["last"], args["interval"]) != (0, self.inputs["last"].count()-1, 0):
                 args["selection"] = None
         if args.get("first", 0) > args.get("last", 0):
@@ -156,8 +160,12 @@ class Basic(QDialog):
 
 
 class Canvas(QGraphicsView):
+    picked = Signal(int)
+
     def __init__(self):
         super().__init__()
+        self.boxes = []
+        self.paper = self.selected = self.pressed = None
         self.setScene(QGraphicsScene(self))
         self.setBackgroundBrush(QColor("#060b13"))
         self.setDragMode(QGraphicsView.ScrollHandDrag)
@@ -165,6 +173,8 @@ class Canvas(QGraphicsView):
         self.setTransformationAnchor(QGraphicsView.AnchorUnderMouse)
 
     def show_plot(self, plot):
+        self.boxes.clear()
+        self.paper = self.selected = self.pressed = None
         scene = self.scene()
         scene.clear()
         for entity in plot.space:
@@ -202,6 +212,12 @@ class Canvas(QGraphicsView):
             scene.addPath(path, pen)
         if plot.kind == "횡단면도":
             for pos in plot.positions:
+                j = (pos["page"]-1)*plot.columns + pos["column"]-1
+                h = 520/plot.sizes[j]
+                w = 770/plot.columns
+                x = pos["center_x"]
+                y = -12-(pos["level"]-.5)*h
+                self.boxes.append(QRectF(x-min(102, w/2), y-min(88, h/2), min(204, w), min(176, h)))
                 text = scene.addSimpleText(pos["label"], QFont("Malgun Gothic", 14, QFont.Bold))
                 text.setBrush(QColor("#ffdf68"))
                 text.setScale(.18)
@@ -210,7 +226,36 @@ class Canvas(QGraphicsView):
         self.fit()
 
     def fit(self):
+        self.paper = None
+        self.viewport().update()
         self.fitInView(self.sceneRect(), Qt.KeepAspectRatio)
+
+    def drawForeground(self, painter, rect):
+        if self.paper:
+            outside = QPainterPath()
+            outside.addRect(rect)
+            sheet = QPainterPath()
+            sheet.addRect(self.paper)
+            painter.fillPath(outside.subtracted(sheet), QColor("#394552"))
+        if self.selected is not None:
+            box = self.boxes[self.selected]
+            painter.setPen(QPen(QColor("#29efff"), 0))
+            painter.drawRect(box)
+            painter.setPen(QPen(QColor("#ff4848"), 0))
+            painter.drawRect(QRectF(box.x()+box.width()*.24, box.y(), 12, 12))
+
+    def mousePressEvent(self, event):
+        self.pressed = event.position() if event.button() == Qt.LeftButton else None
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        super().mouseReleaseEvent(event)
+        start, self.pressed = self.pressed, None
+        if start is None or (event.position()-start).manhattanLength() > 4 or not self.boxes:
+            return
+        point = self.mapToScene(event.position().toPoint())
+        self.picked.emit(next((i for i, box in enumerate(self.boxes) if box.contains(point)
+                              and (not self.paper or self.paper.contains(point))), -1))
 
     def wheelEvent(self, event):
         n = 1.22 if event.angleDelta().y() > 0 else 1/1.22
@@ -274,7 +319,7 @@ class StartStation(SheetDialog):
             return
         index = matches[0]
         single = len(rows)-index <= 2
-        self.cfg = replace(self.view.cfg, first=index, last=None, interval=0, selection=None,
+        self.cfg = replace(self.view.cfg, first=index, last=None, interval=0, selection=None, column_counts=None,
                            columns=len(rows)-index if single else 0, per_column=1 if single else 0)
         super().accept()
 
@@ -348,14 +393,15 @@ class ArrangeSections(QDialog):
             self.notice.setText(f"배치 {len(self.order)}단면   ·   원래 측점은 유지됩니다.")
 
     def reset(self):
-        self.cfg = replace(self.cfg, selection=None, first=0, last=None, interval=0)
+        self.cfg = replace(self.cfg, selection=None, first=0, last=None, interval=0, column_counts=None)
         super().accept()
 
     def accept(self):
         if not self.order:
             self.notice.setText("측점을 선택하거나 전체 복원을 눌러 주세요.")
             return
-        self.cfg = replace(self.cfg, selection=self.order.copy(), first=0, last=None, interval=0)
+        sizes = self.cfg.column_counts if self.order == self.cfg.selection else None
+        self.cfg = replace(self.cfg, selection=self.order.copy(), first=0, last=None, interval=0, column_counts=sizes)
         super().accept()
 
 
@@ -475,11 +521,18 @@ class Drawing(QDialog):
         self.move_station.setShortcut("F4")
         self.find_sheet = view.addAction("도면번호로 측점 찾기...", lambda: self.table(True))
         self.canvas = Canvas()
+        self.canvas.picked.connect(self.pick_cell)
         view.addAction("전체 보기", self.canvas.fit)
         view.addAction("선택 측점 확대", self.locate)
         placement = bar.addMenu("도면배치(&B)")  # Alt+D는 DXF 출력에 사용한다.
         self.basic = placement.addAction("기본자료...", self.change)
         self.basic.setShortcut("F7")
+        self.history = []
+        self.future = []
+        self.add_section = placement.addAction("한 단면 추가(&A)", lambda: self.transfer(1))
+        self.add_section.setShortcut("F5")
+        self.remove_section = placement.addAction("한 단면 삭제(&D)", lambda: self.transfer(-1))
+        self.remove_section.setShortcut("F6")
         self.next_sheet = placement.addAction("다음장 도면 배치(&N)", lambda: self.turn_sheet(1))
         self.next_sheet.setShortcut("Ctrl+PgDown")
         self.previous_sheet = placement.addAction("이전장 도면 배치", lambda: self.turn_sheet(-1))
@@ -487,6 +540,10 @@ class Drawing(QDialog):
         self.prior_layout = None
         self.custom = placement.addAction("임의 횡단면 배치(&R)...", self.pick_sections)
         self.custom.setShortcut("Ctrl+F5")
+        self.undo_layout = placement.addAction("배치 실행 취소", lambda: self.restore(False))
+        self.undo_layout.setShortcut("Ctrl+Z")
+        self.redo_layout = placement.addAction("배치 다시 실행", lambda: self.restore(True))
+        self.redo_layout.setShortcut("Ctrl+Y")
         toolbar = QHBoxLayout()
         self.stations = QComboBox()
         self.stations.setAccessibleName("도면 측점")
@@ -516,6 +573,65 @@ class Drawing(QDialog):
             b.setAutoDefault(False)
         self.refresh(cfg)
 
+    def pick_cell(self, i):
+        self.canvas.selected = i if i >= 0 else None
+        self.canvas.viewport().update()
+        if i < 0:
+            self.info.setText("선택 해제   ·   배치할 세로줄의 단면을 클릭하세요.")
+            return
+        self.stations.setCurrentIndex(i)
+        self.index = self.stations.currentData()
+        self.sheet_status(self.plot.positions[i]["page"])
+
+    def reject(self):
+        if self.canvas.selected is not None:
+            self.pick_cell(-1)
+            return
+        super().reject()
+
+    def transfer(self, direction):
+        i = self.canvas.selected
+        if i is None:
+            self.info.setText("단면을 클릭한 뒤 F5로 다음 줄에서 가져오거나 F6으로 다음 줄에 보냅니다.")
+            return
+        pos = self.plot.positions[i]
+        j = (pos["page"]-1)*self.plot.columns + pos["column"]-1
+        sizes = self.plot.sizes.copy()
+        if j+1 >= len(sizes) or pos["column"] == self.plot.columns:
+            self.info.setText("현재 장의 마지막 줄입니다. 이웃 장은 바꾸지 않습니다.")
+            return
+        boundary = sum(sizes[:j+1])
+        sizes[j] += direction
+        sizes[j+1] -= direction
+        if min(sizes) < 1 or max(sizes) > self.plot.capacity:
+            self.info.setText(f"한 줄에는 1~{self.plot.capacity}단면을 배치할 수 있습니다.")
+            return
+        moved = self.stations.itemText(boundary if direction > 0 else boundary-1)
+        anchor = min(i, boundary+direction-1)
+        try:
+            self.refresh(replace(self.cfg, column_counts=sizes), index=self.stations.itemData(anchor))
+            self.show_sheet(pos["page"])
+            self.pick_cell(anchor)
+            self.info.setText(f"{moved} 이동   ·   "+self.info.text())
+        except (ValueError, ArithmeticError, OSError) as exc:
+            self.info.setText("배치 보류    "+str(exc))
+
+    def restore(self, redo):
+        stack, other = (self.future, self.history) if redo else (self.history, self.future)
+        if stack:
+            cfg, index, prior = stack[-1]
+            now = self.cfg, self.stations.currentData(), self.prior_layout
+            self.refresh(cfg, index=index, remember=False)
+            self.prior_layout = prior
+            other.append(now)
+            stack.pop()
+            self.update_history()
+            self.show_sheet(self.plot.positions[self.stations.currentIndex()]["page"])
+
+    def update_history(self):
+        self.undo_layout.setEnabled(bool(self.history))
+        self.redo_layout.setEnabled(bool(self.future))
+
     def turn_sheet(self, step):
         current = self.stations.currentIndex()
         positions = self.plot.positions
@@ -537,7 +653,8 @@ class Drawing(QDialog):
                 # RP5 1행 1열의 마지막 두 단면은 한 장에 나란히 놓는다.
                 # 임의 순서, 간격과 전후 구분은 기존 출력 목록에서 그대로 가져온다.
                 order = [self.stations.itemData(i) for i in range(target, len(positions))]
-                cfg = replace(self.cfg, first=0, last=None, interval=0, selection=order, columns=2)
+                cfg = replace(self.cfg, first=0, last=None, interval=0, selection=order, columns=2,
+                              column_counts=None)
                 prior = self.cfg, self.stations.currentData()
                 self.refresh(cfg, index=order[0])
                 self.prior_layout = prior
@@ -551,13 +668,18 @@ class Drawing(QDialog):
             self.info.setText("도면 배치 보류    "+str(exc))
 
     def show_sheet(self, page):
+        self.canvas.selected = None
+        self.canvas.paper = QRectF(840*(page-1), -560, 800, 560)
+        self.canvas.viewport().update()
         self.canvas.fitInView(QRectF(840*(page-1)-8, -570, 816, 580), Qt.KeepAspectRatio)
         self.sheet_status(page)
 
     def sheet_status(self, page):
         number = f"   도면번호 {self.plot.numbers[page-1]}" if self.plot.numbers else ""
         hint = "마지막 두 단면만 출력 · Ctrl+PgUp으로 복원" if self.prior_layout else "전체 보기로 모든 장 확인"
+        pos = self.plot.positions[self.stations.currentIndex()]
         self.info.setText(f"{page}/{self.plot.positions[-1]['page']}쪽{number}   ·   {self.stations.currentText()}"
+                          f"   {pos['column']}줄 {pos['level']}단   ·   배치 {len(self.plot.positions)}/{len(self.source.rows)}"
                           f"   ·   수평 1/{self.cfg.horizontal}   수직 1/{self.cfg.vertical}   ·   {hint}")
 
     def pick_sections(self):
@@ -622,7 +744,7 @@ class Drawing(QDialog):
         except (OSError, ValueError, TypeError, KeyError, ArithmeticError) as exc:
             self.info.setText("도면배치 보류    "+str(exc))
 
-    def refresh(self, cfg, *, index=None):
+    def refresh(self, cfg, *, index=None, remember=True):
         plot = self.source.draw(self.kind, cfg)
         keys = {(r["station"], r.get("face")) for r in plot.positions}
         if index is not None:
@@ -630,10 +752,19 @@ class Drawing(QDialog):
             if (row["station_m"], row["face"]) not in keys:
                 raise ValueError("저장된 측점이 배치에 없습니다.")
             self.index = index
+        if not hasattr(self, "plot") or self.kind != self.plot.kind:
+            self.history.clear()
+            self.future.clear()
+        elif remember and self.kind == "횡단면도" and self.cfg != cfg:
+            self.history.append((self.cfg, self.stations.currentData(), self.prior_layout))
+            del self.history[:-50]
+            self.future.clear()
+        self.update_history()
         self.basic.setText("세로줄 수 변경(&V)..." if self.kind == "횡단면도" else "기본자료...")
         self.preflight.setEnabled(self.kind == "횡단면도")
         for action in (self.store_slot, self.load_slot, self.number_mode, self.number_offset, self.number_rule,
-                       self.find_sheet, self.move_station, self.custom, self.next_sheet, self.previous_sheet):
+                       self.find_sheet, self.move_station, self.custom, self.next_sheet, self.previous_sheet,
+                       self.add_section, self.remove_section, self.undo_layout, self.redo_layout):
             action.setVisible(self.kind == "횡단면도")
         self.setWindowTitle(self.kind+"   |   "+self.source.project["name"]+"   /   "+self.source.revision)
         self.cfg = cfg
@@ -671,6 +802,8 @@ class Drawing(QDialog):
         pos = next(r for r in self.plot.positions if r["station"] == row["station_m"]
                    and r.get("face", row["face"]) == row["face"])
         if self.kind == "횡단면도":
+            self.canvas.selected = None
+            self.canvas.paper = QRectF(840*(pos["page"]-1), -560, 800, 560)
             self.sheet_status(pos["page"])
             rect = QRectF(pos["center_x"]-81, -pos["ground_y"]-28, 162, 134)
         elif self.kind == "종단면도":

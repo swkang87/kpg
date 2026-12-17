@@ -18,7 +18,7 @@ def test_anchors_and_previous(src, tmp_path):
     path, info = src.publish(tmp_path, {"횡단면도":cfg})
     check(path, src)
     drawing = info["drawings"]["횡단면도"]
-    assert drawing["layout"] == 4
+    assert drawing["layout"] >= 4
     doc = ezdxf.readfile(path/"횡단면도.dxf")
     texts = doc.modelspace().query("TEXT")
 
