@@ -49,6 +49,12 @@ class DesignHome(QWidget):
         tabs.addWidget(label("KPG", "brand"))
         tabs.addSpacing(12)
         tabs.addWidget(label("도로·단지 설계", "reading"))
+        from . import office_trial
+        self.practice = {}
+        if office_trial.root is not None:
+            tabs.addWidget(label("연습판   ·   합성 과업 전용", "title"))
+            self.practice = {office_trial.root / "연습과업" / name: title
+                             for name, title, _ in office_trial.SAMPLES}
         tabs.addStretch()
         self.survey = button("드론측량", "", window.show_survey)
         tabs.addWidget(self.survey)
@@ -80,8 +86,8 @@ class DesignHome(QWidget):
         body.addWidget(rule())
         body.addWidget(label("프로젝트 열기   /   최근 설계 과업", "title"))
         self.listing = LinkList("recent")
-        self.listing.setMinimumHeight(118)
-        self.listing.setMaximumHeight(218)
+        self.listing.setMinimumHeight(232 if self.practice else 118)
+        self.listing.setMaximumHeight(252 if self.practice else 218)
         self.listing.selected.connect(self.resume_at)
         body.addWidget(self.listing)
         self.empty = label("아직 저장한 설계판이 없습니다. 새 프로젝트에서 지형 자료와 중심선을 지정하세요.", "muted")
@@ -114,7 +120,7 @@ class DesignHome(QWidget):
         self.recent_menu.clear()
         self.listing.clear()
         for folder in self.paths:
-            name = self.titles.get(folder) or folder.parent.name
+            name = self.practice.get(folder) or self.titles.get(folder) or folder.parent.name
             suffix = folder.name
             stamp = re.fullmatch(r"design-(?:edit|road|drawings)-(\d{8}-\d{6})-[0-9a-f]+", suffix)
             if stamp:

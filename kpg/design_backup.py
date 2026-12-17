@@ -26,6 +26,9 @@ _SITE = {"axis", "blocks"}
 
 def location():
     """원본 폴더나 배포 폴더에 임의의 파일을 만들지 않는다."""
+    from . import office_trial
+    if office_trial.root is not None:
+        return office_trial.root / "자동사본"
     windows = os.name == "nt"
     path = os.environ.get("LOCALAPPDATA" if windows else "XDG_STATE_HOME")
     if path and Path(path).is_absolute():
