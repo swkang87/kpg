@@ -162,7 +162,12 @@ def check(folder, source):
             raise ValueError(f"{name} 도면이 변경됐습니다.")
         doc = _read(path)
         cfg = Options(**info["options"])
-        if (asdict(cfg) != info["options"] or doc.units != info["units"]
+        expected_options = asdict(cfg)
+        numbering = {"number_mode", "manual_numbers", "number_offset"}
+        if numbering.isdisjoint(info["options"]):
+            for key in numbering:  # 150차 이전 발행판
+                expected_options.pop(key)
+        if (expected_options != info["options"] or doc.units != info["units"]
                 or doc.units != (4 if kind in KINDS[:2] else 6)
                 or len(doc.modelspace()) != info["entities"]
                 or sorted({e.dxf.layer for e in doc.modelspace()}) != info["layers"]):

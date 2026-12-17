@@ -20,6 +20,7 @@ from . import road_publication as publication
 
 KINDS = ("횡단면도", "종단면도", "선형도", "계획평면도")
 FORMS = ("전체", "토적표없이", "토적표만")
+NUMBER_MODES = ("출력안함", "자동출력", "수동출력")
 COLORS = {"지반선": 1, "중심선": 1, "횡단계획선": 4, "토공선": 4, "철거후지반": 2, "사용자요소": 1,
           "표주요선": 3, "표내용문자": 3, "표제목문자": 4, "인출문자": 3,
           "보조그리드선": 1, "종단지반선": 3, "종단계획선": 7, "수직그리드": 1,
@@ -42,6 +43,28 @@ class Options:
     pole: float | None = None
     chain: float = 20
     grid_step: float = 100
+    number_mode: str = "출력안함"
+    manual_numbers: str = ""
+    number_offset: int = 0
+
+    def sheet_numbers(self, count):
+        if (self.number_mode not in NUMBER_MODES or type(self.manual_numbers) is not str
+                or type(self.number_offset) is not int or abs(self.number_offset) > 999999):
+            raise ValueError("도면번호 출력 설정을 확인하세요.")
+        if self.number_mode == NUMBER_MODES[0]:
+            return []
+        if self.number_mode == NUMBER_MODES[1]:
+            numbers = range(1, count+1)
+        else:
+            fields = [s.strip() for s in self.manual_numbers.split(",")]
+            if len(fields) != count or not all(s.isdecimal() and len(s) <= 6 for s in fields):
+                raise ValueError(f"수동출력은 {count}장의 번호를 쉼표로 나누어 입력하세요. "
+                                 "장수를 바꾸려면 먼저 자동출력을 선택하세요.")
+            numbers = [int(s) for s in fields]
+        result = [n + self.number_offset for n in numbers]
+        if min(numbers) < 1 or min(result) < 1 or max(result) > 999999 or len(set(result)) != count:
+            raise ValueError("가산 전후 도면번호는 1~999999 안에서 중복 없이 지정하세요.")
+        return result
 
 
 def defaults(kind):
@@ -70,6 +93,7 @@ class Plot:
             self.doc.linetypes.add("CENTER", pattern=[20., 12., -3., 2., -3.], description="중심선")
             self.doc.layers.get("중심선").dxf.linetype = "CENTER"
         self.positions = []
+        self.numbers = []
         self.layout_checks = []
         self.issues = []
 
@@ -95,6 +119,8 @@ class Plot:
         self.path("도각선", [(x, 0), (x+800, 0), (x+800, 560), (x, 560), (x, 0)])
         y = 550 if self.kind == "횡단면도" else 515
         self.text("표제목문자", (x+400, y), self.kind, 10)
+        if self.numbers:
+            self.text("표제목문자", (x+565, y), f"도면번호 {self.numbers[page]}", 4, width=100)
         self.text("표제목문자", (x+716, y), f"H=1:{cfg.horizontal}   V=1:{cfg.vertical}", 4)
         self.text("표제목문자", (x+90, y), warning or "검토용", 3, width=165)
 
@@ -184,6 +210,7 @@ def _cross(p, rows, cfg, warning):
         raise ValueError("단면이 유효범위 800 x 560 mm를 벗어납니다. 축척이나 줄 수를 확인하세요.")
     count = cfg.per_column or min(len(rows), fit_y)
     cols = cfg.columns or min(ceil(len(rows)/count), fit_x)
+    p.numbers = cfg.sheet_numbers(ceil(len(rows)/(cols*count)))
     for i, r in enumerate(rows):
         page, local = divmod(i, cols*count)
         col, level = divmod(local, count)
@@ -198,6 +225,8 @@ def _cross(p, rows, cfg, warning):
         p.positions.append(dict(station=r["station_m"], face=r["face"], page=page+1,
                                 center_x=cx, ground_y=gy, elevation=base, label=caption(r),
                                 foot=top-66 if table else top-3))
+        if p.numbers:
+            p.positions[-1]["drawing_number"] = p.numbers[page]
         def xy(x, z):
             return (cx+x*sx, gy+(z-base)*sy)
         if drawing:

@@ -265,8 +265,9 @@ class LayoutReview(QDialog):
         rows = plot.layout_checks
         count = sum(bool(r["notes"]) for r in rows)
         layout.addWidget(line(f'{rows[-1]["page"]}장   ·   {len(rows)}단면   ·   배치 확인 {count}단면'))
-        self.table = grid(("쪽", "측점", "문자 · 표 배치"))
-        fill(self.table, [(str(r["page"]), r["label"], " / ".join(r["notes"]) or "표시 경고 없음")
+        self.table = grid(("쪽", "도면번호", "측점", "문자 · 표 배치"))
+        fill(self.table, [(str(r["page"]), str(plot.numbers[r["page"]-1]) if plot.numbers else "—",
+                           r["label"], " / ".join(r["notes"]) or "표시 경고 없음")
                           for r in rows])
         self.table.setWordWrap(True)
         self.table.resizeRowsToContents()

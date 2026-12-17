@@ -7,11 +7,11 @@ from PySide6.QtGui import QColor, QDesktopServices, QFont, QPainter, QPainterPat
 from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
                                QDoubleSpinBox, QFormLayout, QGraphicsScene, QGraphicsView,
                                QHBoxLayout, QLabel, QMenuBar, QMessageBox, QPushButton, QRadioButton,
-                               QListWidget, QSpinBox, QVBoxLayout)
+                               QLineEdit, QListWidget, QSpinBox, QVBoxLayout)
 from ezdxf.colors import aci2rgb
 from ezdxf.path import make_path
 
-from .road_plot import KINDS, FORMS, Source, caption, defaults
+from .road_plot import KINDS, FORMS, NUMBER_MODES, Source, caption, defaults
 from .road_arrangement import Arrangements
 from .road_link import outside
 from .road_publication_dialog import CheckTable, OutputForm, OutputName
@@ -214,7 +214,7 @@ class SheetDialog(QDialog):
         buttons = QDialogButtonBox(Qt.Vertical)
         self.ok = buttons.addButton("확인(&O)", QDialogButtonBox.AcceptRole)
         self.ok.setDefault(True)
-        buttons.addButton("취소(&C)", QDialogButtonBox.RejectRole)
+        buttons.addButton("취소", QDialogButtonBox.RejectRole)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         row.addWidget(buttons, 0, Qt.AlignTop)
@@ -234,16 +234,69 @@ class SheetSlot(SheetDialog):
         items.addItems([str(n) for n in numbers])
         self.body.addWidget(items)
         if saving:
+            items.setSelectionMode(QListWidget.NoSelection)
             self.number.setValue(next((i for i in range(1, 1000) if i not in numbers), 1))
             self.number.valueChanged.connect(lambda n: self.ok.setEnabled(n not in numbers))
             self.ok.setEnabled(self.number.value() not in numbers)
         else:
-            items.currentTextChanged.connect(lambda s: self.number.setValue(int(s)))
+            def select_number(n):
+                self.ok.setEnabled(n in numbers)
+                items.setCurrentRow(numbers.index(n) if n in numbers else -1)
+
+            items.currentRowChanged.connect(lambda i: self.number.setValue(numbers[i]) if i >= 0 else None)
             items.itemDoubleClicked.connect(self.accept)
-            self.number.valueChanged.connect(lambda n: self.ok.setEnabled(n in numbers))
+            self.number.valueChanged.connect(select_number)
             items.setCurrentRow(0)
         self.number.setFocus()
         self.number.selectAll()
+
+
+class SheetNumbers(SheetDialog):
+    def __init__(self, parent, adding):
+        super().__init__(parent)
+        self.setMinimumWidth(406)
+        self.cfg = parent.cfg
+        self.count = parent.plot.positions[-1]["page"]
+        self.adding = adding
+        if adding:
+            self.offset = QSpinBox()
+            self.offset.setRange(-999999, 999999)
+            self.offset.setValue(self.cfg.number_offset)
+            self.fields.addRow("도면번호에 더해주는 값", self.offset)
+            self.offset.setFocus()
+            self.offset.selectAll()
+        else:
+            self.group = QButtonGroup(self)
+            self.fields.addRow(QLabel("도면번호 출력"))
+            for i, mode in enumerate(NUMBER_MODES):
+                choice = QRadioButton(mode+"(&"+"ABC"[i]+")")
+                self.group.addButton(choice, i)
+                self.fields.addRow(choice)
+            self.manual = QLineEdit(self.cfg.manual_numbers)
+            self.manual.setStyleSheet("background:white;color:#102a42;font-size:16px;padding:4px")
+            self.manual.setPlaceholderText(f"{self.count}장 · 쉼표로 구분")
+            self.fields.addRow("수동 번호", self.manual)
+            self.manual.setEnabled(False)
+            self.group.button(2).toggled.connect(self.manual.setEnabled)
+            self.group.button(NUMBER_MODES.index(self.cfg.number_mode)).setChecked(True)
+        self.note = QLabel()
+        self.note.setWordWrap(True)
+        self.note.setObjectName("alert")
+        self.body.addWidget(self.note)
+
+    def accept(self):
+        if self.adding:
+            cfg = replace(self.cfg, number_offset=self.offset.value())
+        else:
+            cfg = replace(self.cfg, number_mode=NUMBER_MODES[self.group.checkedId()],
+                          manual_numbers=self.manual.text().strip())
+        try:
+            cfg.sheet_numbers(self.count)
+        except ValueError as exc:
+            self.note.setText(str(exc))
+            return
+        self.cfg = cfg
+        super().accept()
 
 
 class Drawing(QDialog):
@@ -265,6 +318,11 @@ class Drawing(QDialog):
         self.load_slot = file.addAction("불러오기(&O)...", lambda: self.arrange(False))
         self.load_slot.setShortcut("F3")
         export = file.addMenu("출력(&P)")
+        self.number_mode = export.addAction("도면번호 출력선택(&N)...", lambda: self.numbering(False))
+        self.number_mode.setShortcut("Shift+F1")
+        self.number_offset = export.addAction("도면번호 더하기(&A)...", lambda: self.numbering(True))
+        self.number_offset.setShortcut("Shift+F2")
+        self.number_rule = export.addSeparator()
         export.addAction("DXF 출력(&D)...", self.save).setShortcut("Alt+D")
         export.addAction("도면 일괄 출력...", lambda: self.save(True))
         file.addAction("토적표 확인", self.table)
@@ -307,6 +365,18 @@ class Drawing(QDialog):
             b.setAutoDefault(False)
         self.refresh(cfg)
 
+    def numbering(self, adding):
+        dialog = SheetNumbers(self, adding)
+        try:
+            if dialog.exec():
+                self.index = self.stations.currentData()
+                self.refresh(dialog.cfg)
+                self.canvas.fit()
+        except (ValueError, ArithmeticError, OSError) as exc:
+            self.info.setText("도면번호 보류    "+str(exc))
+        finally:
+            dialog.deleteLater()
+
     def arrange(self, saving):
         try:
             numbers = self.arrangements.numbers()
@@ -327,8 +397,10 @@ class Drawing(QDialog):
                 self.refresh(cfg, index=index)
                 self.locate()
             action = "저장" if saving else "불러오기"
+            page = self.plot.positions[self.stations.currentIndex()]["page"]
+            code = f"    도면번호 {self.plot.numbers[page-1]}" if self.plot.numbers else ""
             self.info.setText(f"배치 {number}번 {action}   ·   {self.stations.currentText()}   ·   "
-                              f"{len(self.plot.positions)}단면   ·   {self.cfg.form}")
+                              f"{len(self.plot.positions)}단면   ·   {self.cfg.form}   ·   {page}쪽{code}")
         except (OSError, ValueError, TypeError, KeyError, ArithmeticError) as exc:
             self.info.setText("도면배치 보류    "+str(exc))
 
@@ -342,8 +414,8 @@ class Drawing(QDialog):
             self.index = index
         self.basic.setText("세로줄 수 변경(&V)..." if self.kind == "횡단면도" else "기본자료...")
         self.preflight.setEnabled(self.kind == "횡단면도")
-        self.store_slot.setVisible(self.kind == "횡단면도")
-        self.load_slot.setVisible(self.kind == "횡단면도")
+        for action in (self.store_slot, self.load_slot, self.number_mode, self.number_offset, self.number_rule):
+            action.setVisible(self.kind == "횡단면도")
         self.setWindowTitle(self.kind+"   |   "+self.source.project["name"]+"   /   "+self.source.revision)
         self.cfg = cfg
         self.plot = plot
@@ -357,6 +429,8 @@ class Drawing(QDialog):
         self.explore.setEnabled(False)
         scale = (f"유효범위 800 x 560 mm     수평 SCALE {cfg.horizontal}     수직 SCALE {cfg.vertical}"
                  if self.kind in KINDS[:2] else "동·북 실좌표 (m)")
+        if self.kind == "횡단면도":
+            scale += f"    {plot.positions[-1]['page']}장    도면번호 {cfg.number_mode} ({cfg.number_offset:+d})"
         self.info.setText(f"{scale}     {len(plot.positions)}측점    "+(plot.issues[0] if plot.issues else self.source.warning))
 
     def showEvent(self, event):
