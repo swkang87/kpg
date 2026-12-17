@@ -1,6 +1,8 @@
 # KPG 공동 검토
 
-[현재 안건 KPG156-v1.0](CURRENT.md) · [156차 횡단면도 제목·측점과 표 수치의 문자 기준점 대조](KPG156-v1.0/README.md) · [공유 이슈 #53](https://github.com/swkang87/kpg/issues/53) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG156-v1.0)
+[현재 안건 KPG157-v1.0](CURRENT.md) · [157차 도면 삽입 배율 확인과 선택 측점·도면번호 연속 대조](KPG157-v1.0/README.md) · [공유 이슈 #54](https://github.com/swkang87/kpg/issues/54) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG157-v1.0)
+
+이전 안건 · [156차 횡단면도 제목·측점과 표 수치의 문자 기준점 대조](KPG156-v1.0/README.md) · [공유 이슈 #53](https://github.com/swkang87/kpg/issues/53) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG156-v1.0)
 
 이전 안건 · [155차 측점정보 보기와 횡단면도 이동·삽입 배율 확인](KPG155-v1.0/README.md) · [공유 이슈 #52](https://github.com/swkang87/kpg/issues/52) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG155-v1.0)
 
