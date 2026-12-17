@@ -1,6 +1,8 @@
 # KPG 공동 검토
 
-[현재 안건 KPG147-v1.0](CURRENT.md) · [147차 출력 단위와 재발행 자료 검증](KPG147-v1.0/README.md) · [공유 이슈 #44](https://github.com/swkang87/kpg/issues/44) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG147-v1.0)
+[현재 안건 KPG148-v1.0](CURRENT.md) · [148차 횡단 출력 전 점검과 이전 발행판 대조](KPG148-v1.0/README.md) · [공유 이슈 #45](https://github.com/swkang87/kpg/issues/45) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG148-v1.0)
+
+이전 안건 · [147차 출력 단위와 재발행 자료 검증](KPG147-v1.0/README.md) · [공유 이슈 #44](https://github.com/swkang87/kpg/issues/44) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG147-v1.0)
 
 이전 안건 · [146차 설계도면·토적표 발행과 AutoCAD 호환 검증](KPG146-v1.0/README.md) · [공유 이슈 #43](https://github.com/swkang87/kpg/issues/43) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG146-v1.0)
 
