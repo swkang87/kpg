@@ -370,8 +370,9 @@ class StartStation(SheetDialog):
 class ArrangeSections(QDialog):
     def __init__(self, view):
         super().__init__(view)
+        self.view = view
         self.setWindowTitle("임의 횡단면 배치")
-        self.resize(520, 455)
+        self.resize(630, 500)
         self.setStyleSheet(LIGHT + """
             QListWidget {background:white; color:#12293c; font-size:16px;}
             QListWidget::item {padding:4px;}
@@ -393,7 +394,10 @@ class ArrangeSections(QDialog):
         buttons = QVBoxLayout()
         lists.insertLayout(1, buttons)
         buttons.addStretch()
-        for text, fn in (("→ (&A)", self.add), ("← (&D)", self.remove)):
+        for text, fn in (("→ (&A)", self.add), ("← (&D)", self.remove),
+                         ("위로", lambda: self.shift(-1)), ("아래로", lambda: self.shift(1)),
+                         ("현재 배치", lambda: self.copy_order(False)),
+                         ("현재 장", lambda: self.copy_order(True))):
             b = QPushButton(text)
             b.setAutoDefault(False)
             b.clicked.connect(fn)
@@ -414,6 +418,27 @@ class ArrangeSections(QDialog):
         self.available.setCurrentRow(view.stations.currentData())
         self.available.itemDoubleClicked.connect(self.add)
         self.chosen.itemDoubleClicked.connect(self.remove)
+
+    def copy_order(self, single_page):
+        view = self.view
+        current = view.stations.currentIndex()
+        positions = view.plot.positions
+        self.order = [view.stations.itemData(i) for i, pos in enumerate(positions)
+                      if not single_page or pos["page"] == positions[current]["page"]]
+        self.chosen.clear()
+        self.chosen.addItems([self.available.item(i).text() for i in self.order])
+        self.chosen.setCurrentRow(self.order.index(view.stations.currentData()))
+        self.notice.setText(f"출력할 {len(self.order)}단면을 가져왔습니다. 확인 전에는 반영되지 않습니다.")
+
+    def shift(self, step):
+        i = self.chosen.currentRow()
+        j = i+step
+        if i < 0 or not 0 <= j < len(self.order):
+            return
+        self.order.insert(j, self.order.pop(i))
+        self.chosen.insertItem(j, self.chosen.takeItem(i))
+        self.chosen.setCurrentRow(j)
+        self.notice.setText(f"배치 순서 {j+1} / {len(self.order)}   ·   전 구간 수량은 유지됩니다.")
 
     def add(self):
         i = self.available.currentRow()
@@ -443,7 +468,7 @@ class ArrangeSections(QDialog):
         if not self.order:
             self.notice.setText("측점을 선택하거나 전체 복원을 눌러 주세요.")
             return
-        sizes = self.cfg.column_counts if self.order == self.cfg.selection else None
+        sizes = self.cfg.column_counts if len(self.order) == len(self.view.plot.positions) else None
         self.cfg = replace(self.cfg, selection=self.order.copy(), first=0, last=None, interval=0, column_counts=sizes)
         super().accept()
 
