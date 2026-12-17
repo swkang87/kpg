@@ -1,0 +1,221 @@
+"""도로 설계 홈과 편집기에서 같은 독립 도면 창을 사용한다."""
+from pathlib import Path
+
+import ezdxf
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QShortcut
+from PySide6.QtWidgets import (QDialog, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QMenuBar,
+                               QMessageBox, QPushButton, QVBoxLayout)
+
+from .cad_canvas import CadCanvas
+from .cad_drawing import Drawing
+from .road_workspace import MENU_STYLE
+
+
+def choose_drawing(parent):
+    path, _ = QFileDialog.getOpenFileName(parent, "도면 열기", "", "DXF 도면 (*.dxf)")
+    if path:
+        try:
+            return Drawing(path)
+        except (ezdxf.DXFError, OSError, ValueError, ArithmeticError) as exc:
+            QMessageBox.warning(parent, "도면 열기", str(exc))
+
+
+def add_cad_menu(menu, parent):
+    group = menu.addMenu("캐드파일")
+    def start(open_existing):
+        model = choose_drawing(parent) if open_existing else Drawing()
+        if model is not None:
+            dialog = CadWindow(parent, model)
+            dialog.exec()
+            dialog.deleteLater()
+
+    new = group.addAction("새 도면", lambda: start(False))
+    group.addAction("도면 열기...", lambda: start(True))
+    return new
+
+
+COMMANDS = {
+    "line": ("선", "L"), "arc": ("호", "A"), "circle": ("원", "C"),
+    "pline": ("연결선", "PL"), "distance": ("거리 계산", "DI"), "select": ("도형 선택", "SEL"),
+}
+
+
+class CadWindow(QDialog):
+    def __init__(self, parent=None, model=None):
+        super().__init__(parent)
+        self.resize(1260, 790)
+        self.setWindowFlag(Qt.WindowMaximizeButtonHint)
+        self.setStyleSheet("""
+            QDialog {background:#e5edf5;}
+            QLabel {color:#102840; font-size:15px; padding:3px;}
+            QPushButton {background:#fff;color:#102840;border:1px solid #96aabd;
+                         padding:5px 10px;font-size:14px;border-radius:2px;}
+            QPushButton:hover, QPushButton:checked {background:#0965a3;color:#fff;}
+            QLineEdit {background:white;color:#102840;border:1px solid #3982b3;
+                       font-size:16px;padding:4px;}
+        """)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(3, 2, 3, 2)
+        outer.setSpacing(3)
+        self.menu = menu = QMenuBar(self)
+        menu.setStyleSheet(MENU_STYLE)
+        outer.addWidget(menu)
+        self.view = v = CadCanvas(self)
+        files = menu.addMenu("파일(&F)")
+        files.addAction("새 도면", lambda: self.switch(Drawing())).setShortcut("Ctrl+N")
+        files.addAction("도면 열기...", lambda: self.switch(choose_drawing(self))).setShortcut("Ctrl+O")
+        files.addAction("DXF 출력...   새 이름으로 저장", self.save).setShortcut("Ctrl+S")
+        files.addSeparator()
+        files.addAction("도면 닫기", self.reject).setShortcut("Ctrl+F4")
+        view = menu.addMenu("보기(&V)")
+        view.addAction("전체 보기", v.fit).setShortcut("Home")
+        draw = menu.addMenu("벡터제도")
+        edit = menu.addMenu("벡터수정")
+        edit.addAction("실행 취소", self.undo).setShortcut("Ctrl+Z")
+        edit.addAction("명령 복구", lambda: self.undo(True)).setShortcut("Ctrl+Y")
+        bar = QHBoxLayout()
+        bar.setSpacing(3)
+        outer.addLayout(bar)
+        self.tool(bar, "열기", lambda: self.switch(choose_drawing(self)))
+        self.tool(bar, "DXF 출력", self.save)
+        self.tool(bar, "전체 보기", v.fit)
+        for cmd, (label, key) in COMMANDS.items():
+            group = {"distance": view, "select": edit}.get(cmd, draw)
+            action = group.addAction(f"{label}   {key}", lambda checked=False, c=cmd: v.start(c))
+            self.tool(bar, label, action.trigger)
+        self.tool(bar, "취소", v.cancel)
+        bar.addStretch()
+        self.tool(bar, "닫기", self.reject)
+        self.notice = QLabel()
+        self.notice.setWordWrap(True)
+        self.notice.setStyleSheet("background:#fff1cf;color:#863408;")
+        outer.addWidget(self.notice)
+        outer.addWidget(v, 1)
+        self.hint = QLabel()
+        self.hint.setStyleSheet("background:white;color:#004f88;font-weight:bold;")
+        outer.addWidget(self.hint)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("명령"))
+        self.entry = QLineEdit()
+        self.entry.setPlaceholderText("명령 또는 X,Y   ·   상대좌표 @X,Y   ·   Enter 완료   ·   Esc 취소")
+        row.addWidget(self.entry, 1)
+        self.status = QLabel()
+        row.addWidget(self.status)
+        self.xy = QLabel()
+        self.xy.setMinimumWidth(246)
+        row.addWidget(self.xy)
+        outer.addLayout(row)
+        self.entry.returnPressed.connect(self.submit)
+        v.typed.connect(self.type_text)
+        escape = QShortcut("Esc", self.entry, context=Qt.WidgetShortcut)
+        escape.activated.connect(self.cancel)
+        v.message.connect(self.hint.setText)
+        v.coords.connect(self.xy.setText)
+        v.changed.connect(self.refresh)
+        self.switch(model or Drawing())
+
+    @staticmethod
+    def tool(bar, label, slot):
+        button = QPushButton(label)
+        button.setAutoDefault(False)
+        button.clicked.connect(slot)
+        bar.addWidget(button)
+        return button
+
+    def type_text(self, text):
+        if text:
+            self.entry.setFocus()
+            self.entry.insert(text)
+        else:
+            self.submit()
+
+    def submit(self):
+        v = self.view
+        cmd = self.entry.text().strip().upper()
+        self.entry.clear()
+        v.setFocus()
+        try:
+            if not v.command and not v.method and v.corner is None:
+                for name, (label, alias) in COMMANDS.items():
+                    if cmd in (alias, name.upper(), label, "DIST" if name == "distance" else name.upper()):
+                        v.start(name)
+                        return
+                if cmd in ("Z", "ZOOM"):
+                    v.fit()
+                    return
+                if cmd in ("U", "UNDO", "REDO"):
+                    self.undo(cmd == "REDO")
+                    return
+            v.submit(cmd)
+        except (ValueError, ArithmeticError) as exc:
+            self.hint.setText(str(exc))
+
+    def cancel(self):
+        self.entry.clear()
+        self.view.cancel()
+        self.view.setFocus()
+
+    def undo(self, redo=False):
+        self.cancel()
+        self.view.model.undo(redo)
+        self.refresh()
+        self.hint.setText("명령 복구" if redo else "실행 취소")
+
+    def switch(self, drawing):
+        if drawing is None or (self.view.model is not None and not self.leave()):
+            return
+        self.entry.clear()
+        self.path = drawing.source
+        self.view.load(drawing)
+        self.view.setFocus()
+        self.hint.setText("명령 대기   ·   휠 확대/축소   ·   휠 버튼 이동   ·   도형 선택 또는 작도 명령")
+        self.notice.setVisible(bool(drawing.issues) or not drawing.units)
+        self.notice.setText(("읽기 전용   ·   표시 또는 보존 미지원   " + ", ".join(drawing.issues[:6]))
+                            if drawing.issues else "단위 미지정   ·   CAD에서 열 때 단위가 달라질 수 있습니다. 실거리를 확인하세요.")
+        self.notice.setToolTip("\n".join(drawing.issues))
+        self.refresh()
+        QTimer.singleShot(0, self.view.fit)
+
+    def refresh(self):
+        v = self.view
+        d = v.model
+        name = self.path.name if self.path else "새 도면"
+        self.setWindowTitle(f"KPG 캐드  -  {name}" + (" *" if d.objects != d.saved else ""))
+        self.status.setText(f"모델  |  {d.unit}  |  도면층 {v.layer}  |  도형 {len(d.objects)}  선택 {len(v.selected)}")
+        v.update()
+
+    def save(self):
+        if self.view.model.issues:
+            self.hint.setText("읽기 전용 도면입니다. 미지원 객체를 확인하세요.")
+            return False
+        if self.view.points:
+            self.hint.setText("Enter로 작도를 완료하거나 Esc로 취소한 후 저장하세요.")
+            return False
+        path, _ = QFileDialog.getSaveFileName(self, "DXF 출력 · 새 이름으로 저장", "", "DXF 도면 (*.dxf)",
+                                              options=QFileDialog.DontConfirmOverwrite)
+        if not path:
+            return False
+        try:
+            self.path = self.view.model.save_copy(path if Path(path).suffix else path+".dxf")
+        except (ezdxf.DXFError, OSError, ValueError, ArithmeticError) as exc:
+            QMessageBox.warning(self, "DXF 출력 보류", str(exc))
+            return False
+        self.refresh()
+        self.hint.setText(f"사본 저장 완료   {self.path.name}")
+        return True
+
+    def leave(self):
+        d = self.view.model
+        if d.objects == d.saved and not self.view.points:
+            return True
+        reply = QMessageBox.question(self, "도면 전환", "현재 도면의 변경을 새 DXF로 저장하시겠습니까?",
+                                     QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel,
+                                     QMessageBox.Cancel)
+        return reply == QMessageBox.Discard or (reply == QMessageBox.Save and self.save())
+
+    def reject(self):
+        if self.view.command or self.view.corner is not None or self.view.selected or self.entry.text():
+            self.cancel()
+        elif self.leave():
+            super().reject()

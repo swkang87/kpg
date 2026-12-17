@@ -31,6 +31,8 @@ class DesignHome(QWidget):
         project.addSeparator()
         project.addAction("드론측량", window.show_survey)
         project.addAction("종료", QKeySequence("Ctrl+Q"), window.close)
+        from .cad_window import add_cad_menu
+        new_cad = add_cad_menu(menu, window)
         plan = menu.addMenu("평면(&P)")
         plan.addAction("선형계획(&P)...", self.plan_road)
         plan.addAction("현황도 위 도로 계획...", window._plan)
@@ -71,6 +73,7 @@ class DesignHome(QWidget):
         self.latest = button("마지막 판 열기(&U)", "", lambda: self.resume_at(0))
         self.sample = button("도로 예제", "", self.try_road)
         actions.addWidget(self.new)
+        actions.addWidget(button("CAD 새 도면", "", new_cad.trigger))
         actions.addStretch()
         actions.addWidget(self.sample)
         body.addLayout(actions)
