@@ -2,7 +2,8 @@
 from dataclasses import replace
 from math import cos, dist, isfinite, radians, sin
 
-OPERATIONS = {"move": "도형 이동", "copy": "도형 복사", "rotate": "도형 회전", "scale": "도형 축척적용"}
+OPERATIONS = {"erase": "도형 삭제", "move": "도형 이동", "copy": "도형 복사",
+              "rotate": "도형 회전", "scale": "도형 축척적용"}
 SNAPS = ("해제", "끝점", "중간점", "중심점", "사분점")
 
 
@@ -60,14 +61,24 @@ def transform(obj, command, base, value):
                    template=(obj.handle or obj.template) if command == "copy" else obj.template)
 
 
-def modified(model, selection, command, base, value):
+def modified(model, selection, command, base=None, value=None):
+    if model.issues:
+        raise ValueError("읽기 전용 도면입니다.")
     if not selection or command not in OPERATIONS:
         raise ValueError("수정할 도형을 선택하세요.")
+    for i in selection:
+        if not 0 <= i < len(model.objects):
+            raise ValueError("도형을 다시 선택하세요.")
+        obj = model.objects[i]
+        if obj.layer in model.locked or obj.layer in model.hidden:
+            raise ValueError("잠겼거나 숨긴 도면층의 객체가 있습니다.")
+        if obj.kind == "TEXT":
+            raise ValueError("문자는 열람만 지원합니다. 문자를 선택 해제하세요.")
+    if command == "erase":
+        return [obj for i, obj in enumerate(model.objects) if i not in selection]
     result = list(model.objects)
     for i in sorted(selection):
         obj = result[i]
-        if obj.layer in model.locked or obj.layer in model.hidden:
-            raise ValueError("잠겼거나 숨긴 도면층의 객체가 있습니다.")
         changed = transform(obj, command, base, value)
         if command == "copy":
             result.append(changed)

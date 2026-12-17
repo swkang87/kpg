@@ -81,6 +81,8 @@ class CadCanvas(QWidget):
         self.corner = None
         self.method = ""
         self.diameter = False
+        self.multi = False
+        self.copies = []
         self.selected.clear()
         self.update()
 
@@ -90,9 +92,9 @@ class CadCanvas(QWidget):
             return
         if command in OPERATIONS:
             picked = self.selected.copy()
-            self.reset(command if picked else "select")
+            self.reset(command if picked and command != "erase" else "select")
             self.selected = picked
-            if not picked:
+            if self.command == "select":
                 self.pending = command
         else:
             self.reset(command)
@@ -110,6 +112,11 @@ class CadCanvas(QWidget):
             msg = "호   " + ("시작점", "두 번째 점", "끝점")[n]
         elif name == "distance":
             msg = "거리 계산   " + ("끝점" if n else "시작점")
+        elif name == "copy":
+            if self.multi:
+                msg = "다중복사   " + (f"복사점   {len(self.copies)}개 미리보기 / Enter 완료 / Esc 취소" if n else "기준점")
+            else:
+                msg = "도형 복사   " + ("복사점" if n else "다중복사(M) / 기준점")
         elif name in OPERATIONS:
             msg = OPERATIONS[name] + "   " + (dict(copy="복사점", move="이동점", rotate="회전각(도)", scale="축척").get(name)
                                            if n else "기준점")
@@ -238,10 +245,15 @@ class CadCanvas(QWidget):
             if self.pending:
                 if not self.selected or self.corner is not None:
                     raise ValueError("선택을 완료하거나 Esc로 취소하세요.")
-                self.start(self.pending)
+                if self.pending == "erase":
+                    self.commit(modified(self.model, self.selected, "erase"))
+                else:
+                    self.start(self.pending)
                 return
             self.command, self.corner, self.method = "", None, ""
             self.prompt()
+        elif self.multi and self.copies:
+            self.commit(self.model.objects + tuple(self.copies))
         else:
             self.cancel()
 
@@ -263,7 +275,12 @@ class CadCanvas(QWidget):
         return p, False
 
     def apply_edit(self, value):
-        self.commit(modified(self.model, self.selected, self.command, self.points[0], value))
+        changed = modified(self.model, self.selected, self.command, self.points[0], value)
+        if self.multi:
+            self.copies.extend(changed[len(self.model.objects):])
+            self.prompt()
+        else:
+            self.commit(changed)
 
     def accept_point(self, p):
         if self.points and self.command in ("rotate", "scale"):
@@ -288,6 +305,9 @@ class CadCanvas(QWidget):
         cmd = text.strip().upper()
         if not cmd:
             self.finish()
+        elif self.command == "copy" and not self.points and cmd == "M":
+            self.multi = True
+            self.prompt()
         elif self.command in ("rotate", "scale") and self.points:
             self.apply_edit(float(cmd))
         elif self.command in ("line", "pline") and cmd in ("U", "C"):
@@ -351,6 +371,8 @@ class CadCanvas(QWidget):
     def keyPressEvent(self, e):
         if e.key() == Qt.Key_Escape:
             self.cancel()
+        elif e.key() == Qt.Key_Delete and self.command in ("", "select") and not self.pending:
+            self.start("erase")
         elif e.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
             self.typed.emit("")
         elif e.text() and e.text().isprintable():
@@ -384,6 +406,9 @@ class CadCanvas(QWidget):
                     for v in obj.vertices():
                         point = self.project(v)
                         p.fillRect(QRectF(point.x()-3, point.y()-3, 6, 6), color)
+            p.setPen(QPen(QColor("#ffd75c"), 1.3, Qt.DashLine))
+            for obj in self.copies:
+                p.drawPath(path_of(obj, self.project, self.zoom))
             if self.mouse is None:
                 return
             world, snapped = self.cursor_point(self.mouse)

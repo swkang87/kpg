@@ -40,7 +40,8 @@ def add_cad_menu(menu, parent, *, editor=None):
 COMMANDS = {
     "line": ("선", "L"), "arc": ("호", "A"), "circle": ("원", "C"),
     "pline": ("연결선", "PL"), "distance": ("거리 계산", "DI"), "select": ("도형 선택", "SEL"),
-    "move": (OPERATIONS["move"], "M"), "copy": (OPERATIONS["copy"], "CO"),
+    "erase": (OPERATIONS["erase"], "E"), "move": (OPERATIONS["move"], "M"),
+    "copy": (OPERATIONS["copy"], "CO"),
     "rotate": (OPERATIONS["rotate"], "RO"), "scale": (OPERATIONS["scale"], "SC"),
 }
 
