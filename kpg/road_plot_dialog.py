@@ -7,7 +7,7 @@ from PySide6.QtGui import QColor, QDesktopServices, QFont, QFontMetricsF, QPaint
 from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
                                QDoubleSpinBox, QFormLayout, QGraphicsScene, QGraphicsView,
                                QHBoxLayout, QLabel, QMenuBar, QMessageBox, QPushButton, QRadioButton,
-                               QLineEdit, QListWidget, QSpinBox, QVBoxLayout)
+                               QLineEdit, QListWidget, QSpinBox, QToolButton, QVBoxLayout, QWidget)
 from ezdxf.colors import aci2rgb
 from ezdxf.path import make_path
 
@@ -607,6 +607,29 @@ class Drawing(QDialog):
         back.clicked.connect(self.accept)
         toolbar.addWidget(back)
         layout.addLayout(toolbar)
+        self.strip = QWidget()
+        strip = QHBoxLayout(self.strip)
+        strip.setContentsMargins(0, 0, 0, 0)
+        self.strip.setStyleSheet("""
+            QToolButton {background:white; color:#12334e; padding:5px 8px;
+                         border:1px solid #94a7b8; border-radius:3px; font-size:14px;}
+            QToolButton:hover {background:#145b91;color:white;}
+            QToolButton:disabled {background:#e8edf2;color:#636c77;}
+        """)
+        self.tools = {}
+        for action, label in ((self.basic,"세로줄 수  F7"), (self.add_section,"한 단면 추가  F5"),
+                              (self.remove_section,"한 단면 삭제  F6"), (self.undo_layout,"실행 취소"),
+                              (self.redo_layout,"다시 실행"), (self.previous_sheet,"이전 장"),
+                              (self.next_sheet,"다음 장")):
+            button = QToolButton()
+            button.setDefaultAction(action)
+            action.setIconText(label)
+            strip.addWidget(button)
+            self.tools[action] = button
+        self.guide = QLabel()
+        self.guide.setStyleSheet("color:#124f75; font-weight:600;")
+        strip.addWidget(self.guide, 1)
+        layout.addWidget(self.strip)
         layout.addWidget(self.canvas, 1)
         self.info = QLabel()
         self.info.setWordWrap(True)
@@ -619,12 +642,34 @@ class Drawing(QDialog):
     def pick_cell(self, i):
         self.canvas.selected = i if i >= 0 else None
         self.canvas.viewport().update()
+        self.update_tools()
         if i < 0:
             self.info.setText("선택 해제   ·   배치할 세로줄의 단면을 클릭하세요.")
             return
         self.stations.setCurrentIndex(i)
         self.index = self.stations.currentData()
         self.sheet_status(self.plot.positions[i]["page"])
+
+    def update_tools(self):
+        i = self.canvas.selected
+        self.guide.setText("단면 또는 표를 클릭해 줄 선택")
+        for action in (self.add_section, self.remove_section):
+            action.setEnabled(i is not None)
+            action.setToolTip("먼저 단면을 선택하세요.")
+        if i is None:
+            return
+        p = self.plot.positions[i]
+        j = (p["page"]-1)*self.plot.columns+p["column"]-1
+        sizes = self.plot.sizes
+        if j+1 == len(sizes) or p["column"] == self.plot.columns:
+            self.guide.setText("현재 장의 마지막 줄   ·   Esc 선택 해제")
+            self.add_section.setToolTip("다음 줄이 없습니다.")
+            self.remove_section.setToolTip("다음 줄이 없습니다.")
+            return
+        end = sum(sizes[:j+1])
+        self.add_section.setToolTip(f"{self.stations.itemText(end)} → 현재 줄 맨 위")
+        self.remove_section.setToolTip(f"{self.stations.itemText(end-1)} → 다음 줄 맨 아래")
+        self.guide.setText(f"{p['column']}줄 {sizes[j]}단면   →   다음 줄 {sizes[j+1]}단면   ·   Esc 선택 해제")
 
     def reject(self):
         if self.canvas.selected is not None:
@@ -712,6 +757,7 @@ class Drawing(QDialog):
 
     def show_sheet(self, page):
         self.canvas.selected = None
+        self.update_tools()
         self.canvas.paper = QRectF(840*(page-1), -560, 800, 560)
         self.canvas.viewport().update()
         self.canvas.fitInView(QRectF(840*(page-1)-8, -570, 816, 580), Qt.KeepAspectRatio)
@@ -814,6 +860,8 @@ class Drawing(QDialog):
         self.plot = plot
         self.prior_layout = None
         self.canvas.show_plot(plot)
+        self.strip.setVisible(self.kind == "횡단면도")
+        self.update_tools()
         self.stations.clear()
         for i in cfg.selection or range(len(self.source.rows)):
             row = self.source.rows[i]
@@ -846,6 +894,7 @@ class Drawing(QDialog):
                    and r.get("face", row["face"]) == row["face"])
         if self.kind == "횡단면도":
             self.canvas.selected = None
+            self.update_tools()
             self.canvas.paper = QRectF(840*(pos["page"]-1), -560, 800, 560)
             self.sheet_status(pos["page"])
             rect = QRectF(pos["center_x"]-81, -pos["ground_y"]-28, 162, 134)
