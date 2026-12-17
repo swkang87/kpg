@@ -110,6 +110,11 @@ class Plot:
                 self.doc.linetypes.add("CONTIN", pattern=[0.], description="연속선")
                 for layer in ("표주요선", "표내용문자", "표제목문자", "횡단계획선", "지반선"):
                     self.doc.layers.get(layer).dxf.linetype = "CONTIN"
+        if kind == "종단면도" and layout >= 10:
+            self.doc.linetypes.add("CONTIN", pattern=[0.], description="연속선")
+            for layer in ("표주요선", "표내용문자", "표제목문자", "종단계획선", "종단지반선", "수직그리드"):
+                self.doc.layers.get(layer).dxf.linetype = "CONTIN"
+            self.doc.layers.add("기타일반선(가늠)", color=1, linetype="CONTIN")
         self.positions = []
         self.pick_widths = []
         self.numbers = []
@@ -138,6 +143,13 @@ class Plot:
         x = page*840.
         self.path("도각선", [(x, 0), (x+800, 0), (x+800, 560), (x, 560), (x, 0)])
         y = 550 if self.kind == "횡단면도" else 515
+        if self.kind == "종단면도" and self.layout >= 10:
+            self.text("표제목문자", (x+400, 510), self.kind, 12, align=TextEntityAlignment.CENTER)
+            for dx, dy, label in ((700, 515, "SCALE"), (731, 523, f"H=1:{cfg.horizontal}"),
+                                  (731, 508, f"V=1:{cfg.vertical}")):
+                self.text("표제목문자", (x+dx, dy), label, 4, align=TextEntityAlignment.LEFT)
+            self.text("표제목문자", (x+90, y), warning or "검토용", 3, width=165)
+            return
         if self.kind == "횡단면도" and self.layout >= 4:
             def title(dx, dy, value, height, width):
                 self.text("표제목문자", (x+dx, dy), value, height, width=width, align=TextEntityAlignment.LEFT)
@@ -403,7 +415,8 @@ def _cross(p, rows, cfg, warning):
         p.layout_checks.append(check_section(p.positions[-1], p.space[start:], bounds, table))
 
 
-def _profile(p, rows, project, cfg, warning):
+def _profile(p, rows, project, cfg, warning, interval):
+    rp = p.layout >= 10
     profile = build_profile(project["profile"])
     breaks = _vertical(project["profile"])[0]
     sx, sy = 1000/cfg.horizontal, 1000/cfg.vertical
@@ -440,8 +453,21 @@ def _profile(p, rows, project, cfg, warning):
         xs = [xy(s, z)[0] for s, z in ground]
         p.path("종단지반선", [xy(s, z) for s, z in ground])
         p.path("종단계획선", [xy(s, z) for s, z in design])
-        step = max(1, ceil(10/sy))
-        for delta in range(0, ceil(max(zs)-pole)+step, step):
+        step = max(1, ceil((100 if rp else 10)/sy))
+        if rp:
+            p.line("기타일반선(가늠)", (x0, 145), (xs[-1], 145))
+            ticks = [pole]
+            tick = (floor(pole/step)+1)*step
+            extent = min(340, max(200, (max(zs)-pole)*sy))
+            while (tick-pole)*sy <= extent:
+                ticks.append(tick)
+                tick += step
+            for z in ticks:
+                y = 145+(z-pole)*sy
+                p.text("표내용문자", (x0-7, y+1.5), f"{z:.2f}", 2.5, align=TextEntityAlignment.RIGHT)
+                p.line("보조그리드선", (x0-6, y), (xs[-1] if cfg.grid else x0, y))
+            p.line("보조그리드선", (x0-6, 145), (x0-6, 145+extent))
+        for delta in range(0, ceil(max(zs)-pole)+step, step) if not rp else ():
             y = 145+delta*sy
             if y > 495:
                 break
@@ -449,27 +475,69 @@ def _profile(p, rows, project, cfg, warning):
             p.line("표주요선", (x0-6, y), (x0, y))
             if cfg.grid:
                 p.line("보조그리드선", (x0, y), (xs[-1], y))
-        p.line("표주요선", (x0-6, 145), (x0-6, 485))
+        if not rp:
+            p.line("표주요선", (x0-6, 145), (x0-6, 485))
+        left, divider, right = (x0-65, x0-15, xs[-1]+10) if rp else (x0-60, x0-20, xs[-1]+7)
         columns = ("평면선형", "측점", "누가거리", "지반고", "계획고", "절토고", "성토고", "종단선형")
         for i, label in enumerate(columns):
             p.text("표제목문자", (x0-40, 22.5+15*i), label, 4)
         for n in range(9):
             y = 15+15*n
-            p.line("표주요선", (x0-60, y), (xs[-1]+7, y))
-        for x in (x0-60, x0-20, xs[-1]+7):
+            p.line("표주요선", (left, y), (right, y))
+        for x in (left, divider, right):
             p.line("표주요선", (x, 15), (x, 135))
+        if rp:
+            # 종곡선 안의 현 기울기를 일정 구배로 표시하지 않는다.
+            nodes = project["profile"]
+            for a, b in zip(nodes, nodes[1:]):
+                if a.get("curve_length_m") or b.get("curve_length_m"):
+                    continue
+                lo, hi = max(start, a["station_m"]), min(ground[-1][0], b["station_m"])
+                length = hi-lo
+                if length <= 0:
+                    continue
+                delta = profile.at(hi)-profile.at(lo)
+                center = x0+((lo+hi)/2-start)*sx+.3
+                width = length*sx-3.4
+                if width < 4:
+                    p.issues.append("종단 구배 문자 간격 부족 · 수평 축척 분모를 줄이세요.")
+                    continue
+                for y, text in ((130.85, f"S={100*delta/length:.4f}%"),
+                                (120.85, f"H={abs(delta):.2f} L={length:.2f}")):
+                    p.text("표내용문자", (center, y), text, 2.5, width=width,
+                           align=TextEntityAlignment.CENTER, factor=.6)
+        indices = [j for j, r in enumerate(group)
+                   if not rp or not cfg.interval or abs(r["station_m"]-round(r["station_m"]/cfg.interval)*cfg.interval) < 1e-6]
+        if not indices:
+            raise ValueError("해당 구간에 텍스트 간격의 배수인 측점이 없습니다. 간격을 줄이거나 0을 지정하세요.")
+        spacing = {}
+        for i, j in enumerate(indices):
+            spacing[j] = min((abs(xs[j]-xs[indices[k]]) for k in (i-1, i+1)
+                              if 0 <= k < len(indices)), default=15)
         for j, (r, x) in enumerate(zip(group, xs)):
             gh, fh = r["ground_z_m"], r["design_z_m"]
             s = r["station_m"]
-            size = min(2.6, .72*min(abs(x-xs[k]) for k in (j-1, j+1) if 0 <= k < len(xs)))
+            p.positions.append(dict(page=page+1, station=s, x=x, pole=pole, y=xy(s, fh)[1]))
+            p.line("수직그리드", (x, 145), xy(s, max(gh, fh)))
+            if j not in spacing:
+                continue
+            size = min(2.5 if rp else 2.6, .72*spacing[j])
             if size < .8:
                 raise ValueError("종단 수치표의 측점이 너무 가깝습니다. 수평 축척 분모를 줄이세요.")
-            p.line("수직그리드", (x, 145), xy(s, max(gh, fh)))
-            for i, label in enumerate((caption(r), f"{s:.2f}", f"{gh:.2f}", f"{fh:.2f}",
+            station = caption(r)
+            if rp and interval and abs(s-round(s/interval)*interval) < 1e-6:
+                station = f"No   {round(s/interval)}"
+            for i, label in enumerate((station, f"{s:.2f}", f"{gh:.2f}", f"{fh:.2f}",
                                        f"{gh-fh:.2f}" if gh>fh else "", f"{fh-gh:.2f}" if fh>gh else "",
                                        f"{fh:.3f}")):
-                p.text("표내용문자", (x, 37.5+i*15), label, size, 90, 13)
-            p.positions.append(dict(page=page+1, station=s, x=x, pole=pole, y=xy(s, fh)[1]))
+                if not rp:
+                    p.text("표내용문자", (x, 37.5+i*15), label, size, 90, 13)
+                elif i == 6:
+                    p.text("표내용문자", (x+size/2, 127.5), label, size, 90, 13,
+                           align=TextEntityAlignment.CENTER, factor=.6)
+                else:
+                    p.text("표내용문자", (x+size*.52, 44+i*15), label, size, 90, 13,
+                           align=TextEntityAlignment.RIGHT)
         first, page = last, page+1
 
 
@@ -554,6 +622,7 @@ class Source:
         if sha256(self.path) != digest:
             raise ValueError("저장한 설계 입력이 달라졌습니다.")
         doc, self.project, record, self.revision, self.line = road_input(self.path)
+        self.station_interval = self.project["alignment"].get("station_interval_m", getattr(doc, "interval", None))
         if revision != self.revision:
             raise ValueError("작도할 설계 판번호가 다릅니다.")
         self.tracked = {**doc.tracked, self.path: digest}
@@ -573,7 +642,7 @@ class Source:
                 self.item_issue = f"공종 미산정 · {exc}"
             _verify_inputs(self.tracked)
 
-    def draw(self, kind, cfg, *, layout=9):
+    def draw(self, kind, cfg, *, layout=10):
         if cfg.column_counts is not None and (kind != "횡단면도" or layout < 5):
             raise ValueError("이 형식에는 세로줄 배치를 적용할 수 없습니다.")
         if kind not in KINDS or cfg.form not in FORMS:
@@ -606,7 +675,7 @@ class Source:
                 rows = [r for r in rows if on_chain(r) or r["station_m"] == rows[-1]["station_m"]]
             _cross(p, rows, cfg, self.warning)
         elif kind == "종단면도":
-            _profile(p, rows, self.project, cfg, self.warning)
+            _profile(p, rows, self.project, cfg, self.warning, self.station_interval)
         else:
             _plan(p, rows, self.project, self.line, cfg, self.warning)
         zoom.extents(p.space, factor=1.05)

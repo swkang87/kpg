@@ -29,7 +29,8 @@ QDialog QComboBox QAbstractItemView {background:white; color:#12293c;
 QDialog QSpinBox:focus, QDialog QDoubleSpinBox:focus, QDialog QComboBox:focus {
     background:#fff2b7; border:1px solid #0955a5;}
 QDialog QPushButton:default, QDialog QPushButton:hover {background:#095589; color:white;}
-QDialog QPushButton:disabled, QDialog QSpinBox:disabled {background:#e3ebf1; color:#657682;}
+QDialog QPushButton:disabled, QDialog QSpinBox:disabled,
+QDialog QDoubleSpinBox:disabled {background:#e3ebf1; color:#657682;}
 QDialog QLabel#alert {color:#a33216;}
 """
 
@@ -122,13 +123,21 @@ class Basic(QDialog):
                                     "설계 좌표와 계산 경계는 유지합니다.")
                 form.addRow("RP 표시 간격", self.gap)
             else:
-                self.auto = QCheckBox("폴 최하단 높이 자동")
-                self.auto.setChecked(cfg.pole is None)
-                form.addRow("", self.auto)
-                pole = number("pole", "폴 최하단 높이 (m)", 100000, 3, -100000)
+                number("interval", "텍스트 간격(&I) (m)", 1000000, 4)
+                choices = QHBoxLayout()
+                group = QButtonGroup(self)
+                for text, auto in (("예(&Y)", False), ("아니오(&N)", True)):
+                    option = QRadioButton(text)
+                    group.addButton(option)
+                    choices.addWidget(option)
+                    option.setChecked((cfg.pole is None) == auto)
+                    if auto:
+                        self.auto = option
+                form.addRow("폴 최하단 높이맞춤", choices)
+                pole = number("pole", "폴 최하단 높이(&L)", 100000, 3, -100000)
                 pole.setDisabled(self.auto.isChecked())
                 self.auto.toggled.connect(pole.setDisabled)
-                flag("grid", "방안선 표시", "예", "아니오")
+                flag("grid", "방안선 표시", "예(&O)", "아니오(&X)")
         else:
             if kind == "계획평면도":
                 number("chain", "체인표시간격 (m)", 100000, 4)
@@ -218,7 +227,7 @@ class Canvas(QGraphicsView):
                 item.setPos(anchor.x, -anchor.y)
                 if d.valign == 0:
                     metrics = QFontMetricsF(item.font())
-                    x = metrics.horizontalAdvance(d.text) if d.halign == 2 else 0
+                    x = metrics.horizontalAdvance(d.text)*{1: .5, 2: 1}.get(d.halign, 0)
                     y = metrics.ascent()
                     # 일부 Qt 글꼴 백엔드는 대문자 높이를 제공하지 않는다.
                     if metrics.capHeight() > 0:
@@ -361,7 +370,7 @@ class ColumnDialog(SheetDialog):
 
 class StartStation(SheetDialog):
     def __init__(self, view):
-        super().__init__(view)
+        super().__init__(view, view.kind)
         self.resize(440, 156)
         self.view = view
         self.station = QComboBox()
@@ -394,6 +403,14 @@ class StartStation(SheetDialog):
                                 else "저장판에 있는 측점을 지정하세요.")
             return
         index = matches[0]
+        if self.view.kind == "종단면도":
+            last = self.view.cfg.last
+            if rows[last if last is not None else -1]["station_m"] <= rows[index]["station_m"]:
+                self.notice.setText("종단면도는 끝측점 앞에서 시작하세요.")
+                return
+            self.cfg = replace(self.view.cfg, first=index)
+            super().accept()
+            return
         single = len(rows)-index <= 2
         self.cfg = replace(self.view.cfg, first=index, last=None, interval=0, selection=None, column_counts=None,
                            columns=len(rows)-index if single else 0, per_column=1 if single else 0)
@@ -955,7 +972,8 @@ class Drawing(QDialog):
         keys = {(r["station"], r.get("face")) for r in plot.positions}
         if index is not None:
             row = self.source.rows[index]
-            if (row["station_m"], row["face"]) not in keys:
+            face = None if self.kind == "종단면도" else row["face"]
+            if (row["station_m"], face) not in keys:
                 raise ValueError("저장된 측점이 배치에 없습니다.")
             self.index = index
         if not hasattr(self, "plot") or self.kind != self.plot.kind:
@@ -967,9 +985,11 @@ class Drawing(QDialog):
             self.future.clear()
         self.update_history()
         self.basic.setText("세로줄 수 변경(&V)..." if self.kind == "횡단면도" else "기본자료...")
+        self.move_station.setText("시작측점 변경(&S)..." if self.kind == "종단면도" else "측점 이동(&M)...")
+        self.move_station.setVisible(self.kind in KINDS[:2])
         self.preflight.setEnabled(self.kind == "횡단면도")
         for action in (self.store_slot, self.load_slot, self.number_mode, self.number_offset, self.number_rule,
-                       self.find_sheet, self.move_station, self.custom, self.next_sheet, self.previous_sheet,
+                       self.find_sheet, self.custom, self.next_sheet, self.previous_sheet,
                        self.add_section, self.remove_section, self.undo_layout, self.redo_layout):
             action.setVisible(self.kind == "횡단면도")
         self.setWindowTitle(self.kind+"   |   "+self.source.project["name"]+"   /   "+self.source.revision)
@@ -1009,6 +1029,10 @@ class Drawing(QDialog):
                 scale += "    임의 배치"
             if any("left_gap_mm" in p for p in plot.positions):
                 scale += "    좌측 표시 간격 0.5 mm"
+        elif self.kind == "종단면도":
+            start, end = self.stations.itemText(0), self.stations.itemText(self.stations.count()-1)
+            self.setWindowTitle(f"종단면도  [구간(STA.) {start} - {end}]   |   {self.source.project['name']}")
+            scale += f'   첫 장 Pole 최저점 {plot.positions[0]["pole"]:.2f} m   ·   시작측점 변경 F4'
         self.info.setText(f"{scale}     {len(plot.positions)}측점    "+(plot.issues[0] if plot.issues else self.source.warning))
 
     def showEvent(self, event):
