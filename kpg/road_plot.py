@@ -1,5 +1,6 @@
 """저장한 설계와 공종판에서 같은 좌표·같은 채택값으로 CAD 도면을 만든다."""
 from dataclasses import asdict, dataclass, replace
+from itertools import pairwise
 from math import atan2, ceil, degrees, dist, floor, isfinite
 from pathlib import Path
 
@@ -399,15 +400,33 @@ def _cross(p, rows, cfg, warning):
                         bottom = gy-30 if fixed and down == 30 else top
                         p.line("횡단계획선", (cx+x*sx, gy+up), (cx+x*sx, bottom))
             last = -1e99
+            leaders = []
             for x, z in ground(r):
                 px, py = xy(x, z)
                 if abs(x) > 1e-8 and px-last >= 3:
                     if p.layout >= 4:
-                        p.text("인출문자", (px, py+1), f"{abs(x):.2f}/{z:.2f}", 2, degrees(.3),
-                               align=TextEntityAlignment.LEFT, factor=2/3)
+                        leaders.append((px, py+1, f"{abs(x):.2f}/{z:.2f}"))
                     else:
                         p.text("인출문자", (px+8.5, py+4), f"{abs(x):.2f}/{z:.2f}", 2, 17.19, 13)
                     last = px
+            if p.layout >= 12 and leaders and all(z == base for _, z in ground(r)):
+                # 평탄 지반의 촘촘한 측점은 횡거리를 고정하고 두 줄로 나눈다.
+                # 경사 지반과 두 줄로도 겹치는 곳은 기존 출력 전 점검에 남긴다.
+                lift = 6
+                lower = upper = float("inf")
+                for j in reversed(range(len(leaders))):
+                    x, y, text = leaders[j]
+                    end = x + len(text)*2*(2/3)*.7 + .5
+                    # 인접 지반점 간격보다 더 멀리 옮기면 어느 점인지 혼동할 수 있다.
+                    clear = not j or x-leaders[j-1][0] >= lift
+                    if clear and end > lower and end <= upper and min(lower, upper)-x >= lift:
+                        leaders[j] = x, y+lift, text
+                        upper = x
+                    else:
+                        lower = x
+            for px, py, text in leaders:
+                p.text("인출문자", (px, py), text, 2, degrees(.3),
+                       align=TextEntityAlignment.LEFT, factor=2/3)
         if table and use_rp_table:
             draw_table(p, r, table_x, top, caption(r))
         elif table:
@@ -544,6 +563,26 @@ def _profile(p, rows, project, cfg, warning, interval):
         first, page = last, page+1
 
 
+def station_text_width(d):
+    return sum(1.35 if ord(c) > 127 else .8 for c in d.text)*d.height
+
+
+def _fit_station_labels(p):
+    """출력 순서상 이웃한 수평 측점 문자의 정렬점과 높이를 고정한다."""
+    for first, second in pairwise(p.space.query('TEXT[layer=="측점문자"]')):
+        a, b = first.get_placement()[1], second.get_placement()[1]
+        height = max(first.dxf.height, second.dxf.height)
+        if abs(a.y-b.y) >= 1.25*height:
+            continue
+        # 맑은 고딕 숫자·기호의 예상 폭과 글자 사이 여백. 너무 가까우면 압축을 멈춘다.
+        half = (station_text_width(first.dxf)+station_text_width(second.dxf))/2
+        factor = (abs(a.x-b.x)-.4*height)/half
+        if factor < .55:
+            p.issues.append(f"{first.dxf.text}~{second.dxf.text} 측점 문자 간격 부족 · 측점 표시간격을 늘리세요.")
+        for label in (first, second):
+            label.dxf.width = min(label.dxf.width, max(.55, factor))
+
+
 def _plan(p, rows, project, line, cfg, warning):
     rp = p.layout >= 11
     if (type(cfg.grid_labels) is not int or not 1 <= cfg.grid_labels <= 1000
@@ -647,6 +686,8 @@ def _plan(p, rows, project, line, cfg, warning):
                        - round((row["station_m"]-rows[0]["station_m"])/cfg.chain)) < 1e-7):
             p.line("주보조측점심볼", (x-row["right_e"], y-row["right_n"]), (x+row["right_e"], y+row["right_n"]))
             p.text("측점문자", (x-4, y+1.5), caption(row), 1.5, width=8)
+    if p.layout >= 12:
+        _fit_station_labels(p)
     if warning:
         top = ys[-1]+20 if step else max(v[1] for v in pts)+20
         p.text("표제목문자", (pts[0][0], top), warning, 1.5, width=40)
@@ -694,7 +735,7 @@ class Source:
                 self.item_issue = f"공종 미산정 · {exc}"
             _verify_inputs(self.tracked)
 
-    def draw(self, kind, cfg, *, layout=11):
+    def draw(self, kind, cfg, *, layout=12):
         if cfg.column_counts is not None and (kind != "횡단면도" or layout < 5):
             raise ValueError("이 형식에는 세로줄 배치를 적용할 수 없습니다.")
         if kind not in KINDS or cfg.form not in FORMS:

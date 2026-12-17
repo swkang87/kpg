@@ -3,7 +3,7 @@ from collections import Counter
 import csv
 from dataclasses import asdict, dataclass
 import json
-from math import dist, fsum, isclose, isfinite
+from math import dist, fsum, isclose, isfinite, radians
 from pathlib import Path
 
 import ezdxf
@@ -122,15 +122,58 @@ def _length(doc):
     return f"{longest:.6f}".rstrip("0").rstrip(".") if longest else "없음"
 
 
+def _plan_lines(doc):
+    """모형 공간의 분할점이 같은 선분을 비교한다. 레이어별 용도와 중복을 구분한다."""
+    edges = {}
+    axis = []
+    for entity in doc.modelspace().query("LINE ARC LWPOLYLINE"):
+        layer = entity.dxf.layer.casefold()
+        pieces = entity.virtual_entities() if entity.dxftype() == "LWPOLYLINE" else (entity,)
+        for e in pieces:
+            if e.dxftype() == "LINE":
+                a, b = e.dxf.start, e.dxf.end
+                length, mid = dist(a, b), None
+            else:
+                start = e.dxf.start_angle
+                angle = (e.dxf.end_angle-start) % 360
+                if not angle:
+                    raise ValueError("평면도 원호의 시작·끝 각도를 확인하세요.")
+                a, b = e.start_point, e.end_point
+                length = radians(angle)*e.dxf.radius
+                # 같은 양 끝을 잇는 다른 쪽 원호와 직선을 구별한다.
+                mid = _numbers(next(e.vertices([start+angle/2])))
+            if not isfinite(length):
+                raise ValueError("평면도 선분 길이를 확인하세요.")
+            if not length:
+                continue
+            if layer == "선형중심선":
+                axis.append(length)
+            key = (*sorted((_numbers(a), _numbers(b))), mid)
+            edges.setdefault(key, Counter())[layer] += 1
+    same = sum(counts.total()-len(counts) for counts in edges.values())
+    shared = sum(len(counts) > 1 for counts in edges.values())
+    length = f"{fsum(axis):.6f}" if axis else "미확인"
+    return length, same, shared
+
+
 def compare_pair(original, reopened):
     """삽입 단위와 좌표·속성 차이를 따로 보고한다. 길이를 환산하지 않는다."""
     a, b = _read(Path(original)), _read(Path(reopened))
-    x, y = _objects(a), _objects(b)
     status = "유지" if a.units == b.units and a.units in (4, 6) else "확인 필요"
-    return (f"삽입 단위 {unit(a.units)} → {unit(b.units)} ({status})    ·    "
-            f"최장 직선 구간 {_length(a)} → {_length(b)} (도면 수치)\n"
-            f"원객체 {x.total()}개 중 불일치 {(x-y).total()}개    ·    추가 또는 변경 {(y-x).total()}개"
-            "    ·    자동 환산 안 함")
+    lines = [f"삽입 단위 {unit(a.units)} → {unit(b.units)} ({status})    ·    "
+             f"최장 직선 구간 {_length(a)} → {_length(b)} (도면 수치)    ·    자동 환산 안 함"]
+    if any(e.dxf.layer == "선형중심선" for doc in (a, b) for e in doc.modelspace()):
+        x, y = _plan_lines(a), _plan_lines(b)
+        lines.append(f"선형중심선 길이 합 {x[0]} → {y[0]}    ·    같은 도면층 중복 {x[1]} → {y[1]}    ·    "
+                     f"다른 도면층 공통 {x[2]} → {y[2]} (직선·원호·경량 폴리선의 동일 구간)")
+    try:
+        before, after = _objects(a), _objects(b)
+    except ValueError as exc:
+        lines.append(f"전체 객체 대조 보류 · {exc} 블록 내부는 제외합니다.")
+    else:
+        lines.append(f"원객체 {before.total()}개 중 불일치 {(before-after).total()}개    ·    "
+                     f"추가 또는 변경 {(after-before).total()}개")
+    return "\n".join(lines)
 
 
 def _unique(pairs):
@@ -247,7 +290,7 @@ def check(folder, source):
             raise ValueError(f"{kind}의 단위·객체·도면층·출력 설정을 확인하세요.")
         if same:
             layout = info.get("layout", 1)
-            if layout not in range(1, 12):
+            if layout not in range(1, 13):
                 raise ValueError("지원하지 않는 도면 서식입니다.")
             plot = source.draw(kind, cfg, layout=layout)
             rows = inspect_plot(source, plot, cfg)

@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog, QDia
 from ezdxf.colors import aci2rgb
 from ezdxf.path import make_path
 
-from .road_plot import KINDS, FORMS, NUMBER_MODES, Source, caption, defaults
+from .road_plot import KINDS, FORMS, NUMBER_MODES, Source, caption, defaults, station_text_width
 from .road_arrangement import Arrangements
 from .road_link import outside
 from .road_publication_dialog import CheckTable, OutputForm, OutputName
@@ -242,7 +242,11 @@ class Canvas(QGraphicsView):
                         scale = d.height / metrics.capHeight()
                 else:
                     x, y = rect.center().x(), rect.center().y()
-                item.setTransform(QTransform().rotate(-d.rotation).scale(scale*d.width, scale)
+                sx = scale
+                if d.layer == "측점문자" and plot.layout >= 12 and rect.width() > 0:
+                    # 대체 글꼴도 평면도에서 확보한 측점 문자 폭 안에 그린다.
+                    sx = min(sx, station_text_width(d)/rect.width())
+                item.setTransform(QTransform().rotate(-d.rotation).scale(sx*d.width, scale)
                                   .translate(-x, -y))
                 continue
             vertices = iter(make_path(entity).flattening(.025))
