@@ -1,6 +1,8 @@
 # KPG 공동 검토
 
-[현재 안건 KPG140-v1.0](CURRENT.md) · [140차 전 과정 재시험과 직원 첫 사용](KPG140-v1.0/README.md) · [공유 이슈 #37](https://github.com/swkang87/kpg/issues/37) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG140-v1.0)
+[현재 안건 KPG141-v1.0](CURRENT.md) · [141차 지반고 갱신과 횡단 편집·출력의 차이 해소](KPG141-v1.0/README.md) · [공유 이슈 #38](https://github.com/swkang87/kpg/issues/38) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG141-v1.0)
+
+이전 안건 · [140차 전 과정 재시험과 직원 첫 사용](KPG140-v1.0/README.md) · [공유 이슈 #37](https://github.com/swkang87/kpg/issues/37) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG140-v1.0)
 
 이전 안건 · [139차 RP식 평면·종단·횡단 작도](KPG139-v1.0/README.md) · [공유 이슈 #36](https://github.com/swkang87/kpg/issues/36) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG139-v1.0)
 
