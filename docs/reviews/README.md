@@ -1,6 +1,8 @@
 # KPG 공동 검토
 
-[현재 안건 KPG153-v1.0](CURRENT.md) · [153차 측점 이동과 횡단면도 배치 좌표 대조](KPG153-v1.0/README.md) · [공유 이슈 #50](https://github.com/swkang87/kpg/issues/50) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG153-v1.0)
+[현재 안건 KPG154-v1.0](CURRENT.md) · [154차 임의 횡단면 배치와 지정 측점 발행](KPG154-v1.0/README.md) · [공유 이슈 #51](https://github.com/swkang87/kpg/issues/51) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG154-v1.0)
+
+이전 안건 · [153차 측점 이동과 횡단면도 배치 좌표 대조](KPG153-v1.0/README.md) · [공유 이슈 #50](https://github.com/swkang87/kpg/issues/50) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG153-v1.0)
 
 이전 안건 · [152차 횡단 지반선·계획선 끝 대조와 도면번호로 측점 찾기](KPG152-v1.0/README.md) · [공유 이슈 #49](https://github.com/swkang87/kpg/issues/49) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG152-v1.0)
 
