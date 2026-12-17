@@ -8,6 +8,8 @@ from PySide6.QtWidgets import (QDialog, QFileDialog, QHBoxLayout, QLabel, QLineE
                                QMessageBox, QPushButton, QVBoxLayout)
 
 from .cad_canvas import CadCanvas
+from .cad_edit import OPERATIONS, SNAPS
+from PySide6.QtWidgets import QComboBox, QInputDialog
 from .cad_drawing import Drawing
 from .road_workspace import MENU_STYLE
 
@@ -38,6 +40,8 @@ def add_cad_menu(menu, parent):
 COMMANDS = {
     "line": ("선", "L"), "arc": ("호", "A"), "circle": ("원", "C"),
     "pline": ("연결선", "PL"), "distance": ("거리 계산", "DI"), "select": ("도형 선택", "SEL"),
+    "move": (OPERATIONS["move"], "M"), "copy": (OPERATIONS["copy"], "CO"),
+    "rotate": (OPERATIONS["rotate"], "RO"), "scale": (OPERATIONS["scale"], "SC"),
 }
 
 
@@ -54,6 +58,9 @@ class CadWindow(QDialog):
             QPushButton:hover, QPushButton:checked {background:#0965a3;color:#fff;}
             QLineEdit {background:white;color:#102840;border:1px solid #3982b3;
                        font-size:16px;padding:4px;}
+            QComboBox, QComboBox QAbstractItemView {color:#102840;background:white;
+                        font-size:14px;selection-background-color:#146395;selection-color:white;}
+            QComboBox {padding:4px;border:1px solid #96aabd;}
         """)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(3, 2, 3, 2)
@@ -81,12 +88,38 @@ class CadWindow(QDialog):
         self.tool(bar, "DXF 출력", self.save)
         self.tool(bar, "전체 보기", v.fit)
         for cmd, (label, key) in COMMANDS.items():
-            group = {"distance": view, "select": edit}.get(cmd, draw)
+            group = edit if cmd in OPERATIONS or cmd == "select" else view if cmd == "distance" else draw
             action = group.addAction(f"{label}   {key}", lambda checked=False, c=cmd: v.start(c))
-            self.tool(bar, label, action.trigger)
+            self.tool(bar, label.removeprefix("도형 ") if cmd in OPERATIONS else label, action.trigger)
         self.tool(bar, "취소", v.cancel)
         bar.addStretch()
         self.tool(bar, "닫기", self.reject)
+        aux = menu.addMenu("벡터제도보조")
+        aux.addAction("도면층 설정...", self.new_layer)
+        osnap = aux.addMenu("도형특징점 선택")
+        options = QHBoxLayout()
+        outer.addLayout(options)
+        options.addWidget(QLabel("도면층"))
+        self.layers = QComboBox()
+        self.layers.setMinimumWidth(150)
+        self.layers.setMaximumWidth(220)
+        self.layers.currentTextChanged.connect(self.set_layer)
+        options.addWidget(self.layers)
+        self.tool(options, "새 도면층", self.new_layer)
+        options.addSpacing(12)
+        options.addWidget(QLabel("도형특징점"))
+        self.snaps = QComboBox()
+        self.snaps.addItems(SNAPS)
+        self.snaps.currentTextChanged.connect(self.set_snap)
+        options.addWidget(self.snaps)
+        for mode in SNAPS:
+            osnap.addAction(mode, lambda checked=False, m=mode: self.snaps.setCurrentText(m))
+        self.ortho = self.tool(options, "직각 이동  F8", self.set_ortho)
+        self.ortho.setCheckable(True)
+        aux.addAction("커서 직각이동", self.ortho.click).setShortcut("F8")
+        options.addStretch()
+        self.tool(options, "실행 취소", self.undo)
+        self.tool(options, "명령 복구", lambda: self.undo(True))
         self.notice = QLabel()
         self.notice.setWordWrap(True)
         self.notice.setStyleSheet("background:#fff1cf;color:#863408;")
@@ -122,6 +155,52 @@ class CadWindow(QDialog):
         button.clicked.connect(slot)
         bar.addWidget(button)
         return button
+
+    def set_snap(self, mode):
+        self.view.snap = mode
+        self.view.setFocus()
+        self.view.update()
+
+    def set_ortho(self, checked):
+        self.view.ortho = checked
+        self.view.setFocus()
+        self.view.update()
+
+    def set_layer(self, name):
+        self.view.layer = name
+        self.view.setFocus()
+        self.refresh()
+
+    def list_layers(self):
+        model = self.view.model
+        self.layers.blockSignals(True)
+        self.layers.clear()
+        for name in model.layers:
+            self.layers.addItem(name)
+            if name in model.locked:
+                item = self.layers.model().item(self.layers.count()-1)
+                item.setEnabled(False)
+                item.setToolTip("숨김" if name in model.hidden else "잠금")
+        if self.view.layer not in model.layers or self.view.layer in model.locked:
+            self.view.layer = next((n for n in model.layers if n not in model.locked), "0")
+        self.layers.setCurrentText(self.view.layer)
+        self.layers.blockSignals(False)
+
+    def new_layer(self):
+        name, ok = QInputDialog.getText(self, "도면층 설정", "새 도면층 이름")
+        if not ok:
+            return
+        color, ok = QInputDialog.getInt(self, "도형 색상", "색 번호  1 빨강, 2 노랑, 3 초록, 4 하늘, 7 흰색", 7, 1, 255)
+        if not ok:
+            return
+        try:
+            self.view.model.add_layer(name, color)
+        except ValueError as exc:
+            self.hint.setText(str(exc))
+            return
+        self.view.layer = name.strip()
+        self.list_layers()
+        self.refresh()
 
     def type_text(self, text):
         if text:
@@ -159,6 +238,7 @@ class CadWindow(QDialog):
     def undo(self, redo=False):
         self.cancel()
         self.view.model.undo(redo)
+        self.list_layers()
         self.refresh()
         self.hint.setText("명령 복구" if redo else "실행 취소")
 
@@ -168,6 +248,7 @@ class CadWindow(QDialog):
         self.entry.clear()
         self.path = drawing.source
         self.view.load(drawing)
+        self.list_layers()
         self.view.setFocus()
         self.hint.setText("명령 대기   ·   휠 확대/축소   ·   휠 버튼 이동   ·   도형 선택 또는 작도 명령")
         self.notice.setVisible(bool(drawing.issues) or not drawing.units)
@@ -181,7 +262,7 @@ class CadWindow(QDialog):
         v = self.view
         d = v.model
         name = self.path.name if self.path else "새 도면"
-        self.setWindowTitle(f"KPG 캐드  -  {name}" + (" *" if d.objects != d.saved else ""))
+        self.setWindowTitle(f"KPG 캐드  -  {name}" + (" *" if d.dirty else ""))
         self.status.setText(f"모델  |  {d.unit}  |  도면층 {v.layer}  |  도형 {len(d.objects)}  선택 {len(v.selected)}")
         v.update()
 
@@ -207,7 +288,7 @@ class CadWindow(QDialog):
 
     def leave(self):
         d = self.view.model
-        if d.objects == d.saved and not self.view.points:
+        if not d.dirty and not self.view.points:
             return True
         reply = QMessageBox.question(self, "도면 전환", "현재 도면의 변경을 새 DXF로 저장하시겠습니까?",
                                      QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel,

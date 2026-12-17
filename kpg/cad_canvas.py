@@ -6,6 +6,7 @@ from PySide6.QtWidgets import QWidget
 from ezdxf.colors import aci2rgb
 
 from .cad_drawing import Shape, arc3
+from .cad_edit import OPERATIONS, closest, modified, transform
 from .section_cad import distance_to_segment
 
 
@@ -63,6 +64,8 @@ class CadCanvas(QWidget):
         self.cx = self.cy = 0.
         self.mouse = self.pan = None
         self.selected = set()
+        self.snap = "해제"
+        self.ortho = False
         self.reset()
 
     def load(self, drawing):
@@ -73,6 +76,7 @@ class CadCanvas(QWidget):
 
     def reset(self, command=""):
         self.command = command
+        self.pending = ""
         self.points = []
         self.corner = None
         self.method = ""
@@ -84,7 +88,14 @@ class CadCanvas(QWidget):
         if self.model.issues and command not in ("select", "distance"):
             self.message.emit("미지원 객체가 있어 읽기만 가능합니다.")
             return
-        self.reset(command)
+        if command in OPERATIONS:
+            picked = self.selected.copy()
+            self.reset(command if picked else "select")
+            self.selected = picked
+            if not picked:
+                self.pending = command
+        else:
+            self.reset(command)
         self.setFocus()
         self.prompt()
 
@@ -99,12 +110,17 @@ class CadCanvas(QWidget):
             msg = "호   " + ("시작점", "두 번째 점", "끝점")[n]
         elif name == "distance":
             msg = "거리 계산   " + ("끝점" if n else "시작점")
+        elif name in OPERATIONS:
+            msg = OPERATIONS[name] + "   " + (dict(copy="복사점", move="이동점", rotate="회전각(도)", scale="축척").get(name)
+                                           if n else "기준점")
         elif self.corner is not None:
             msg = "반대쪽 모서리"
         elif self.method:
             msg = ("창(W)" if self.method == "W" else "창걸침(C)") + "   첫 번째 점"
         else:
             msg = f"도형 선택   {len(self.selected)}개   |   창(W) / 창걸침(C) / 전체(ALL)"
+        if self.pending:
+            msg = OPERATIONS[self.pending] + "   " + msg + "   Enter 확정"
         self.message.emit(msg)
         self.changed.emit()
         self.update()
@@ -219,6 +235,11 @@ class CadCanvas(QWidget):
                     points += (points[0],)
                 self.add([Shape("LINE", (p, q), self.layer) for p, q in zip(points, points[1:])])
         elif self.command == "select":
+            if self.pending:
+                if not self.selected or self.corner is not None:
+                    raise ValueError("선택을 완료하거나 Esc로 취소하세요.")
+                self.start(self.pending)
+                return
             self.command, self.corner, self.method = "", None, ""
             self.prompt()
         else:
@@ -229,10 +250,29 @@ class CadCanvas(QWidget):
         self.message.emit("명령 취소")
         self.changed.emit()
 
+    def cursor_point(self, pos):
+        p = self.world(pos)
+        if self.command in ("", "select"):
+            return p, False
+        found = closest(self.visible(), self.snap, p, 11/self.zoom)
+        if found is not None:
+            return found, True
+        if self.ortho and self.points and self.command not in ("arc", "rotate", "scale"):
+            x, y = self.points[-1]
+            p = (p[0], y) if abs(p[0]-x) >= abs(p[1]-y) else (x, p[1])
+        return p, False
+
+    def apply_edit(self, value):
+        self.commit(modified(self.model, self.selected, self.command, self.points[0], value))
+
     def accept_point(self, p):
+        if self.points and self.command in ("rotate", "scale"):
+            raise ValueError("명령행에 회전각 또는 축척을 입력하세요.")
         if self.points and self.points[-1] == p:
             raise ValueError("직전 점과 다른 위치를 지정하세요.")
-        if self.command == "circle" and self.points:
+        if self.command in ("move", "copy") and self.points:
+            self.apply_edit(p)
+        elif self.command == "circle" and self.points:
             self.add([Shape("CIRCLE", (self.points[0],), self.layer, radius=dist(self.points[0], p))])
         elif self.command == "arc" and len(self.points) == 2:
             self.add([arc3(*self.points, p, self.layer)])
@@ -248,6 +288,8 @@ class CadCanvas(QWidget):
         cmd = text.strip().upper()
         if not cmd:
             self.finish()
+        elif self.command in ("rotate", "scale") and self.points:
+            self.apply_edit(float(cmd))
         elif self.command in ("line", "pline") and cmd in ("U", "C"):
             if cmd == "C":
                 self.finish(True)
@@ -284,7 +326,7 @@ class CadCanvas(QWidget):
                 if self.command in ("", "select"):
                     self.select_at(e.position())
                 else:
-                    self.accept_point(self.world(e.position()))
+                    self.accept_point(self.cursor_point(e.position())[0])
         except (ValueError, ArithmeticError) as exc:
             self.message.emit(str(exc))
 
@@ -294,7 +336,7 @@ class CadCanvas(QWidget):
             self.cx -= (pos.x()-self.pan.x())/self.zoom
             self.cy += (pos.y()-self.pan.y())/self.zoom
             self.pan = pos
-        x, y = self.world(pos)
+        (x, y), _ = self.cursor_point(pos)
         self.coords.emit(f"X {x:.4f}     Y {y:.4f}")
         self.update()
 
@@ -344,14 +386,21 @@ class CadCanvas(QWidget):
                         p.fillRect(QRectF(point.x()-3, point.y()-3, 6, 6), color)
             if self.mouse is None:
                 return
-            m = self.mouse
+            world, snapped = self.cursor_point(self.mouse)
+            m = self.project(world)
             p.setPen(QPen(QColor("#ffd75c"), 1.3, Qt.DashLine))
             if self.corner is not None:
                 box = QRectF(self.corner, m).normalized()
                 p.fillRect(box, QColor(26, 137, 201, 55))
                 p.drawRect(box)
             elif self.points:
-                if self.command == "circle":
+                if self.command in ("move", "copy"):
+                    for i in self.selected:
+                        obj = self.model.objects[i]
+                        if obj.kind != "TEXT":
+                            preview = transform(obj, self.command, self.points[0], world)
+                            p.drawPath(path_of(preview, self.project, self.zoom))
+                elif self.command == "circle":
                     r = dist(self.points[0], self.world(m))*self.zoom
                     p.drawEllipse(self.project(self.points[0]), r, r)
                 elif self.command == "arc" and len(self.points) == 2:
@@ -362,6 +411,9 @@ class CadCanvas(QWidget):
                 for a, b in zip(self.points, self.points[1:]):
                     p.drawLine(self.project(a), self.project(b))
                 p.drawLine(self.project(self.points[-1]), m)
+            if snapped:
+                p.setPen(QPen(QColor("#33ff91"), 2))
+                p.drawRect(QRectF(m.x()-7, m.y()-7, 14, 14))
             p.setPen(QColor("#daebfc"))
             p.drawRect(QRectF(m.x()-4, m.y()-4, 8, 8))
             for d in (QPointF(60, 0), QPointF(0, 60)):

@@ -20,6 +20,7 @@ class Shape:
     start: float = 0.
     sweep: float = 360.
     handle: str = ""
+    template: str = ""
     color: int = 256
     text: str = ""
     height: float = 0.
@@ -161,6 +162,7 @@ class Drawing:
         if any(len(layout) for layout in doc.layouts if layout.name.lower() != "model"):
             self.issues.append("종이 공간 객체")
         self.saved = self.objects
+        self.saved_layers = self.layers.copy()
         self.past, self.future = [], []
 
     def _read(self):
@@ -174,19 +176,34 @@ class Drawing:
     def unit(self):
         return {0: "단위 미지정", 4: "mm", 6: "m"}.get(self.units, f"INSUNITS {self.units}")
 
-    def change(self, objects):
+    @property
+    def dirty(self):
+        return self.objects != self.saved or self.layers != self.saved_layers
+
+    def add_layer(self, name, color):
+        from ezdxf.lldxf.validator import is_valid_layer_name
+        name = name.strip()
+        if (not name or len(name) > 255 or not is_valid_layer_name(name) or not 1 <= color <= 255
+                or name.casefold() in {k.casefold() for k in self.layers}):
+            raise ValueError("새 도면층 이름과 색 번호(1~255)를 확인하세요.")
+        self.change(self.objects, layers={**self.layers, name: color})
+
+    def change(self, objects, layers=None):
         if self.issues:
             raise ValueError("읽기 전용 도면입니다.")
-        if tuple(objects) != self.objects:
-            self.past = self.past[-99:] + [self.objects]
-            self.objects = tuple(objects)
+        objects = tuple(objects)
+        if objects != self.objects or layers is not None:
+            self.past = self.past[-99:] + [(self.objects, self.layers)]
+            self.objects = objects
+            if layers is not None:
+                self.layers = layers
             self.future.clear()
 
     def undo(self, redo=False):
         source, target = (self.future, self.past) if redo else (self.past, self.future)
         if source:
-            target.append(self.objects)
-            self.objects = source.pop()
+            target.append((self.objects, self.layers))
+            self.objects, self.layers = source.pop()
 
     def save_copy(self, target):
         dest = Path(target).absolute()
@@ -196,10 +213,17 @@ class Drawing:
             raise ValueError("원본과 기존 파일을 보존합니다. 새 DXF 파일명을 지정하세요.")
         doc = self._read()
         space = doc.modelspace()
+        for name, color in self.layers.items():
+            if name not in doc.layers:
+                doc.layers.add(name, color=color)
         existing = {e.dxf.handle: e for e in space}
         expected = {}
         for obj in self.objects:
-            entity = _write(space, obj, existing.pop(obj.handle) if obj.handle else None)
+            source = existing.pop(obj.handle) if obj.handle else None
+            if obj.template:
+                source = doc.entitydb[obj.template].copy()
+                space.add_entity(source)
+            entity = _write(space, obj, source)
             expected[entity.dxf.handle] = obj
         for e in existing.values():
             space.delete_entity(e)
@@ -219,4 +243,5 @@ class Drawing:
                 raise ValueError("저장 중 원도가 변경됐습니다.")
             os.link(tmp, dest)
         self.saved = self.objects
+        self.saved_layers = self.layers.copy()
         return dest
