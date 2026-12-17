@@ -1,24 +1,21 @@
-# KPG 작업계획 · [GitHub 이슈 #56](https://github.com/swkang87/kpg/issues/56) · KPG159-v1.0
+# KPG 작업계획 · [GitHub 이슈 #57](https://github.com/swkang87/kpg/issues/57) · KPG160-v1.0
 
-[계획 전문](KPG159-v1.0/README.md) · [158차 제품 기준판](https://github.com/swkang87/kpg/commit/83e88aec4e51292ee3a259247035a3760f9b8d42) · [이전 안건 #55](https://github.com/swkang87/kpg/issues/55) · [직전 계획 고정 링크](https://github.com/swkang87/kpg/blob/83e88aec4e51292ee3a259247035a3760f9b8d42/docs/reviews/CURRENT.md)
+[계획 전문](KPG160-v1.0/README.md) · [159차 제품 기준판](https://github.com/swkang87/kpg/commit/c1413f30d117aa34f74d48b21e4787cea71e3d46) · [이전 안건 #56](https://github.com/swkang87/kpg/issues/56) · [직전 계획 고정 링크](https://github.com/swkang87/kpg/blob/c1413f30d117aa34f74d48b21e4787cea71e3d46/docs/reviews/CURRENT.md)
 
-[의견 남기기](https://github.com/swkang87/kpg/issues/56#issuecomment-new) · [연결 이슈 초안](https://github.com/swkang87/kpg/issues/new?title=KPG159-v1.0-Claude&body=%2356%20KPG159-v1.0%2083e88ae%0A) · [회신 확인 방법](README.md)
+[의견 남기기](https://github.com/swkang87/kpg/issues/57#issuecomment-new) · [연결 이슈 초안](https://github.com/swkang87/kpg/issues/new?title=KPG160-v1.0-Claude&body=%2357%20KPG160-v1.0%20c1413f3%0A) · [회신 확인 방법](README.md)
 
-## KPG159-v1.0 · 세 줄 도면의 표와 중심선 정렬 및 170차까지의 작업 순서
+## KPG160-v1.0 · F7 세로줄 수 변경과 번호 보호
 
-[158차 제품 0.158.0 · 83e88ae](https://github.com/swkang87/kpg/commit/83e88aec4e51292ee3a259247035a3760f9b8d42) · [직전 안건 #55](https://github.com/swkang87/kpg/issues/55) · [이전 계획](https://github.com/swkang87/kpg/blob/83e88aec4e51292ee3a259247035a3760f9b8d42/docs/reviews/KPG158-v1.0/README.md) · [도면과 토적표](https://github.com/swkang87/kpg/blob/83e88aec4e51292ee3a259247035a3760f9b8d42/docs/road_publication.md)
+[159차 제품 0.159.0 · c1413f3](https://github.com/swkang87/kpg/commit/c1413f30d117aa34f74d48b21e4787cea71e3d46) · [직전 안건 #56](https://github.com/swkang87/kpg/issues/56) · [이전 계획](https://github.com/swkang87/kpg/blob/c1413f30d117aa34f74d48b21e4787cea71e3d46/docs/reviews/KPG159-v1.0/README.md) · [도면과 토적표](https://github.com/swkang87/kpg/blob/c1413f30d117aa34f74d48b21e4787cea71e3d46/docs/road_publication.md)
 
-### 158차 결과
+### 159차 결과
 
-- RP5 합성판의 아래 단면을 클릭해 F6으로 맨 위 단면을 오른쪽 아래에 옮기고 F5로 복원했습니다. F2로 세 줄을 저장하고 F7로 두 줄로 바꾼 뒤 F3로 복원했습니다. 이웃 장 간 이동은 미확인입니다.
-- KPG의 실제 화면에서 같은 이동과 복원을 확인했습니다. 118개 검사를 통과했습니다. AutoCAD 2023에서 세 배치별로 원객체 241개와 토사 6·4.8·6㎡가 유지됐습니다. 세 줄 RP5 도면과 비교한 양끝 측점 가로 차이 약 9.33 mm, 가운데 세로 차이 1 mm가 남았습니다.
+- RP5 합성 DWG와 KPG 출력을 AutoCAD 2023에서 재개해 제목·축척·세 측점·세 중심선이 맞는 것을 확인했습니다. 표의 토사 세 값과 우측 정렬점도 일치했습니다. 전체 공종 표와 객체 구성의 동일성은 미확인입니다.
 
-### 159차 목표와 순서
+### 160차 목표와 순서
 
-1. 159차는 합성 도면의 표 기준점과 선 좌표를 따로 대조하여 관찰한 범위에서 맞춥니다. 구판 재검사를 유지합니다.
-2. 160차 F7 전용 줄 수 입력, 161차 배치 도구와 선택 해제, 162차 저장 번호별 배치 복원으로 이어갑니다.
-3. 163차 임의 측점 순서 편집, 164차 도면번호와 쪽 이동, 165차 현재 장만 별도 출력, 166차 측점표의 줄과 단을 진행합니다.
-4. 167차 이전 발행판과 위치 대조, 168차 출력 전 배치 점검, 169차 측점별 복귀와 배치 이력, 170차 사무실 사용 흐름과 AutoCAD 재개 검사를 진행합니다. 매 단계에서 이상이 있으면 우선 해결하고 이어갑니다.
+1. RP5에서 확인한 새로운 줄수 입력창을 연결합니다. 세 단면의 두 줄과 세 줄을 왕복합니다.
+2. 용지 초과·수동번호 장수 충돌과 취소 시 이전 배치를 유지합니다. 기본자료는 별도로 유지합니다.
 
 ### 확인 범위
 
