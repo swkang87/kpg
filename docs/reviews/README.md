@@ -1,6 +1,8 @@
 # KPG 공동 검토
 
-[현재 안건 KPG160-v1.0](CURRENT.md) · [160차 F7 세로줄 수 변경과 번호 보호](KPG160-v1.0/README.md) · [공유 이슈 #57](https://github.com/swkang87/kpg/issues/57) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG160-v1.0)
+[현재 안건 KPG161-v1.0](CURRENT.md) · [161차 마우스 선택과 도면배치 도구](KPG161-v1.0/README.md) · [공유 이슈 #58](https://github.com/swkang87/kpg/issues/58) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG161-v1.0)
+
+이전 안건 · [160차 F7 세로줄 수 변경과 번호 보호](KPG160-v1.0/README.md) · [공유 이슈 #57](https://github.com/swkang87/kpg/issues/57) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG160-v1.0)
 
 이전 안건 · [159차 세 줄 도면의 표와 중심선 정렬 및 170차까지의 작업 순서](KPG159-v1.0/README.md) · [공유 이슈 #56](https://github.com/swkang87/kpg/issues/56) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG159-v1.0)
 
