@@ -1,6 +1,8 @@
 # KPG 공동 검토
 
-[현재 안건 KPG150-v1.0](CURRENT.md) · [150차 횡단면도 배치 저장과 불러오기](KPG150-v1.0/README.md) · [공유 이슈 #47](https://github.com/swkang87/kpg/issues/47) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG150-v1.0)
+[현재 안건 KPG151-v1.0](CURRENT.md) · [151차 횡단면도 도면번호 출력과 여러 장 확인](KPG151-v1.0/README.md) · [공유 이슈 #48](https://github.com/swkang87/kpg/issues/48) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG151-v1.0)
+
+이전 안건 · [150차 횡단면도 배치 저장과 불러오기](KPG150-v1.0/README.md) · [공유 이슈 #47](https://github.com/swkang87/kpg/issues/47) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG150-v1.0)
 
 이전 안건 · [149차 직원 첫 과업과 도면·토적표 출력 서식 검증](KPG149-v1.0/README.md) · [공유 이슈 #46](https://github.com/swkang87/kpg/issues/46) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG149-v1.0)
 
