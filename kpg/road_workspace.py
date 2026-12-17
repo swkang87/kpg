@@ -401,9 +401,10 @@ class GroundPage(QWidget):
         ed = self.editor
         points = {ed.selected_key[1]}
         data = ed.state.project
-        for key in ("changes", "overrides", "section_edits", "removal_by_station", "ground_levels"):
+        for key in ("changes", "overrides", "section_edits", "removal_by_station", "ground_levels",
+                    "section_lines"):
             if any(row["station_m"] in points for row in data.get(key, [])):
-                self.hint.setText("지반고·단면 또는 철거 입력이 연결된 추가점이 있어 삭제를 중단했습니다.")
+                self.hint.setText("지반고·단면·보조선 또는 철거 입력이 연결된 추가점이 있어 삭제를 중단했습니다.")
                 return
         if QMessageBox.question(self, "추가점 삭제",
                 f"추가 측점 {ed.selected_key[1]:.3f} m의 지정을 해제합니다.\n"
@@ -435,7 +436,12 @@ class RoadBar(QWidget):
             action = group.addAction(name, slot or button.click)
             self.links.append((action, button))
 
-        project = menu.addMenu("프로젝트(&F)")
+        self.project = project = menu.addMenu("프로젝트(&F)")
+        self.switch = project.addAction("횡단/캐드메뉴전환(&C)", self.show_cad)
+        self.line_edit = menu.addMenu("횡단선편집(&A)")
+        self.plan_only = self.line_edit.addAction("계획선만 수정(&P)", lambda: self.start_cad("width"))
+        self.plan_only.setShortcut("Ctrl+Shift+F3")
+        self.line_edit.addAction("사용자요소만 수정(&U)", self.show_cad).setShortcut("Ctrl+F2")
         project.addAction("저장판 열기...", self.choose_folder)
         link(project, "설계 입력 열기...", editor.open)
         link(project, "새 판 저장", editor.save)
@@ -484,6 +490,27 @@ class RoadBar(QWidget):
         window = menu.addMenu("창(&W)")
         window.addAction("이전 횡단", editor.prev.click)
         window.addAction("다음 횡단", editor.next.click)
+        self.cad_menu = cad = QMenuBar(self)
+        cad.setStyleSheet(MENU_STYLE)
+        outer.addWidget(cad)
+        cad.hide()
+        files = cad.addMenu("파일(&F)")
+        files.addAction("도로/캐드메뉴전환(&C)", self.return_to_road)
+        link(files, "새 판 저장", editor.save)
+        cad.addMenu("보기(&V)").addAction("거리 계산(&T)", lambda: self.start_cad("distance"))
+        cad.addMenu("벡터제도(&D)").addAction("선(&L)", lambda: self.start_cad("line"))
+        edit = cad.addMenu("벡터수정(&M)")
+        link(edit, "실행 취소(&U)", editor.back)
+        link(edit, "명령 복구(&R)", editor.forward)
+        self.move_line = edit.addAction("도형 이동(&M)", lambda: self.start_cad("move"))
+        self.copy_line = edit.addAction("도형 복사(&C)", lambda: self.start_cad("copy"))
+        aids = cad.addMenu("벡터제도보조(&A)")
+        self.snap = aids.addAction("도형특징점 선택(&O) · 끝점")
+        self.snap.setCheckable(True)
+        self.snap.setChecked(True)
+        self.ortho = aids.addAction("커서 직각이동(&H)")
+        self.ortho.setCheckable(True)
+        self.ortho.setShortcut("F8")
         strip = QWidget()
         strip.setObjectName("roadStrip")
         strip.setStyleSheet("""
@@ -543,6 +570,21 @@ class RoadBar(QWidget):
             self.modes[index] = b
             row.addWidget(b)
             window.addAction(text+" 보기", b.click)
+
+    def show_cad(self):
+        if not self.switch.isEnabled():
+            return
+        self.menu.hide()
+        self.cad_menu.show()
+        self.ed._message("사용자요소   |   현재 횡단 보조선 편집   |   토공량 유지")
+
+    def return_to_road(self):
+        self.cad_menu.hide()
+        self.menu.show()
+
+    def start_cad(self, command):
+        if self.switch.isEnabled() and self.ed.views.focus_plot == 2:
+            self.ed.views.cad.begin(command)
 
     def change_plan(self, side, index):
         key = self.plans[side].itemData(index)
@@ -624,6 +666,7 @@ class RoadBar(QWidget):
         road = ed.doc is not None and not ed.doc.site
         self.setVisible(road)
         if not road:
+            self.return_to_road()
             return
         ready = bool(ed.record and ed.model.rows and not ed.job and not ed.invalid and not ed.timer.isActive())
         self.setEnabled(not ed.loading)
@@ -631,6 +674,17 @@ class RoadBar(QWidget):
         self.reload_ground.setEnabled(ready)
         self.cross_ground.setEnabled(ready)
         planning = ed.views.focus_plot == 2
+        can_draw = planning and ready and not ed.views._overlay
+        if not can_draw:
+            self.return_to_road()
+        self.project.setTitle("파일(&F)" if planning else "프로젝트(&F)")
+        self.switch.setVisible(planning)
+        self.switch.setEnabled(can_draw)
+        self.line_edit.menuAction().setVisible(planning)
+        self.line_edit.setEnabled(can_draw)
+        has_lines = bool(can_draw and ed.views._row.get("cad_lines"))
+        self.move_line.setEnabled(has_lines)
+        self.copy_line.setEnabled(has_lines)
         self.paving.menuAction().setVisible(planning)
         self.adjust.setEnabled(planning and ready)
         for side, box in self.plans.items():

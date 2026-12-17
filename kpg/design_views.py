@@ -173,6 +173,7 @@ class DesignViews(QWidget):
         self.setMouseTracking(True)
         self.setAccessibleName("평면·종단·횡단 연동 검토")
         self._editable = True
+        self.cad = None
         self._comparison = None
         self.overlay_mode = QComboBox(self)
         self.overlay_mode.setAccessibleName("횡단 중첩 기준")
@@ -341,11 +342,15 @@ class DesignViews(QWidget):
             if key == "ground" and self._row.get("ground_level"):
                 name = "입력 지반"
             self._cross.append((color, name, _path(points), dashed))
-        self._bounds[2] = _bounds(_points(point for key in ("entered_ground", "ground", "stripped", "surface", "design")
-                                          for point in self._row.get(key) or ()))
+        points = _points(point for key in ("entered_ground", "ground", "stripped", "surface", "design")
+                         for point in self._row.get(key) or ())
+        points.extend(p for line in self._row.get("cad_lines", []) for p in line)
+        self._bounds[2] = _bounds(points)
         self._cancel()
 
     def _cancel(self):
+        if self.cad and self.cad.command:
+            self.cad.reset()
         self._drag = self._press = self._hover = None
         self.unsetCursor()
         self.update()
@@ -419,6 +424,8 @@ class DesignViews(QWidget):
                 value = "점선 " + ("야장" if self.overlay_mode.currentData() == "reference" else "이전")
         else:
             labels = [(color, name) for color, name, _, _ in self._cross]
+            if self._row.get("cad_lines") and not self._overlay:
+                labels.append(("#ff6565", "사용자요소" if r.width() >= 620 else "보조"))
             value = f"높이 {plot.sy/plot.sx:.3g}배"
             if self._row.get("issue") and not self._overlay:
                 value = "미산정    " + value
@@ -583,6 +590,8 @@ class DesignViews(QWidget):
                 p.save()
                 p.setClipRect(plot.rect)
                 self._draw_lines(p, i, plot)
+                if i == 2 and self.cad:
+                    self.cad.draw(p, plot)
                 for key, point in self._anchors(i):
                     center = plot.point(*point)
                     self._grip(p, center)
@@ -651,8 +660,9 @@ class DesignViews(QWidget):
             return None
         return i, key, x, y
 
-    def _preview(self, p, plot):
-        i, key, x, y = self._drag
+    def _preview(self, p, plot, proposal=None):
+        i, key, x, y = proposal or self._drag
+        handle = key
         if i == 2:
             line = list(self._surface)
             key = 0 if key == "left" else -1
@@ -664,7 +674,7 @@ class DesignViews(QWidget):
             line = [point for _, point in self._anchors(i)]
         line[key] = x, y
         plot.line(p, _path(line), _GOLD, 2, True)
-        self._hint(p, plot, (i, self._drag[1], x, y))
+        self._hint(p, plot, (i, handle, x, y))
 
     def _hint(self, p, plot, handle):
         i, key, x, y = handle
@@ -674,7 +684,7 @@ class DesignViews(QWidget):
             label = f"접선 교점 {key+1}   표고 {y:.3f} m"
         else:
             label = ("좌측" if key == "left" else "우측")+f" 반폭 {abs(x):.3f} m"
-        if not self._drag:
+        if not self._drag and not (self.cad and self.cad.command):
             label += ("    |    드래그", "    |    상하로 이동", "    |    현재 측점만 이동")[i]
         elif i == 2:
             label += "    |    Esc 취소"
@@ -695,6 +705,12 @@ class DesignViews(QWidget):
         _text(p, left+8, top+12, label, _GOLD, 12)
 
     def mousePressEvent(self, event):
+        if self.cad and self.cad.command:
+            if event.button() == Qt.LeftButton:
+                self.cad.click(event.position())
+            elif event.button() == Qt.RightButton:
+                self.cad.finish()
+            return
         if event.button() == Qt.LeftButton:
             pos = event.position()
             self._press = pos, self._hit(pos)
@@ -702,6 +718,10 @@ class DesignViews(QWidget):
             super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
+        if self.cad and self.cad.command:
+            self.cad.current = self.cad.coordinate(event.position())
+            self.update()
+            return
         if self._press:
             if self._press[1]:
                 self._drag = self._proposal(event.position())
@@ -717,6 +737,8 @@ class DesignViews(QWidget):
             self.unsetCursor()
 
     def leaveEvent(self, event):
+        if self.cad:
+            self.cad.current = None
         self._hover = None
         self.update()
         super().leaveEvent(event)
@@ -746,7 +768,9 @@ class DesignViews(QWidget):
             self.widthMoved.emit(key, abs(x))
 
     def keyPressEvent(self, event):
-        if event.key() == Qt.Key_Escape and self._press:
+        if self.cad and self.cad.command:
+            self.cad.key(event.key())
+        elif event.key() == Qt.Key_Escape and self._press:
             self._cancel()
         else:
             super().keyPressEvent(event)

@@ -36,7 +36,8 @@ def plan_update(state, rows, line, interval, *, regenerate):
         return ", ".join(f"{s:g} m" + ("" if face == "single" else f" {FACE[face]}")
                          for s, face in sorted(keys))
 
-    for name, title in (("section_edits", "개별 횡단"), ("removal_by_station", "철거")):
+    for name, title in (("section_edits", "개별 횡단"), ("removal_by_station", "철거"),
+                        ("section_lines", "횡단 보조선")):
         keys = {(r["station_m"], r["face"]) for r in data.get(name, [])}
         if keys - new:
             raise ValueError(f"{describe(keys-new)}에 {title} 입력이 연결돼 있습니다. "

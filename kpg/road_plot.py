@@ -18,7 +18,7 @@ from .terrain_link import notice
 
 KINDS = ("횡단면도", "종단면도", "선형도", "계획평면도")
 FORMS = ("전체", "토적표없이", "토적표만")
-COLORS = {"지반선": 1, "중심선": 1, "횡단계획선": 4, "토공선": 4, "철거후지반": 2,
+COLORS = {"지반선": 1, "중심선": 1, "횡단계획선": 4, "토공선": 4, "철거후지반": 2, "사용자요소": 1,
           "표주요선": 3, "표내용문자": 3, "표제목문자": 4, "인출문자": 3,
           "보조그리드선": 1, "종단지반선": 3, "종단계획선": 7, "수직그리드": 1,
           "선형중심선": 2, "길어깨선": 4, "절성토경계": 4, "측점문자": 3,
@@ -159,6 +159,8 @@ def _cross(p, rows, cfg, warning):
             if r["surface"] != r["design"]:
                 yield "횡단계획선", r["surface"]
             yield "토공선" if r["surface"] != r["design"] else "횡단계획선", r["design"]
+            for segment in r.get("cad_lines", ()):
+                yield "사용자요소", segment
     points = [(abs(x)*sx, (z-r["ground_z_m"])*sy) for r in rows for _, pts in paths(r) for x, z in pts]
     half = max(x for x, _ in points) if drawing else 0
     up = max(20, max(y for _, y in points)+16) if drawing else 0
@@ -192,7 +194,10 @@ def _cross(p, rows, cfg, warning):
                     p.line("보조그리드선", (cx-half, gy+10*j), (cx+half, gy+10*j))
             p.line("중심선", (cx, gy-1), (cx, gy+1))
             for layer, pts in paths(r):
-                p.path(layer, [xy(x, z) for x, z in pts])
+                if layer == "사용자요소":
+                    p.line(layer, xy(*pts[0]), xy(*pts[1]))
+                else:
+                    p.path(layer, [xy(x, z) for x, z in pts])
             if not cfg.ground_only:
                 for index, step in ((0, 1), (-1, -1)):
                     x, z = r["design"][index]

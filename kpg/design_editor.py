@@ -578,6 +578,8 @@ class DesignEditor(QDialog):
             from .design_views import DesignViews
 
             form, views = RoadForms(), DesignViews()
+            from .section_cad import SectionCad
+            views.cad = SectionCad(self.road_bar, views)
             from .road_workspace import PAPER
             form.ground.connect_editor(self)
             form.currentChanged.connect(self.road_bar.tab_changed)

@@ -17,6 +17,7 @@ from designcore.road_items import build_items
 
 from . import __version__, design_alignment, terrain_span
 from .design_section import edited_spec, index_edits
+from .section_lines import attach_lines
 from .ground_levels import apply_level, entered_profile, index_levels
 from .design_task import _digest, _file, _inputs, _publish, _render, _save, _verify_inputs
 from .report import sha256, write_csv
@@ -338,6 +339,7 @@ def _generate(data, line, interval, terrain, boundary, items, *, section_cache=N
     if individual:
         station, face = next(iter(individual))
         raise ValueError(f"개별 편집한 {station} m ({face}) 단면이 없습니다. 측점과 전후 구분을 확인하세요")
+    attach_lines(data, rows)
     terrain_span.road_spans(terrain, rows, line)
     return sections, rows
 
@@ -410,7 +412,7 @@ def _validate(data):
             "alignment terrain profile templates template",
             "stations axis_stations_m additional_stations_m overrides changes standards quantity_policy geometry_checks "
             "change_note scenario_role base_revision ground_features pavement_boundary work_items reference "
-            "geometry_reviews section_edits removal_by_station ground_levels")
+            "geometry_reviews section_edits removal_by_station ground_levels section_lines")
     if data["schema_version"] != "KPG-road/1" or data["length_unit"] != "m":
         raise ValueError("도로 입력에는 KPG-road/1 규격과 길이 단위 m를 사용하세요")
     _label(data["alignment_id"], "노선명")

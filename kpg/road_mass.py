@@ -19,6 +19,7 @@ from . import __version__, design_road, terrain_link
 from .design_task import _publish, _save, _verify_inputs
 from .design_terrain import Terrain
 from .ground_levels import apply_level, index_levels
+from .section_lines import attach_lines
 from .report import write_csv
 
 SCHEMA = "KPG-road-mass/1"
@@ -165,7 +166,7 @@ def _span_check(terrain, line, rows):
 def _compute(data, base, tracked):
     fields(data, "schema_version name alignment_id horizontal_crs vertical_datum length_unit "
            "alignment terrain ground_state profile templates template policy survey_half_m",
-           "stations edits ground_levels")
+           "stations edits ground_levels section_lines")
     if data["schema_version"] != SCHEMA or data["length_unit"] != "m":
         raise ValueError("공종별 도로 입력 판본과 m 단위 확인")
     for k in ("alignment_id", "name", "horizontal_crs", "vertical_datum", "template"):
@@ -214,6 +215,7 @@ def _compute(data, base, tracked):
         rows.append(r)
     if levels:
         raise ValueError("직접 입력 지반고와 일치하지 않는 공종판 측점이 있습니다")
+    attach_lines(data, rows)
     _span_check(terrain, line, rows)
     totals = ledger(rows, data["policy"], data["alignment_id"])
     review = ({"source": "입력 삼각망", "status": "사용자 제공 · 원본 검증 별도"} if data["terrain"]["kind"] == "mesh"
