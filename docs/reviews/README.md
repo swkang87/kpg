@@ -1,6 +1,8 @@
 # KPG 공동 검토
 
-[현재 안건 KPG163-v1.0](CURRENT.md) · [163차 임의 횡단면의 측점 순서 편집](KPG163-v1.0/README.md) · [공유 이슈 #60](https://github.com/swkang87/kpg/issues/60) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG163-v1.0)
+[현재 안건 KPG164-v1.0](CURRENT.md) · [164차 도면번호와 쪽을 구분한 한 장 이동](KPG164-v1.0/README.md) · [공유 이슈 #61](https://github.com/swkang87/kpg/issues/61) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG164-v1.0)
+
+이전 안건 · [163차 임의 횡단면의 측점 순서 편집](KPG163-v1.0/README.md) · [공유 이슈 #60](https://github.com/swkang87/kpg/issues/60) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG163-v1.0)
 
 이전 안건 · [162차 저장된 배치도면 불러오기와 복원 위치](KPG162-v1.0/README.md) · [공유 이슈 #59](https://github.com/swkang87/kpg/issues/59) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG162-v1.0)
 
