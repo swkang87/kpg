@@ -1,21 +1,21 @@
-# KPG 작업계획 · [GitHub 이슈 #61](https://github.com/swkang87/kpg/issues/61) · KPG164-v1.0
+# KPG 작업계획 · [GitHub 이슈 #62](https://github.com/swkang87/kpg/issues/62) · KPG165-v1.0
 
-[계획 전문](KPG164-v1.0/README.md) · [163차 제품 기준판](https://github.com/swkang87/kpg/commit/39aa2f5f8bb4168a2be2997b130bf3737e202892) · [이전 안건 #60](https://github.com/swkang87/kpg/issues/60) · [직전 계획 고정 링크](https://github.com/swkang87/kpg/blob/39aa2f5f8bb4168a2be2997b130bf3737e202892/docs/reviews/CURRENT.md)
+[계획 전문](KPG165-v1.0/README.md) · [164차 제품 기준판](https://github.com/swkang87/kpg/commit/eb1dcc3efad2e282ce933010304e4575b970a271) · [이전 안건 #61](https://github.com/swkang87/kpg/issues/61) · [직전 계획 고정 링크](https://github.com/swkang87/kpg/blob/eb1dcc3efad2e282ce933010304e4575b970a271/docs/reviews/CURRENT.md)
 
-[의견 남기기](https://github.com/swkang87/kpg/issues/61#issuecomment-new) · [연결 이슈 초안](https://github.com/swkang87/kpg/issues/new?title=KPG164-v1.0-Claude&body=%2361%20KPG164-v1.0%2039aa2f5%0A) · [회신 확인 방법](README.md)
+[의견 남기기](https://github.com/swkang87/kpg/issues/62#issuecomment-new) · [연결 이슈 초안](https://github.com/swkang87/kpg/issues/new?title=KPG165-v1.0-Claude&body=%2362%20KPG165-v1.0%20eb1dcc3%0A) · [회신 확인 방법](README.md)
 
-## KPG164-v1.0 · 도면번호와 쪽을 구분한 한 장 이동
+## KPG165-v1.0 · 현재 장만 별도 출력하고 전 구간 토적표 유지
 
-[163차 제품 0.163.0 · 39aa2f5](https://github.com/swkang87/kpg/commit/39aa2f5f8bb4168a2be2997b130bf3737e202892) · [직전 안건 #60](https://github.com/swkang87/kpg/issues/60) · [이전 계획](https://github.com/swkang87/kpg/blob/39aa2f5f8bb4168a2be2997b130bf3737e202892/docs/reviews/KPG163-v1.0/README.md) · [도면과 토적표](https://github.com/swkang87/kpg/blob/39aa2f5f8bb4168a2be2997b130bf3737e202892/docs/road_publication.md)
+[164차 제품 0.164.0 · eb1dcc3](https://github.com/swkang87/kpg/commit/eb1dcc3efad2e282ce933010304e4575b970a271) · [직전 안건 #61](https://github.com/swkang87/kpg/issues/61) · [이전 계획](https://github.com/swkang87/kpg/blob/eb1dcc3efad2e282ce933010304e4575b970a271/docs/reviews/KPG164-v1.0/README.md) · [도면과 토적표](https://github.com/swkang87/kpg/blob/eb1dcc3efad2e282ce933010304e4575b970a271/docs/road_publication.md)
 
-### 163차 결과
+### 164차 결과
 
-- 임의 배치에서 현재 출력 목록이나 현재 장만 가져오고 위·아래 이동을 지원합니다. 취소 시 원래 배치와 현재 측점을 유지합니다.
+- 번호 없는 도면과 불연속 수동번호를 구분합니다. 같은 장을 다시 선택하면 측점을 유지하고 다른 장에서는 첫 단면을 선택합니다.
 
-### 164차 목표와 순서
+### 165차 목표와 순서
 
-1. 이전·다음 장 옆에서 도면번호와 쪽, 포함 측점을 확인하고 곧바로 이동합니다.
-2. 불연속 수동번호와 번호 없는 도면을 구분하고 전체 보기에서 돌아오는 경로도 확인합니다.
+1. 기존 DXF 출력에서 한 장을 선택하여 별도 발행합니다. 기존 장 번호와 측점 순서·세로줄 위치를 유지합니다.
+2. 한 장으로 다시 그렸을 때 위치가 달라지면 중단합니다. 화면 배치와 전 구간 수량, 다른 장과 기존 판을 보존합니다.
 
 ### 확인 범위
 
