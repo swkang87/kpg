@@ -283,6 +283,49 @@ class SheetDialog(QDialog):
         row.addWidget(buttons, 0, Qt.AlignTop)
 
 
+class ColumnDialog(SheetDialog):
+    def __init__(self, view):
+        super().__init__(view)
+        self.resize(425, 145)
+        self.view = view
+        self.count = QSpinBox()
+        self.count.setRange(0, 99)
+        self.fields.addRow("새로운 줄수", self.count)
+        self.note = QLabel("0은 자동 배치입니다. 선택한 순서를 유지합니다.")
+        self.note.setWordWrap(True)
+        self.body.addWidget(self.note)
+        self.count.setFocus()
+        self.count.selectAll()
+
+    def accept(self):
+        self.count.interpretText()
+        cols = self.count.value()
+        total = len(self.view.plot.positions)
+        if cols > total:
+            self.note.setText(f"현재 배치한 단면은 {total}개입니다.")
+            return
+        per = 0
+        sizes = None
+        if cols:
+            # 기존 한 장의 단면을 새 줄 수에 맞게 나누고 긴 구간은 용지 높이에서 끊는다.
+            size = max(sum(self.view.plot.sizes[i:i+self.view.plot.columns])
+                       for i in range(0, len(self.view.plot.sizes), self.view.plot.columns))
+            per = min(self.view.plot.capacity, (size+cols-1)//cols)
+            sizes = []
+            for start in range(0, total, cols*per):
+                n = min(cols*per, total-start)
+                q, remainder = divmod(n, cols)
+                sizes.extend(q+(j < remainder) for j in range(min(cols, n)))
+        cfg = replace(self.view.cfg, columns=cols, per_column=per, column_counts=sizes)
+        try:
+            self.view.source.draw("횡단면도", cfg)
+        except (ValueError, ArithmeticError) as exc:
+            self.note.setText(str(exc))
+            return
+        self.cfg = cfg
+        super().accept()
+
+
 class StartStation(SheetDialog):
     def __init__(self, view):
         super().__init__(view)
@@ -525,7 +568,7 @@ class Drawing(QDialog):
         view.addAction("전체 보기", self.canvas.fit)
         view.addAction("선택 측점 확대", self.locate)
         placement = bar.addMenu("도면배치(&B)")  # Alt+D는 DXF 출력에 사용한다.
-        self.basic = placement.addAction("기본자료...", self.change)
+        self.basic = placement.addAction("기본자료...", self.change_columns)
         self.basic.setShortcut("F7")
         self.history = []
         self.future = []
@@ -553,7 +596,7 @@ class Drawing(QDialog):
         self.explore = QPushButton("저장 폴더")
         self.explore.setEnabled(False)
         self.explore.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.folder))))
-        for name, fn in (("측점 확대", self.locate), ("전체 보기", self.canvas.fit), ("기본자료  F7", self.change),
+        for name, fn in (("측점 확대", self.locate), ("전체 보기", self.canvas.fit), ("기본자료", self.change),
                          ("토적표 확인", self.table), ("발행 확인", self.review),
                          ("DXF 출력  Alt+D", self.save), ("도면 일괄 출력", lambda: self.save(True))):
             b = QPushButton(name)
@@ -811,6 +854,17 @@ class Drawing(QDialog):
         else:
             rect = QRectF(pos["x"]-20, -pos["y"]-14, 40, 28)
         self.canvas.fitInView(rect, Qt.KeepAspectRatio)
+
+    def change_columns(self):
+        if self.kind != "횡단면도":
+            return self.change()
+        dialog = ColumnDialog(self)
+        try:
+            if dialog.exec():
+                self.refresh(dialog.cfg, index=self.stations.currentData())
+                self.show_sheet(self.plot.positions[self.stations.currentIndex()]["page"])
+        finally:
+            dialog.deleteLater()
 
     def change(self):
         dialog = Basic(self, self.source, self.kind, self.stations.currentData(), self.cfg)
