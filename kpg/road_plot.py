@@ -333,7 +333,9 @@ def _cross(p, rows, cfg, warning):
                         px, py = xy((x+x0)/2, (z+z0)/2)
                         p.text("횡단계획선", (px, py+3), f"1:{grade:.3g}", 2, angle, 10)
                     else:
-                        p.line("횡단계획선", (cx+x*sx, gy+up), (cx+x*sx, top))
+                        # 세 줄 평탄 절토 원도의 세로선은 표 대신 지반을 기준으로 아래 30 mm까지다.
+                        bottom = gy-30 if p.layout >= 7 and common and down == 30 else top
+                        p.line("횡단계획선", (cx+x*sx, gy+up), (cx+x*sx, bottom))
             last = -1e99
             for x, z in ground(r):
                 px, py = xy(x, z)
@@ -522,7 +524,7 @@ class Source:
                 self.item_issue = f"공종 미산정 · {exc}"
             _verify_inputs(self.tracked)
 
-    def draw(self, kind, cfg, *, layout=6):
+    def draw(self, kind, cfg, *, layout=7):
         if cfg.column_counts is not None and (kind != "횡단면도" or layout < 5):
             raise ValueError("이 형식에는 세로줄 배치를 적용할 수 없습니다.")
         if kind not in KINDS or cfg.form not in FORMS:

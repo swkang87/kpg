@@ -239,7 +239,9 @@ class Canvas(QGraphicsView):
             painter.fillPath(outside.subtracted(sheet), QColor("#394552"))
         if self.selected is not None:
             box = self.boxes[self.selected]
-            painter.setPen(QPen(QColor("#29efff"), 0))
+            pen = QPen(QColor("#29efff"), 1.6)
+            pen.setCosmetic(True)
+            painter.setPen(pen)
             painter.drawRect(box)
             painter.setPen(QPen(QColor("#ff4848"), 0))
             painter.drawRect(QRectF(box.x()+box.width()*.24, box.y(), 12, 12))
@@ -671,6 +673,8 @@ class Drawing(QDialog):
         self.pages = QComboBox()
         self.pages.setAccessibleName("쪽과 도면번호로 이동")
         self.pages.setMinimumContentsLength(14)
+        self.pages.setMinimumWidth(186)
+        self.guide.setWordWrap(True)
         self.pages.activated.connect(self.go_page)
         strip.addWidget(self.pages)
         self.stations.currentIndexChanged.connect(self.sync_page)
@@ -699,7 +703,7 @@ class Drawing(QDialog):
 
     def update_tools(self):
         i = self.canvas.selected
-        self.guide.setText("단면 또는 표를 클릭해 줄 선택")
+        self.guide.setText("단면이나 표를 클릭하세요.")
         for action in (self.add_section, self.remove_section):
             action.setEnabled(i is not None)
             action.setToolTip("먼저 단면을 선택하세요.")
@@ -709,14 +713,22 @@ class Drawing(QDialog):
         j = (p["page"]-1)*self.plot.columns+p["column"]-1
         sizes = self.plot.sizes
         if j+1 == len(sizes) or p["column"] == self.plot.columns:
-            self.guide.setText("현재 장의 마지막 줄   ·   Esc 선택 해제")
+            self.guide.setText("마지막 줄 · Esc 선택 해제")
             self.add_section.setToolTip("다음 줄이 없습니다.")
             self.remove_section.setToolTip("다음 줄이 없습니다.")
             return
         end = sum(sizes[:j+1])
         self.add_section.setToolTip(f"{self.stations.itemText(end)} → 현재 줄 맨 위")
         self.remove_section.setToolTip(f"{self.stations.itemText(end-1)} → 다음 줄 맨 아래")
-        self.guide.setText(f"{p['column']}줄 {sizes[j]}단면   →   다음 줄 {sizes[j+1]}단면   ·   Esc 선택 해제")
+        take = sizes[j+1] > 1 and sizes[j] < self.plot.capacity
+        send = sizes[j] > 1 and sizes[j+1] < self.plot.capacity
+        hints = []
+        if take:
+            hints.append("F5  "+self.stations.itemText(end)+" 가져오기")
+        if send:
+            hints.append("F6  "+self.stations.itemText(end-1)+" 보내기")
+        self.guide.setText("   ·   ".join(hints) or "빈 줄 또는 높이 초과로 이동 불가")
+        self.guide.setToolTip("설계 측점과 수량은 유지합니다. Esc로 선택을 해제합니다.")
 
     def reject(self):
         if self.canvas.selected is not None:
@@ -955,7 +967,7 @@ class Drawing(QDialog):
 
     def showEvent(self, event):
         super().showEvent(event)
-        if self.kind == "횡단면도" and self.plot.positions[-1]["page"] > 1:
+        if self.kind == "횡단면도":
             self.show_sheet(self.plot.positions[self.stations.currentIndex()]["page"])
         else:
             self.canvas.fit()
