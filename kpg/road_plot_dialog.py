@@ -98,6 +98,10 @@ class Basic(QDialog):
                 form.addRow("토공테이블", row)
                 flag("ground_only", "작업 대상", "지반선", "지반선+계획선")
                 flag("grid", "눈금표시", "Yes", "No")
+                self.gap = QCheckBox("평탄 절토 좌측 0.5 mm 띄우기")
+                self.gap.setChecked(cfg.rp_gap)
+                self.gap.setToolTip("횡단면도에만 적용합니다. 설계 좌표와 계산 경계는 유지합니다.")
+                form.addRow("RP 표시 간격", self.gap)
             else:
                 self.auto = QCheckBox("폴 최하단 높이 자동")
                 self.auto.setChecked(cfg.pole is None)
@@ -140,6 +144,8 @@ class Basic(QDialog):
                 args[key] = box.value()
         if "pole" in args and self.auto.isChecked():
             args["pole"] = None
+        if "ground_only" in args:
+            args["rp_gap"] = self.gap.isChecked()
         if args.get("first", 0) > args.get("last", 0):
             self.error.setText("끝측점이 시작측점 앞에 있습니다.")
             return
@@ -330,6 +336,7 @@ class Drawing(QDialog):
         file.addAction("발행 자료 확인...", self.review)
         file.addAction("닫기", self.reject)
         view = bar.addMenu("보기(&V)")
+        self.find_sheet = view.addAction("도면번호로 측점 찾기...", lambda: self.table(True))
         self.canvas = Canvas()
         view.addAction("전체 보기", self.canvas.fit)
         view.addAction("선택 측점 확대", self.locate)
@@ -414,7 +421,8 @@ class Drawing(QDialog):
             self.index = index
         self.basic.setText("세로줄 수 변경(&V)..." if self.kind == "횡단면도" else "기본자료...")
         self.preflight.setEnabled(self.kind == "횡단면도")
-        for action in (self.store_slot, self.load_slot, self.number_mode, self.number_offset, self.number_rule):
+        for action in (self.store_slot, self.load_slot, self.number_mode, self.number_offset, self.number_rule,
+                       self.find_sheet):
             action.setVisible(self.kind == "횡단면도")
         self.setWindowTitle(self.kind+"   |   "+self.source.project["name"]+"   /   "+self.source.revision)
         self.cfg = cfg
@@ -431,6 +439,8 @@ class Drawing(QDialog):
                  if self.kind in KINDS[:2] else "동·북 실좌표 (m)")
         if self.kind == "횡단면도":
             scale += f"    {plot.positions[-1]['page']}장    도면번호 {cfg.number_mode} ({cfg.number_offset:+d})"
+            if any("left_gap_mm" in p for p in plot.positions):
+                scale += "    좌측 표시 간격 0.5 mm"
         self.info.setText(f"{scale}     {len(plot.positions)}측점    "+(plot.issues[0] if plot.issues else self.source.warning))
 
     def showEvent(self, event):
@@ -461,8 +471,10 @@ class Drawing(QDialog):
         finally:
             dialog.deleteLater()
 
-    def table(self):
+    def table(self, search=False):
         dialog = CheckTable(self)
+        if search:
+            dialog.query.setFocus()
         try:
             if dialog.exec():
                 self.locate()

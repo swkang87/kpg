@@ -11,7 +11,7 @@ import ezdxf
 from .design_task import _file, _verify_inputs
 from .report import sha256
 from .road_plot import KINDS, Options
-from .road_publication import FIELDS, inspect_plot, project_key, stem, totals
+from .road_publication import BASE_FIELDS, FIELDS, SHEET_FIELDS, inspect_plot, project_key, stem, totals
 
 
 def unit(code):
@@ -114,15 +114,25 @@ def _check_table(folder, table, drawings, source, expected):
     with (folder/name).open(encoding="utf-8-sig", newline="") as stream:
         reader = csv.DictReader(stream)
         rows = list(reader)
-        if tuple(reader.fieldnames or ()) != FIELDS:
+        columns = tuple(reader.fieldnames or ())
+        if columns not in (BASE_FIELDS, FIELDS):
             raise ValueError("측점표 열 구성이 다릅니다.")
     included = [r["측점"] for r in rows if r["도면 포함"] == "포함"]
     if (not rows or table["rows"] != len(rows) or len(included) != table["included"]
             or len({r["측점"] for r in rows}) != len(rows)
             or any(None in r or None in r.values() or r["도면 포함"] not in ("포함", "제외") for r in rows)):
         raise ValueError("누락·중복 측점 또는 도면 포함 범위를 확인하세요.")
+    if columns == FIELDS:
+        positions = drawings[table["basis"]]["positions"] if table["basis"] == "횡단면도" else []
+        by_label = {p["label"]: p for p in positions}
+        for row in rows:
+            pos = by_label.get(row["측점"], {})
+            if (tuple(row[k] for k in SHEET_FIELDS) != tuple(str(pos.get(k, "")) for k in
+                    ("page", "drawing_number", "left_gap_mm"))
+                    or positions and bool(pos) != (row["도면 포함"] == "포함")):
+                raise ValueError("도면의 쪽·번호·표시 간격이 측점표와 다릅니다.")
     if expected is not None:
-        if (rows != [{k: "" if v is None else str(v) for k, v in row.items()} for row in expected]
+        if (rows != [{k: "" if row[k] is None else str(row[k]) for k in columns} for row in expected]
                 or table["totals"] != totals(source.rows) or table["review"] != source.review):
             raise ValueError("현재 판과 측점표 또는 검토 내역이 다릅니다.")
         digest = source.tracked[source.ledger] if source.ledger else None
@@ -130,7 +140,7 @@ def _check_table(folder, table, drawings, source, expected):
             raise ValueError("현재 판의 엑셀과 다릅니다.")
     for r in rows:
         if not r["측점"] or not r[FIELDS[1]] or any(v and not isfinite(float(v))
-                                                for v in (r[k] for k in FIELDS[1:-1])):
+                                                for v in (r[k] for k in BASE_FIELDS[1:-1])):
             raise ValueError("측점표의 숫자를 확인하세요.")
     for field, key in zip(FIELDS[6:8], ("cut_m3", "fill_m3")):
         total = fsum(float(r[field]) for r in rows if r[field])
@@ -163,6 +173,8 @@ def check(folder, source):
         doc = _read(path)
         cfg = Options(**info["options"])
         expected_options = asdict(cfg)
+        if "rp_gap" not in info["options"]:
+            expected_options.pop("rp_gap")
         numbering = {"number_mode", "manual_numbers", "number_offset"}
         if numbering.isdisjoint(info["options"]):
             for key in numbering:  # 150차 이전 발행판
@@ -222,10 +234,14 @@ def changes(previous, current):
         a, b = left[label], right[label]
         if a[FIELDS[1]] != b[FIELDS[1]]:
             raise ValueError("같은 측점명에 서로 다른 누가거리가 있습니다.")
-        for i, field in enumerate(FIELDS[2:], 2):
+        for i, field in enumerate(BASE_FIELDS[2:], 2):
             if a[field] != b[field]:
                 kind = "앞 구간" if i in (6, 7, 10) else "출력 범위" if i == 12 else "단면"
                 result.append((label, kind, field, a[field] or "공란", b[field] or "공란"))
+        if a["도면 포함"] == b["도면 포함"] == "포함":
+            for field in SHEET_FIELDS:
+                if field in a and field in b and a[field] != b[field]:
+                    result.append((label, "도면 배치", field, a[field] or "없음", b[field] or "없음"))
     a, b = (Counter(s["review"]) for s in (old, new))
     for op, items in (("추가", b-a), ("이전만", a-b), ("유지", a&b)):
         result.extend(("전 구간", "검토 "+op, name, str(a[name]), str(b[name])) for name in items)

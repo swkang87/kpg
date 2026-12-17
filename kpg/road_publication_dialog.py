@@ -1,7 +1,7 @@
 """도면 파일명, 출력 양식, 판별 토적표 대조."""
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QCheckBox, QDialog, QDialogButtonBox,
-                               QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
+                               QComboBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
                                QRadioButton, QTableWidget, QTableWidgetItem, QVBoxLayout)
 
 from .road_plot import FORMS
@@ -126,6 +126,25 @@ class CheckTable(QDialog):
         layout.addWidget(line(summary(view)))
         layout.addWidget(line("앞 구간은 저장판의 바로 앞 측점부터입니다. 도면에서 제외한 측점도 전 구간 수량에 포함합니다."))
         rows = inspect_plot(view.source, view.plot, view.cfg)
+        self.rows = rows
+        if view.kind == "횡단면도":
+            bar = QHBoxLayout()
+            self.key = QComboBox()
+            self.key.addItems(["도면번호", "쪽", "측점"])
+            if not view.plot.numbers:
+                self.key.setCurrentIndex(1)
+            self.query = QLineEdit()
+            self.query.setAccessibleName("도면번호별 측점 찾기")
+            self.query.setPlaceholderText("번호 또는 쪽 입력 · 측점은 일부 입력 가능")
+            self.query.setClearButtonEnabled(True)
+            self.query.setStyleSheet("background:white;color:#102a42;font-size:16px;padding:5px")
+            self.count = QLabel()
+            bar.addWidget(self.key)
+            bar.addWidget(self.query, 1)
+            bar.addWidget(self.count)
+            layout.addLayout(bar)
+            self.query.textChanged.connect(self.filter_rows)
+            self.key.currentIndexChanged.connect(self.filter_rows)
         self.grid = grid = QTableWidget(len(rows), len(FIELDS))
         grid.setHorizontalHeaderLabels([s.replace("(", "\n(") for s in FIELDS])
         grid.setAlternatingRowColors(True)
@@ -143,6 +162,12 @@ class CheckTable(QDialog):
         for i in range(len(FIELDS)):
             grid.setColumnWidth(i, max(grid.columnWidth(i)+14, 128 if i == 0 else 91))
         grid.horizontalHeader().setMinimumHeight(54)
+        if view.kind == "횡단면도":
+            for dest, key in enumerate(("쪽", "도면번호"), 1):
+                grid.horizontalHeader().moveSection(grid.horizontalHeader().visualIndex(FIELDS.index(key)), dest)
+        else:
+            for key in ("쪽", "도면번호", "좌측 표시 간격(mm)"):
+                grid.hideColumn(FIELDS.index(key))
         grid.selectRow(view.stations.currentData())
         layout.addWidget(grid, 1)
         notices = list(dict.fromkeys(filter(None, [view.source.warning, view.source.item_issue,
@@ -154,7 +179,23 @@ class CheckTable(QDialog):
         grid.cellDoubleClicked.connect(lambda *_: self.accept())
         buttons(self, layout, "선택 측점 확대")
 
+    def filter_rows(self):
+        query = self.query.text().strip()
+        field = self.key.currentText()
+        hits = []
+        for i, row in enumerate(self.rows):
+            value = row[field]
+            match = not query or (query in value if field == "측점" else str(value) == query and value is not None)
+            self.grid.setRowHidden(i, not match)
+            if match:
+                hits.append(i)
+        self.count.setText(f"{len(hits)}측점" if hits else "일치하는 측점 없음")
+        self.grid.setCurrentCell(hits[0] if hits else -1, 0)
+
     def accept(self):
+        if self.grid.currentRow() < 0 or self.grid.isRowHidden(self.grid.currentRow()):
+            self.notice.setText("이동할 측점을 먼저 선택하세요.")
+            return
         index = self.stations.findData(self.grid.currentRow())
         if index < 0:
             self.notice.setText("도면에서 제외된 측점입니다. 기본자료에서 범위를 확인하세요.")

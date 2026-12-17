@@ -237,9 +237,11 @@ class Difference(QDialog):
             rows = changes(old, new)
             a, b = (p.report["table"]["totals"] for p in (old, new))
             count = sum(1 for r in rows if r[0] != "전 구간")
+            placement = sum(r[1] in ("도면 배치", "출력 범위") for r in rows)
             self.status.setText(f'{old.report["revision"]}   →   {new.report["revision"]}\n'
                                 f'절토 {a["cut_m3"]:,.3f} → {b["cut_m3"]:,.3f} ㎥   ·   '
-                                f'성토 {a["fill_m3"]:,.3f} → {b["fill_m3"]:,.3f} ㎥   ·   측점표 변경 {count}칸')
+                                f'성토 {a["fill_m3"]:,.3f} → {b["fill_m3"]:,.3f} ㎥   ·   측점표 변경 {count}칸'
+                                f'   (배치·범위 {placement}칸)')
             fill(self.table, rows)
             if rows:
                 self.table.selectRow(0)

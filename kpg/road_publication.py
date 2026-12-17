@@ -9,9 +9,11 @@ from shutil import copyfile
 from .design_task import _verify_inputs
 from .report import sha256, write_csv
 
-FIELDS = ("측점", "누가거리(m)", "지반고(m)", "계획고(m)", "절토(㎡)", "성토(㎡)",
+BASE_FIELDS = ("측점", "누가거리(m)", "지반고(m)", "계획고(m)", "절토(㎡)", "성토(㎡)",
           "앞 구간 절토(㎥)", "앞 구간 성토(㎥)", "토사 계산(㎡)", "토사 채택(㎡)",
           "앞 구간 토사(㎥)", "보조선(개)", "도면 포함")
+SHEET_FIELDS = ("쪽", "도면번호", "좌측 표시 간격(mm)")
+FIELDS = BASE_FIELDS + SHEET_FIELDS
 
 
 def project_key(source):
@@ -95,12 +97,15 @@ def inspect_plot(source, plot, cfg):
     if expected != used:
         raise ValueError("도면 측점과 지정한 출력 범위가 다릅니다.")
     records = []
+    pages = {(p["station"], p["face"]): p for p in plot.positions} if plot.kind == "횡단면도" else {}
     for key, r in zip(keys, source.rows):
+        pos = pages.get(key, {})
         numbers = (r["sheet_label"], r["station_m"], r["ground_z_m"], r["design_z_m"],
                    r["cut_m2"], r["fill_m2"], r["cut_m3"], r["fill_m3"],
                    r.get("auto_m2", {}).get("soil"), r.get("area_m2", {}).get("soil"),
                    r.get("volume_m3", {}).get("soil") if r["length_m"] else None,
-                   len(r.get("cad_lines", ())), "포함" if key in used else "제외")
+                   len(r.get("cad_lines", ())), "포함" if key in used else "제외",
+                   pos.get("page"), pos.get("drawing_number"), pos.get("left_gap_mm"))
         records.append(dict(zip(FIELDS, numbers, strict=True)))
     return records
 

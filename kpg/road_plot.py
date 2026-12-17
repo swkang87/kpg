@@ -46,6 +46,7 @@ class Options:
     number_mode: str = "출력안함"
     manual_numbers: str = ""
     number_offset: int = 0
+    rp_gap: bool = False
 
     def sheet_numbers(self, count):
         if (self.number_mode not in NUMBER_MODES or type(self.manual_numbers) is not str
@@ -186,6 +187,8 @@ def _table(p, row, cx, top):
 
 
 def _cross(p, rows, cfg, warning):
+    if type(cfg.rp_gap) is not bool:
+        raise ValueError("좌측 표시 간격 설정을 확인하세요.")
     sx, sy = 1000/cfg.horizontal, 1000/cfg.vertical
     table, drawing = cfg.form != FORMS[1], cfg.form != FORMS[2]
     def ground(r):
@@ -240,7 +243,17 @@ def _cross(p, rows, cfg, warning):
                 if layer == "사용자요소":
                     p.line(layer, xy(*pts[0]), xy(*pts[1]))
                 else:
-                    p.path(layer, [xy(x, z) for x, z in pts])
+                    points = [xy(x, z) for x, z in pts]
+                    if cfg.rp_gap and layer == "횡단계획선":
+                        # RP 평탄 절토에서 관찰한 도면 간격만 적용한다. 수직 경계·설계 좌표는 유지한다.
+                        x, y = points[0]
+                        if (r["surface"] != r["design"] or not all(zy == y for _, zy in points)
+                                or not y < gy or points[1][0] - x <= .5
+                                or not all(z == base for _, z in ground(r))):
+                            raise ValueError(f'{caption(r)}은 좌측 표시 간격을 검증한 평탄 절토 조건이 아닙니다.')
+                        points[0] = (x+.5, y)
+                        p.positions[-1]["left_gap_mm"] = .5
+                    p.path(layer, points)
             if not cfg.ground_only:
                 for index, step in ((0, 1), (-1, -1)):
                     x, z = r["design"][index]
