@@ -21,7 +21,8 @@ def test_paper_gap_only(src, scale):
     b = src.draw("횡단면도", replace(cfg, rp_gap=True))
     for x, y in zip(coords(a.doc, "횡단계획선"), coords(b.doc, "횡단계획선"), strict=True):
         assert y[0][0] - x[0][0] == pytest.approx(.5)
-        assert y[1:] == x[1:]
+        assert [v[0] for v in y[1:]] == [v[0] for v in x[1:]]
+        assert [v[1]-y[0][1] for v in y] == [v[1]-x[0][1] for v in x]
     assert src.rows == original
     src.rows[1]["design"] = [(-3., 98.9), (0., 99.), (3., 99.)]
     with pytest.raises(ValueError, match="평탄"):

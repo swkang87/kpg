@@ -175,6 +175,8 @@ def check(folder, source):
         expected_options = asdict(cfg)
         if "rp_gap" not in info["options"]:
             expected_options.pop("rp_gap")
+        if "rp_start" not in info["options"]:
+            expected_options.pop("rp_start")
         numbering = {"number_mode", "manual_numbers", "number_offset"}
         if numbering.isdisjoint(info["options"]):
             for key in numbering:  # 150차 이전 발행판
@@ -186,7 +188,7 @@ def check(folder, source):
             raise ValueError(f"{kind}의 단위·객체·도면층·출력 설정을 확인하세요.")
         if same:
             layout = info.get("layout", 1)
-            if layout not in (1, 2):
+            if layout not in (1, 2, 3):
                 raise ValueError("지원하지 않는 도면 서식입니다.")
             plot = source.draw(kind, cfg, layout=layout)
             rows = inspect_plot(source, plot, cfg)

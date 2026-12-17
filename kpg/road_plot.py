@@ -47,14 +47,19 @@ class Options:
     manual_numbers: str = ""
     number_offset: int = 0
     rp_gap: bool = False
+    rp_start: bool = False  # 이전 배치의 가산 규칙을 유지한다.
 
     def sheet_numbers(self, count):
-        if (self.number_mode not in NUMBER_MODES or type(self.manual_numbers) is not str
+        if (self.number_mode not in NUMBER_MODES or type(self.manual_numbers) is not str or type(self.rp_start) is not bool
                 or type(self.number_offset) is not int or abs(self.number_offset) > 999999):
             raise ValueError("도면번호 출력 설정을 확인하세요.")
         if self.number_mode == NUMBER_MODES[0]:
             return []
         if self.number_mode == NUMBER_MODES[1]:
+            if self.rp_start and self.number_offset > 0:
+                if self.number_offset + count - 1 > 999999:
+                    raise ValueError("마지막 도면번호가 999999를 넘습니다.")
+                return list(range(self.number_offset, self.number_offset + count))
             numbers = range(1, count+1)
         else:
             fields = [s.strip() for s in self.manual_numbers.split(",")]
@@ -69,7 +74,7 @@ class Options:
 
 
 def defaults(kind):
-    return Options(horizontal=1200 if kind == "종단면도" else 100)
+    return Options(horizontal=1200 if kind == "종단면도" else 100, rp_start=kind == "횡단면도")
 
 
 def caption(row):
@@ -121,7 +126,10 @@ class Plot:
         y = 550 if self.kind == "횡단면도" else 515
         self.text("표제목문자", (x+400, y), self.kind, 10)
         if self.numbers:
-            self.text("표제목문자", (x+565, y), f"도면번호 {self.numbers[page]}", 4, width=100)
+            if cfg.rp_start and cfg.number_mode == NUMBER_MODES[1]:
+                self.text("표제목문자", (x+450, y), f"({self.numbers[page]})", 6, width=52)
+            else:
+                self.text("표제목문자", (x+565, y), f"도면번호 {self.numbers[page]}", 4, width=100)
         self.text("표제목문자", (x+716, y), f"H=1:{cfg.horizontal}   V=1:{cfg.vertical}", 4)
         self.text("표제목문자", (x+90, y), warning or "검토용", 3, width=165)
 
@@ -219,11 +227,19 @@ def _cross(p, rows, cfg, warning):
         col, level = divmod(local, count)
         if not local:
             p.frame(page, cfg, warning)
-        cx = page*840+1.5+(col+.5)*798/cols
+        inset = 14 if p.layout >= 3 and cols == 2 and width <= 385 else 0
+        cx = page*840+1.5+inset+(col+.5)*(798-2*inset)/cols
         cy = 12+(level+.5)*520/count
         gy = cy+min((down+(66 if table else 0)-up)/2+(12 if drawing and table else 0), 260/count-up-4)
         top = gy-down
         base = r["ground_z_m"]
+        if p.layout >= 3 and cfg.rp_gap and drawing and not cfg.ground_only and table:
+            # 평탄 절토의 경계선은 지반 위 20, 표는 수평 계획선 아래 20에서 시작한다.
+            depth = (base-r["design"][0][1])*sy
+            gy = cy+45+depth/2
+            top = gy-depth-20
+            if top-66 < 12+level*520/count or gy+20 > 12+(level+1)*520/count:
+                raise ValueError("평탄 절토 표시가 배치 칸을 벗어납니다. 줄당 단면수를 줄이세요.")
         start = len(p.space)
         p.positions.append(dict(station=r["station_m"], face=r["face"], page=page+1,
                                 center_x=cx, ground_y=gy, elevation=base, label=caption(r),
@@ -452,7 +468,7 @@ class Source:
                 self.item_issue = f"공종 미산정 · {exc}"
             _verify_inputs(self.tracked)
 
-    def draw(self, kind, cfg, *, layout=2):
+    def draw(self, kind, cfg, *, layout=3):
         if kind not in KINDS or cfg.form not in FORMS:
             raise ValueError("도면 종류와 출력 양식을 확인하세요.")
         if (not all(type(n) is int and 1 <= n <= 10000 for n in (cfg.horizontal, cfg.vertical))

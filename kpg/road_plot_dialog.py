@@ -226,6 +226,47 @@ class SheetDialog(QDialog):
         row.addWidget(buttons, 0, Qt.AlignTop)
 
 
+class StartStation(SheetDialog):
+    def __init__(self, view):
+        super().__init__(view)
+        self.resize(440, 156)
+        self.view = view
+        self.station = QComboBox()
+        self.station.setEditable(True)
+        self.station.setInsertPolicy(QComboBox.NoInsert)
+        self.station.setCompleter(None)
+        self.station.addItems([caption(r) for r in view.source.rows])
+        self.station.setCurrentIndex(view.cfg.first)
+        self.fields.addRow("시작측점 (STA.)", self.station)
+        self.notice = QLabel("이 측점부터 끝까지 다시 배치합니다. 전체 수량은 유지됩니다.")
+        self.notice.setWordWrap(True)
+        self.body.addWidget(self.notice)
+        self.station.setFocus()
+        self.station.lineEdit().selectAll()
+
+    def accept(self):
+        text = self.station.currentText().strip()
+        rows = self.view.source.rows
+        matches = [i for i,r in enumerate(rows) if caption(r) == text]
+        if not matches:
+            import re
+            match = re.fullmatch(r"(-?)(?:(\d+)\+)?(\d+(?:\.\d+)?)", text)
+            if match:
+                sign, km, offset = match.groups()
+                if not km or float(offset) < 1000:
+                    m = (float(km or 0)*1000+float(offset))*(-1 if sign else 1)
+                    matches = [i for i,r in enumerate(rows) if abs(r["station_m"]-m) < .00005]
+        if len(matches) != 1:
+            self.notice.setText("같은 거리의 직전·직후를 목록에서 선택하세요." if matches
+                                else "저장판에 있는 측점을 지정하세요.")
+            return
+        index = matches[0]
+        single = len(rows)-index <= 2
+        self.cfg = replace(self.view.cfg, first=index, last=None, interval=0,
+                           columns=len(rows)-index if single else 0, per_column=1 if single else 0)
+        super().accept()
+
+
 class SheetSlot(SheetDialog):
     def __init__(self, parent, numbers, saving):
         super().__init__(parent, "도면배치저장" if saving else "도면배치 불러오기")
@@ -269,6 +310,8 @@ class SheetNumbers(SheetDialog):
             self.offset.setRange(-999999, 999999)
             self.offset.setValue(self.cfg.number_offset)
             self.fields.addRow("도면번호에 더해주는 값", self.offset)
+            if self.cfg.rp_start:
+                self.body.addWidget(QLabel("자동출력은 양수 입력 시 그 번호부터 시작합니다."))
             self.offset.setFocus()
             self.offset.selectAll()
         else:
@@ -336,11 +379,13 @@ class Drawing(QDialog):
         file.addAction("발행 자료 확인...", self.review)
         file.addAction("닫기", self.reject)
         view = bar.addMenu("보기(&V)")
+        self.move_station = view.addAction("측점 이동(&M)...", self.move_start)
+        self.move_station.setShortcut("F4")
         self.find_sheet = view.addAction("도면번호로 측점 찾기...", lambda: self.table(True))
         self.canvas = Canvas()
         view.addAction("전체 보기", self.canvas.fit)
         view.addAction("선택 측점 확대", self.locate)
-        placement = bar.addMenu("도면배치(&B)")
+        placement = bar.addMenu("도면배치(&B)")  # Alt+D는 DXF 출력에 사용한다.
         self.basic = placement.addAction("기본자료...", self.change)
         self.basic.setShortcut("F7")
         toolbar = QHBoxLayout()
@@ -371,6 +416,17 @@ class Drawing(QDialog):
         for b in self.findChildren(QPushButton):
             b.setAutoDefault(False)
         self.refresh(cfg)
+
+    def move_start(self):
+        dialog = StartStation(self)
+        try:
+            if dialog.exec():
+                self.refresh(dialog.cfg, index=dialog.cfg.first)
+                self.canvas.fit()
+        except (ValueError, ArithmeticError, OSError) as exc:
+            self.info.setText("측점 이동 보류    "+str(exc))
+        finally:
+            dialog.deleteLater()
 
     def numbering(self, adding):
         dialog = SheetNumbers(self, adding)
@@ -422,7 +478,7 @@ class Drawing(QDialog):
         self.basic.setText("세로줄 수 변경(&V)..." if self.kind == "횡단면도" else "기본자료...")
         self.preflight.setEnabled(self.kind == "횡단면도")
         for action in (self.store_slot, self.load_slot, self.number_mode, self.number_offset, self.number_rule,
-                       self.find_sheet):
+                       self.find_sheet, self.move_station):
             action.setVisible(self.kind == "횡단면도")
         self.setWindowTitle(self.kind+"   |   "+self.source.project["name"]+"   /   "+self.source.revision)
         self.cfg = cfg
