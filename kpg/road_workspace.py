@@ -472,6 +472,8 @@ class RoadBar(QWidget):
         planning = cross.addMenu("횡단계획(&C)")
         planning.addAction("횡단계획/토공량계산(&D)", lambda: self.show_view(2))
         link(planning, "횡단토공량계산(&D)", editor.mass_button, lambda: editor.open_mass(command="all"))
+        self.station_info = planning.addAction("측점정보 보기(&V)", self.show_station_info)
+        planning.addSeparator()
         link(planning, "단면 편집...", editor.section_button)
         link(cross.addMenu("토공량조정/계산(&E)"), "토공량조정(&A)...", editor.mass_button,
              lambda: editor.open_mass(command="sheet"))
@@ -617,6 +619,20 @@ class RoadBar(QWidget):
         super().resizeEvent(event)
         self._width_label()
 
+    def show_station_info(self):
+        from .station_info import StationInfo
+        ed = self.ed
+        ed._commit_focus()
+        if not self.station_info.isEnabled() or not ed.record or ed.doc.site:
+            return
+        dialog = StationInfo(ed, ed.state.project, ed.model.rows, ed.index)
+        try:
+            if dialog.exec():
+                self.show_view(2)
+                ed.select(dialog.grid.currentIndex().row())
+        finally:
+            dialog.deleteLater()
+
     def edit_ground(self):
         from .cross_ground_dialog import CrossGroundDialog
         ed = self.ed
@@ -678,6 +694,7 @@ class RoadBar(QWidget):
         self.picker.setEnabled(ready)
         self.reload_ground.setEnabled(ready)
         self.cross_ground.setEnabled(ready)
+        self.station_info.setEnabled(ready)
         planning = ed.views.focus_plot == 2
         can_draw = planning and ready and not ed.views._overlay
         if not can_draw:

@@ -470,6 +470,11 @@ class Drawing(QDialog):
         placement = bar.addMenu("도면배치(&B)")  # Alt+D는 DXF 출력에 사용한다.
         self.basic = placement.addAction("기본자료...", self.change)
         self.basic.setShortcut("F7")
+        self.next_sheet = placement.addAction("다음장 도면 배치(&N)", lambda: self.turn_sheet(1))
+        self.next_sheet.setShortcut("Ctrl+PgDown")
+        self.previous_sheet = placement.addAction("이전장 도면 배치", lambda: self.turn_sheet(-1))
+        self.previous_sheet.setShortcut("Ctrl+PgUp")
+        self.prior_layout = None
         self.custom = placement.addAction("임의 횡단면 배치(&R)...", self.pick_sections)
         self.custom.setShortcut("Ctrl+F5")
         toolbar = QHBoxLayout()
@@ -500,6 +505,46 @@ class Drawing(QDialog):
         for b in self.findChildren(QPushButton):
             b.setAutoDefault(False)
         self.refresh(cfg)
+
+    def turn_sheet(self, step):
+        current = self.stations.currentIndex()
+        positions = self.plot.positions
+        page = positions[current]["page"] + step
+        target = next((i for i, pos in enumerate(positions) if pos["page"] == page), None)
+        try:
+            if page == 0 and self.prior_layout:
+                cfg, index = self.prior_layout
+                self.refresh(cfg, index=index)
+                page = self.plot.positions[self.stations.currentIndex()]["page"]
+            elif target is None:
+                hint = "마지막 도면입니다." if step > 0 else "첫 도면입니다."
+                if self.prior_layout:
+                    hint += "   마지막 두 단면만 출력합니다.   Ctrl+PgUp으로 이전 배치 복원"
+                self.info.setText(hint)
+                return
+            elif (step > 0 and self.cfg.columns == self.cfg.per_column == 1
+                  and len(positions)-target == 2 and self.cfg.number_mode == NUMBER_MODES[0]):
+                # RP5 1행 1열의 마지막 두 단면은 한 장에 나란히 놓는다.
+                # 임의 순서, 간격과 전후 구분은 기존 출력 목록에서 그대로 가져온다.
+                order = [self.stations.itemData(i) for i in range(target, len(positions))]
+                cfg = replace(self.cfg, first=0, last=None, interval=0, selection=order, columns=2)
+                prior = self.cfg, self.stations.currentData()
+                self.refresh(cfg, index=order[0])
+                self.prior_layout = prior
+                self.info.setText("다음장   ·   마지막 두 단면만 출력합니다.   Ctrl+PgUp으로 이전 배치 복원")
+                return
+            else:
+                self.stations.setCurrentIndex(target)
+                self.index = self.stations.currentData()
+            self.show_sheet(page)
+        except (ValueError, ArithmeticError, OSError) as exc:
+            self.info.setText("도면 배치 보류    "+str(exc))
+
+    def show_sheet(self, page):
+        self.canvas.fitInView(QRectF(840*(page-1)-4, -564, 808, 568), Qt.KeepAspectRatio)
+        number = f"   도면번호 {self.plot.numbers[page-1]}" if self.plot.numbers else ""
+        self.info.setText(f"{page}/{self.plot.positions[-1]['page']}쪽{number}   ·   {self.stations.currentText()}"
+                          f"   ·   수평 1/{self.cfg.horizontal}   수직 1/{self.cfg.vertical}   ·   전체 보기로 모든 장 확인")
 
     def pick_sections(self):
         dialog = ArrangeSections(self)
@@ -574,11 +619,12 @@ class Drawing(QDialog):
         self.basic.setText("세로줄 수 변경(&V)..." if self.kind == "횡단면도" else "기본자료...")
         self.preflight.setEnabled(self.kind == "횡단면도")
         for action in (self.store_slot, self.load_slot, self.number_mode, self.number_offset, self.number_rule,
-                       self.find_sheet, self.move_station, self.custom):
+                       self.find_sheet, self.move_station, self.custom, self.next_sheet, self.previous_sheet):
             action.setVisible(self.kind == "횡단면도")
         self.setWindowTitle(self.kind+"   |   "+self.source.project["name"]+"   /   "+self.source.revision)
         self.cfg = cfg
         self.plot = plot
+        self.prior_layout = None
         self.canvas.show_plot(plot)
         self.stations.clear()
         for i in cfg.selection or range(len(self.source.rows)):
@@ -600,7 +646,10 @@ class Drawing(QDialog):
 
     def showEvent(self, event):
         super().showEvent(event)
-        self.canvas.fit()
+        if self.kind == "횡단면도" and self.plot.positions[-1]["page"] > 1:
+            self.show_sheet(self.plot.positions[self.stations.currentIndex()]["page"])
+        else:
+            self.canvas.fit()
 
     def locate(self):
         self.index = self.stations.currentData()

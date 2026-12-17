@@ -1,5 +1,5 @@
 """종단 접선과 대칭 포물선에서 중심 계획고를 구하고 표준횡단을 구성한다."""
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from collections.abc import Sequence
 from dataclasses import dataclass
 from fractions import Fraction
@@ -40,6 +40,19 @@ class Profile:
     end_sta_m: float
     _points: tuple[_VPI, ...]
     _grades: tuple[Fraction, ...]
+
+    def grade_pct(self, station_m: float) -> float:
+        """측점정보용 접선 구배. 교점은 진입측, 시점은 첫 구간을 표시한다."""
+        s = _read(station_m, "종단 측점")
+        if not self._points[0].station <= s <= self._points[-1].station:
+            raise ValueError("종단 측점 범위를 확인하세요")
+        i = max(0, bisect_left(self._points, s, key=attrgetter("station")) - 1)
+        for j in (i, i + 1):
+            v = self._points[j]
+            if abs(s - v.station) < v.half:
+                ratio = (s - v.station + v.half) / (2 * v.half)
+                return _out(100 * (self._grades[j-1] * (1-ratio) + self._grades[j] * ratio))
+        return _out(100 * self._grades[i])
 
     def at(self, station_m: float) -> float:
         """누가거리의 포장 상면 중심고다. 종곡선 안에서 VPI 자체는 통과하지 않는다."""
