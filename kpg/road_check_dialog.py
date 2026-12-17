@@ -87,9 +87,13 @@ class Review(QDialog):
         self.go.setEnabled(False)
         self.path.textChanged.connect(self.clear)
         self.path.returnPressed.connect(self.load)
-        if view.folder:
-            self.path.setText(str(view.folder))
+        from .road_navigation import last_publication
+        folder = view.folder or last_publication(view.source)
+        if folder:
+            self.path.setText(str(folder))
             self.load()
+            if not view.folder and self.result:
+                self.status.setText("직전 발행   /   " + self.status.text())
 
     def clear(self):
         self.result = None

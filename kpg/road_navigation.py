@@ -1,4 +1,6 @@
 """측점 목록의 한 단면 이동과 도서별 선택 복원. 계산판에는 기록하지 않는다."""
+import re
+
 from PySide6.QtCore import QSettings, Qt, Signal
 from PySide6.QtWidgets import QLineEdit, QTableView
 
@@ -58,6 +60,31 @@ class StationTable(QTableView):
 
 def _settings():
     return QSettings(QSettings.Format.IniFormat, QSettings.Scope.UserScope, "Gwanbo", "KPG")
+
+
+def remember_publication(source, folder):
+    """기본 위치에 발행한 폴더 이름만 보관한다. 다른 위치에 발행하면 이전 연결을 끊는다."""
+    settings = _settings()
+    if folder.parent == source.path.parent.parent:
+        settings.setValue("road/lastPublication", [source.tracked[source.path], folder.name])
+    else:
+        settings.remove("road/lastPublication")
+    settings.sync()
+
+
+def last_publication(source):
+    last = _settings().value("road/lastPublication")
+    if (not isinstance(last, list) or len(last) != 2 or last[0] != source.tracked[source.path]
+            or not isinstance(last[1], str) or not re.fullmatch(r"road-cad-[0-9]{8}-[0-9]{6}-[a-f0-9]{10}", last[1])):
+        return None
+    parent = source.path.parent.parent
+    folder = parent / last[1]
+    try:
+        if folder.resolve(strict=True) == parent.resolve() / folder.name and folder.is_dir():
+            return folder
+    except (OSError, RuntimeError):
+        pass
+    return None
 
 
 def remember(edition, station):

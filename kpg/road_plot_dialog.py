@@ -1193,6 +1193,8 @@ class Drawing(QDialog):
                     return
             folder, report = self.source.publish(dialog.folder, settings, name=dialog.filename,
                                                  include_table=dialog.table.isChecked())
+            from .road_navigation import remember_publication
+            remember_publication(self.source, folder)
             self.folder = folder
             self.output = dialog.folder
             self.explore.setEnabled(True)
