@@ -149,7 +149,7 @@ class CheckTable(QDialog):
             layout.addLayout(bar)
             self.query.textChanged.connect(self.filter_rows)
             self.key.currentIndexChanged.connect(self.filter_rows)
-        self.grid = grid = QTableWidget(len(rows), len(FIELDS))
+        self.grid = grid = QTableWidget(len(rows), len(FIELDS), self)
         grid.setHorizontalHeaderLabels([s.replace("(", "\n(") for s in FIELDS])
         grid.setAlternatingRowColors(True)
         grid.setEditTriggers(QAbstractItemView.NoEditTriggers)
@@ -164,7 +164,9 @@ class CheckTable(QDialog):
                 grid.setItem(i, j, item)
         grid.ensurePolished()
         grid.resizeColumnsToContents()
-        station_width = max(grid.fontMetrics().horizontalAdvance(row[FIELDS[0]]) for row in rows) + 30
+        labels = [row[FIELDS[0]] for row in rows]
+        labels.append("000+000.0000 직후")
+        station_width = max(grid.fontMetrics().horizontalAdvance(s) for s in labels) + 30
         for i in range(len(FIELDS)):
             grid.setColumnWidth(i, max(grid.columnWidth(i)+14, max(164, station_width) if i == 0 else 91))
         grid.horizontalHeader().setMinimumHeight(54)

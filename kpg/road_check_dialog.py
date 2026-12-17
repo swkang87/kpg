@@ -3,7 +3,7 @@ from pathlib import Path
 
 import ezdxf
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QFileDialog, QHBoxLayout,
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLayout,
                                QHeaderView, QLineEdit, QPushButton, QTableWidget, QTableWidgetItem,
                                QVBoxLayout)
 
@@ -283,10 +283,23 @@ class LayoutReview(QDialog):
         rows = plot.layout_checks
         count = sum(bool(r["notes"]) for r in rows)
         layout.addWidget(line(f'{rows[-1]["page"]}장   ·   {len(rows)}단면   ·   배치 확인 {count}단면'))
-        self.table = grid(("쪽", "도면번호", "측점", "문자 · 표 배치"))
+        controls = QHBoxLayout()
+        layout.addLayout(controls)
+        self.pages = QComboBox()
+        self.pages.addItem("모든 장")
+        for page in range(1,rows[-1]["page"]+1):
+            code = f" · {plot.numbers[page-1]}번" if plot.numbers else ""
+            self.pages.addItem(f"{page}쪽"+code)
+        self.warnings = QCheckBox("경고만 보기")
+        self.count = line("")
+        controls.addWidget(self.pages)
+        controls.addWidget(self.warnings)
+        controls.addWidget(self.count, 1)
+        self.table = grid(("쪽", "도면번호", "세로줄·단", "측점", "문자 · 표 배치"))
         fill(self.table, [(str(r["page"]), str(plot.numbers[r["page"]-1]) if plot.numbers else "—",
+                           f'{p["column"]}줄 {p["level"]}단',
                            r["label"], " / ".join(r["notes"]) or "표시 경고 없음")
-                          for r in rows])
+                          for r,p in zip(rows,plot.positions,strict=True)])
         self.table.setWordWrap(True)
         self.table.resizeRowsToContents()
         layout.addWidget(self.table)
@@ -306,9 +319,25 @@ class LayoutReview(QDialog):
         if printing:
             action(bottom, "확인 후 출력", self.accept)
         bottom.addStretch()
-        action(bottom, "측점으로 이동", lambda: self.done(2))
+        self.go = action(bottom, "측점으로 이동", lambda: self.done(2))
         action(bottom, "취소" if printing else "닫기", self.reject)
-        self.table.doubleClicked.connect(lambda: self.done(2))
+        self.table.doubleClicked.connect(self.go.click)
+        self.pages.currentIndexChanged.connect(self.filter_rows)
+        self.warnings.toggled.connect(self.filter_rows)
+        self.filter_rows()
+
+    def filter_rows(self):
+        page = self.pages.currentIndex()
+        visible = []
+        for i, row in enumerate(self.plot.layout_checks):
+            show = (not page or row["page"] == page) and (not self.warnings.isChecked() or row["notes"])
+            self.table.setRowHidden(i, not show)
+            if show:
+                visible.append(i)
+        self.count.setText(f"표시 {len(visible)}단면   ·   목록만 좁히며 출력 범위는 유지합니다.")
+        self.go.setEnabled(bool(visible))
+        if self.table.currentRow() not in visible:
+            self.table.setCurrentCell(visible[0] if visible else -1,0)
 
     def inspect_units(self):
         path, _ = QFileDialog.getOpenFileName(self, "삽입 단위를 확인할 외부 DXF 사본", "", "도면 (*.dxf)")
