@@ -915,9 +915,11 @@ class Drawing(QDialog):
                        self.add_section, self.remove_section, self.undo_layout, self.redo_layout):
             action.setVisible(self.kind == "횡단면도")
         self.setWindowTitle(self.kind+"   |   "+self.source.project["name"]+"   /   "+self.source.revision)
+        if (self.kind != "횡단면도" or self.cfg.selection != cfg.selection
+                or self.cfg.first != cfg.first or self.cfg.last != cfg.last):
+            self.prior_layout = None
         self.cfg = cfg
         self.plot = plot
-        self.prior_layout = None
         self.canvas.show_plot(plot)
         self.strip.setVisible(self.kind == "횡단면도")
         self.update_tools()
@@ -938,6 +940,7 @@ class Drawing(QDialog):
             if (row["station_m"], row["face"]) in keys or (row["station_m"], None) in keys:
                 self.stations.addItem(caption(row), i)
         self.stations.setCurrentIndex(max(0, self.stations.findData(self.index)))
+        self.index = self.stations.currentData()
         self.folder = None
         self.explore.setEnabled(False)
         scale = (f"유효범위 800 x 560 mm     수평 SCALE {cfg.horizontal}     수직 SCALE {cfg.vertical}"
@@ -1027,10 +1030,18 @@ class Drawing(QDialog):
         try:
             answer = dialog.exec()
             if answer == 2:
-                if cfg is not None:
+                i = dialog.table.currentRow()
+                if i < 0 or dialog.table.isRowHidden(i):
+                    return False
+                target = plot.positions[i]
+                current = next((j for j,p in enumerate(self.plot.positions)
+                                if self.kind == "횡단면도" and p["station"] == target["station"]
+                                and p["face"] == target["face"]), None)
+                if current is None:
                     self.kind = "횡단면도"
                     self.refresh(cfg)
-                self.stations.setCurrentIndex(dialog.table.currentRow())
+                    current = i
+                self.stations.setCurrentIndex(current)
                 self.locate()
             return answer == QDialog.Accepted
         finally:
