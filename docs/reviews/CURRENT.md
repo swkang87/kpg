@@ -1,26 +1,25 @@
-# KPG 작업계획 · [GitHub 이슈 #68](https://github.com/swkang87/kpg/issues/68) · KPG171-v1.0
+# KPG 작업계획 · [GitHub 이슈 #69](https://github.com/swkang87/kpg/issues/69) · KPG172-v1.0
 
-[계획 전문](KPG171-v1.0/README.md) · [170차 제품 기준판](https://github.com/swkang87/kpg/commit/d807605c4f971dc96573998d26c3a7eb5d57c95e) · [이전 안건 #67](https://github.com/swkang87/kpg/issues/67) · [직전 계획 고정 링크](https://github.com/swkang87/kpg/blob/d807605c4f971dc96573998d26c3a7eb5d57c95e/docs/reviews/CURRENT.md)
+[계획 전문](KPG172-v1.0/README.md) · [171차 제품 기준판](https://github.com/swkang87/kpg/commit/f9db941b085985d6d82bbb6d5a68aef9ecfe588d) · [이전 안건 #68](https://github.com/swkang87/kpg/issues/68) · [직전 계획 고정 링크](https://github.com/swkang87/kpg/blob/f9db941b085985d6d82bbb6d5a68aef9ecfe588d/docs/reviews/CURRENT.md)
 
-[의견 남기기](https://github.com/swkang87/kpg/issues/68#issuecomment-new) · [연결 이슈 초안](https://github.com/swkang87/kpg/issues/new?title=KPG171-v1.0-Claude&body=%2368%20KPG171-v1.0%20d807605%0A) · [회신 확인 방법](README.md)
+[의견 남기기](https://github.com/swkang87/kpg/issues/69#issuecomment-new) · [연결 이슈 초안](https://github.com/swkang87/kpg/issues/new?title=KPG172-v1.0-Claude&body=%2369%20KPG172-v1.0%20f9db941%0A) · [회신 확인 방법](README.md)
 
-## KPG171-v1.0 · 횡단면도 장 경계와 여러 장 연속 편집
+## KPG172-v1.0 · 횡단면도 토공표의 구성과 선종류·문자·출력 양식
 
-[170차 제품 0.170.0 · d807605](https://github.com/swkang87/kpg/commit/d807605c4f971dc96573998d26c3a7eb5d57c95e) · [직전 안건 #67](https://github.com/swkang87/kpg/issues/67) · [이전 계획](https://github.com/swkang87/kpg/blob/d807605c4f971dc96573998d26c3a7eb5d57c95e/docs/reviews/KPG170-v1.0/README.md) · [도면과 토적표](https://github.com/swkang87/kpg/blob/d807605c4f971dc96573998d26c3a7eb5d57c95e/docs/road_publication.md)
+[171차 제품 0.171.0 · f9db941](https://github.com/swkang87/kpg/commit/f9db941b085985d6d82bbb6d5a68aef9ecfe588d) · [직전 안건 #68](https://github.com/swkang87/kpg/issues/68) · [이전 계획](https://github.com/swkang87/kpg/blob/f9db941b085985d6d82bbb6d5a68aef9ecfe588d/docs/reviews/KPG171-v1.0/README.md) · [도면과 토적표](https://github.com/swkang87/kpg/blob/f9db941b085985d6d82bbb6d5a68aef9ecfe588d/docs/road_publication.md)
 
-### 170차 결과
+### 171차 결과
 
-- RP5 MR 합성 도로에서 도면배치 F6과 F5로 왼쪽 줄 맨 위와 오른쪽 줄 아래 사이를 이동하고, F7로 세 줄을 지정해 F2 저장·F3 복원을 확인했습니다. KPG에서도 실제 창에서 같은 순서를 확인하고 다시 실행한 뒤 복원했습니다. 이동할 측점과 현재 장만 출력할 때의 범위를 표시합니다.
-- AutoCAD 2023 명령행에서 RP5 DWG 사본과 KPG 재개본을 대조했습니다. 세 줄의 평탄 절토 합성판에서 지반선 15점, 중복을 제외한 계획선·경계선 12개, 표의 문자 정렬점 12개가 일치했습니다. 도면 단위, 선 중복과 표의 전체 구성은 다릅니다. 다른 사면·축척으로 일반화하지 않습니다.
-- 43단면 중 5단면을 배치했습니다. 30번의 직전·직후를 구별하고 31번만 발행해 1단면 DXF와 전 구간 43행 측점표를 확인했습니다. 설계 수량식은 그대로입니다.
-- 0.170.0에서 전체 검사 여섯 묶음 3,682건 통과, 11건 건너뜀, 12건 선택 제외입니다. 마지막 세로선 등을 수정한 뒤 관련 검사 154건을 다시 통과했습니다. 별도 검사와 전체 건수를 더하지 않았습니다.
+- RP5 MR에서 기본값으로 한 줄 세 단면이 배치됐습니다. 한 줄 두 단면을 입력했을 때 남는 한 단면이 같은 장 오른쪽에 놓였습니다. F7로 한 줄을 지정하고 10 m를 선택한 뒤 F6으로 20 m가 빠지고 F5로 복귀했습니다. 다시 F6 후 다음장 도면 배치에서 20 m만 확인했습니다.
+- KPG에서 자동 체크, 장 끝 F5·F6, 선택 복원과 넓은 단면 선택을 보완했습니다. 실제 창에서 기본값·단면 이동·다음 장·실행 취소·다시 실행·F2와 F3을 확인했습니다. 수동번호의 장수 변경은 차단합니다. RP의 불연속 수동번호 이동은 미확인입니다.
+- AutoCAD 2023 명령행에서 기본 한 줄과 세 줄은 각각 지반점 15개·고유 선분 12개·주요 문자 기준점 12개, 마지막 장은 5개·4개·4개 일치했습니다. 1/100 양측 연장 평탄 절토 합성판에 한정합니다. 43단면 중 5개를 선택한 불연속 번호의 장별 발행에서 추가 측점과 직전·직후가 보존됐습니다. 도면 단위·표 전체·선 중복은 다릅니다.
+- 관련 검사 160건이 통과했습니다. 직원 첫 사용과 실제 업무 자료는 대기 중입니다.
 
-### 171차 목표와 순서
+### 172차 목표와 순서
 
-1. RP5에서 한 장을 넘는 단일 합성 도로만 사용합니다. 마지막 세로줄에 F5·F6을 실행했을 때 이웃 장의 측점과 번호가 유지되는지 확인합니다. 이웃 장 또는 끝단 동작을 직접 확인하기 전에는 KPG의 장 경계 제한을 유지합니다.
-2. 확인한 동작을 기존 배치 창에 연결합니다. 도면번호가 없는 배치, 불연속 수동번호, 마지막 장의 한 단면, 추가 측점과 직전·직후가 걸친 경계에서 확인합니다. F2·F3와 실행 취소 후 선택 위치 및 출력 범위를 비교합니다.
-3. 여러 장에 걸친 출력에서 누락·중복, 설계 측점, 수동값과 전 구간 토적표를 대조합니다. AutoCAD 2023에서 장별 재개와 선·문자 좌표를 확인합니다. 표와 선이 넓은 단면의 선택 범위도 점검합니다.
-4. 직원 의견은 별도로 받습니다. 실제 소규모 과업에서 시작·재개·토적표·도면 출력까지 걸린 시간과 첫 중단 지점을 기록합니다.
+1. RP5 기본판과 마지막 한 단면 DWG에서 토공표의 병합 칸과 실제 선분, 주요 문자 기준점·높이와 선종류를 확인합니다.
+2. KPG의 기존 토공표 표시·숨김과 전체·토적표없이·토적표만 흐름에 반영합니다. 공종판의 입력 원값·채택값과 미산정 공종을 구분하고 추정 수량을 채우지 않습니다.
+3. AutoCAD 2023에서 저장 후 재개한 결과를 대조합니다. 단위·폰트·공종 차이와 검증 범위를 기록하고 기존 발행판 재검사를 유지합니다.
 
 ### 확인 범위
 
