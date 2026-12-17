@@ -1,30 +1,30 @@
-# KPG 작업계획 · [GitHub 이슈 #41](https://github.com/swkang87/kpg/issues/41) · KPG144-v1.0
+# KPG 작업계획 · [GitHub 이슈 #42](https://github.com/swkang87/kpg/issues/42) · KPG145-v1.0
 
-[계획 전문](KPG144-v1.0/README.md) · [143차 제품 기준판](https://github.com/swkang87/kpg/commit/84052827ed9b917e2cb4ca02a6d37735118ae3cc) · [이전 안건 #40](https://github.com/swkang87/kpg/issues/40) · [직전 계획 고정 링크](https://github.com/swkang87/kpg/blob/84052827ed9b917e2cb4ca02a6d37735118ae3cc/docs/reviews/CURRENT.md)
+[계획 전문](KPG145-v1.0/README.md) · [144차 제품 기준판](https://github.com/swkang87/kpg/commit/4ed9a4d0ba43bf9d4b101b277ab4b39eeb9a234a) · [이전 안건 #41](https://github.com/swkang87/kpg/issues/41) · [직전 계획 고정 링크](https://github.com/swkang87/kpg/blob/4ed9a4d0ba43bf9d4b101b277ab4b39eeb9a234a/docs/reviews/CURRENT.md)
 
-[의견 남기기](https://github.com/swkang87/kpg/issues/41#issuecomment-new) · [연결 이슈 초안](https://github.com/swkang87/kpg/issues/new?title=KPG144-v1.0-Claude&body=%2341%20KPG144-v1.0%208405282%0A) · [회신 확인 방법](README.md)
+[의견 남기기](https://github.com/swkang87/kpg/issues/42#issuecomment-new) · [연결 이슈 초안](https://github.com/swkang87/kpg/issues/new?title=KPG145-v1.0-Claude&body=%2342%20KPG145-v1.0%204ed9a4d%0A) · [회신 확인 방법](README.md)
 
-## KPG144-v1.0 · 도형 수정·특징점·도면층과 단축 입력
+## KPG145-v1.0 · 설계와 독립 CAD 간 평면·종단·횡단 연결
 
-[143차 제품 0.143.0 · 8405282](https://github.com/swkang87/kpg/commit/84052827ed9b917e2cb4ca02a6d37735118ae3cc) · [직전 안건 #40](https://github.com/swkang87/kpg/issues/40) · [이전 계획](https://github.com/swkang87/kpg/blob/84052827ed9b917e2cb4ca02a6d37735118ae3cc/docs/reviews/KPG143-v1.0/README.md) · [독립 CAD 설명](https://github.com/swkang87/kpg/blob/84052827ed9b917e2cb4ca02a6d37735118ae3cc/docs/cad.md)
+[144차 제품 0.144.0 · 4ed9a4d](https://github.com/swkang87/kpg/commit/4ed9a4d0ba43bf9d4b101b277ab4b39eeb9a234a) · [직전 안건 #41](https://github.com/swkang87/kpg/issues/41) · [이전 계획](https://github.com/swkang87/kpg/blob/4ed9a4d0ba43bf9d4b101b277ab4b39eeb9a234a/docs/reviews/KPG144-v1.0/README.md) · [독립 CAD 설명](https://github.com/swkang87/kpg/blob/4ed9a4d0ba43bf9d4b101b277ab4b39eeb9a234a/docs/cad.md)
 
-### 143차 결과
+### 144차 결과
 
-- 설계 홈과 도로 주창에서 독립 CAD를 엽니다. 모델 공간 좌표, 확대와 이동, 선과 연결선, 중심과 반지름으로 원, 세 점으로 호, 거리 계산, 단일·창·창걸침 선택을 지원합니다. 설계 자동 반영은 없습니다.
-- RP5와 KPG에서 같은 순서로 원·호·연결선을 그린 뒤 완전 포함 선택으로 두 도형을 잡았습니다. 두 번째 점 반대편에 그려지던 호를 고치고 양방향과 큰 호를 확인했습니다. RP5 창걸침에서는 연결선까지 3개를 복사했습니다.
-- AutoCAD 2023 명령행 편집·DWG 저장·재개에서 세 판 모두 기존 도형 3개씩과 추가선 한 개씩을 확인했습니다. KPG 신규 도면은 m를 유지했지만 RP5 원도와 KPG를 거친 사본은 단위 미지정에서 m로 바뀌었습니다. 좌표 대조와 단위 판정을 분리하고 무단위 도면은 경고합니다. 외부 CAD의 단위 보존은 미결입니다.
-- 전체 자동 검사 3,583건 통과, 11건 건너뜀, 12건 선택 제외입니다. 안내 보강 후 관련 24건도 통과했습니다.
+- 벡터수정의 선택, Enter, 기준점, 복사점 순서를 양쪽에서 직접 확인했습니다. 창걸침으로 세 도형을 골라 RP5의 실제 변위를 KPG에 입력했습니다. 양쪽 저장판의 여섯 도형은 좌표, 반지름, 각도, 도면층과 종류를 소수점 7자리로 대조했을 때 일치했습니다.
+- AutoCAD 2023 명령행에서 두 판을 각각 편집·저장·재개해 여섯 도형과 추가선 한 개씩을 확인했습니다. 단위 미지정에서 m로 바뀌는 현상은 양쪽 모두 같습니다.
+- KPG에 이동·복사, 숫자 회전·축척, 끝점·중간점·중심점·사분점, F8 직각 이동, 도면층 추가와 색 지정이 연결됐습니다. 관련 검사 27건 통과입니다. RP5의 모든 수정 명령과 스냅을 대조한 범위는 아닙니다.
+- RP5 CAD의 RP 메뉴에서 평면 및 종횡단 텍스트파일 지원을 열었습니다. 프로젝트·도로, 변환 방향, 파일 종류를 구분하고 종단 계획의 활성 상태가 방향에 따라 달랐습니다. 파일 변환은 실행하지 않았습니다.
 
-### 144차 목표와 순서
+### 145차 목표와 순서
 
 | 순서 | 작업 | 확인 기준 |
 |---|---|---|
-| 144-1 | 벡터수정 | 선택 → Enter → 기준점 → 목적점 순으로 이동·복사하고 회전·축척의 숫자 입력을 지원합니다. 취소·복구와 선택 전후를 확인합니다. |
-| 144-2 | 벡터제도보조 | RP5의 도형특징점 해제 기본값과 F8 직각 이동을 맞춥니다. 끝점·중간점·중심점·사분점을 우선합니다. |
-| 144-3 | 도면층과 명령 | 현재 도면층, 신규 도면층의 색상, 잠김·숨김 보호와 단축 입력을 확인합니다. |
-| 144-4 | 저장·재개 | 합성 복사본을 AutoCAD 2023에서 편집 후 다시 엽니다. 형상·개수·색·단위를 구분합니다. |
+| 145-1 | 도로 주창과 독립 CAD 연결 | 현재 도로와 측점을 표시합니다. 직선부 평면, 종단 계획 절점, 현재 횡단을 구별하고 설계에서 CAD로 옮깁니다. |
+| 145-2 | 선택한 도형의 설계 반영 | m 단위의 모델 공간에서 평면 E/N, 종단 누가거리·계획고와 횡단 중심거리·표고를 구분합니다. 다른 종류나 미확정 좌표의 오적용을 차단합니다. |
+| 145-3 | 미리보기와 취소 | 수량과 대상 위치를 먼저 제시합니다. 확인 후 기존 편집 이력과 새 판 저장 경로만 사용합니다. 취소, 원도 보존, 측점 복귀를 검사합니다. |
+| 145-4 | 실기 검증 | 합성 설계와 DXF를 사용합니다. AutoCAD 2023에서 형상과 단위, 편집 후 재개를 구분해 검증합니다. |
 
-145차는 평면·종단·횡단의 좌표 구분과 선택한 선의 설계 연결을, 146차는 도면 출력과 외부 CAD 호환을 우선합니다.
+146차는 출력과 외부 CAD 호환을 우선합니다. RP5 텍스트 형식과 원본 파일 호환은 독립 검증이 필요합니다.
 
 ### 확인 범위
 
