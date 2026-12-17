@@ -1,24 +1,29 @@
-# KPG 작업계획 · [GitHub 이슈 #48](https://github.com/swkang87/kpg/issues/48) · KPG151-v1.0
+# KPG 작업계획 · [GitHub 이슈 #49](https://github.com/swkang87/kpg/issues/49) · KPG152-v1.0
 
-[계획 전문](KPG151-v1.0/README.md) · [150차 제품 기준판](https://github.com/swkang87/kpg/commit/fc92cf7072828282585cd840a75baabd5595189b) · [이전 안건 #47](https://github.com/swkang87/kpg/issues/47) · [직전 계획 고정 링크](https://github.com/swkang87/kpg/blob/fc92cf7072828282585cd840a75baabd5595189b/docs/reviews/CURRENT.md)
+[계획 전문](KPG152-v1.0/README.md) · [151차 제품 기준판](https://github.com/swkang87/kpg/commit/1be0fff0b42753b5f99b690f6a5fa81b3485b166) · [이전 안건 #48](https://github.com/swkang87/kpg/issues/48) · [직전 계획 고정 링크](https://github.com/swkang87/kpg/blob/1be0fff0b42753b5f99b690f6a5fa81b3485b166/docs/reviews/CURRENT.md)
 
-[의견 남기기](https://github.com/swkang87/kpg/issues/48#issuecomment-new) · [연결 이슈 초안](https://github.com/swkang87/kpg/issues/new?title=KPG151-v1.0-Claude&body=%2348%20KPG151-v1.0%20fc92cf7%0A) · [회신 확인 방법](README.md)
+[의견 남기기](https://github.com/swkang87/kpg/issues/49#issuecomment-new) · [연결 이슈 초안](https://github.com/swkang87/kpg/issues/new?title=KPG152-v1.0-Claude&body=%2349%20KPG152-v1.0%201be0fff%0A) · [회신 확인 방법](README.md)
 
-## KPG151-v1.0 · 횡단면도 도면번호 출력과 여러 장 확인
+## KPG152-v1.0 · 횡단 지반선·계획선 끝 대조와 도면번호로 측점 찾기
 
-[150차 제품 0.150.0 · fc92cf7](https://github.com/swkang87/kpg/commit/fc92cf7072828282585cd840a75baabd5595189b) · [직전 안건 #47](https://github.com/swkang87/kpg/issues/47) · [이전 계획](https://github.com/swkang87/kpg/blob/fc92cf7072828282585cd840a75baabd5595189b/docs/reviews/KPG150-v1.0/README.md) · [도면과 토적표 발행](https://github.com/swkang87/kpg/blob/fc92cf7072828282585cd840a75baabd5595189b/docs/road_publication.md)
+[151차 제품 0.151.0 · 1be0fff](https://github.com/swkang87/kpg/commit/1be0fff0b42753b5f99b690f6a5fa81b3485b166) · [직전 안건 #48](https://github.com/swkang87/kpg/issues/48) · [이전 계획](https://github.com/swkang87/kpg/blob/1be0fff0b42753b5f99b690f6a5fa81b3485b166/docs/reviews/KPG151-v1.0/README.md) · [도면과 토적표 발행](https://github.com/swkang87/kpg/blob/1be0fff0b42753b5f99b690f6a5fa81b3485b166/docs/road_publication.md)
 
-### 150차 결과
+### 151차 결과
 
-- RP5에서 직접 확인한 횡단면도 파일 메뉴의 배치 저장(F2), 불러오기(F3), 1~999 번호, 빈 목록 안내를 반영했습니다. RP에서 실제 배치 저장은 취소했습니다. 저장 범위와 중복 처리 방식은 KPG 기준입니다.
-- 설계판별로 축척·범위·간격·단면 배치와 선택 측점을 분리했습니다. 원본 변경, 번호 중복, 배치 파일 변조 시 적용을 보류합니다. 설계판과 이미 발행한 도면은 유지합니다.
-- 43단면 8장 중 4장의 200 m 직후 단면을 복원해 전체 단면 위치와 표가 저장 전과 같았습니다. AutoCAD 2023 명령행에서 전후 두 도면의 기존 객체 6,708개의 비교 항목과 추가 직선 두 개, mm 단위가 유지됐습니다. 관련 검사 49건이 통과했습니다.
+- 횡단면도 파일 → 출력 메뉴에 도면번호 출력선택(Shift+F1)과 도면번호 더하기(Shift+F2)를 추가했습니다. RP5에서 확인한 선택지와 기본값을 반영했습니다. 자동 연번과 장별 수동 입력 및 가산 범위는 KPG 기준입니다.
+- 실제 KPG 창에서 0·10·20 m를 각각 한 장으로 배치했습니다. 11, 15, 17에 100을 더하고 1번 배치를 저장했습니다. 도면 창을 새로 열어 20 m에서 불러오면 10 m로 돌아왔습니다. 앱을 재시작해 2쪽 115번을 재확인했습니다. 별도 표·도면과 편집 복귀까지 시험했습니다.
+- AutoCAD 2023 명령행에서 위 세 장과 43단면 8장 자동·수동 두 건을 편집·저장·재개했습니다. 19개 도면번호와 위치, 기존 객체 6,970개의 비교 항목, 추가 직선 3개와 mm 단위가 유지됐습니다. 150차 배치와 발행 도면도 다시 읽었습니다.
+- 149차 합성 10 m 단면은 계획고 99.20 m, 토사절토 4.80 ㎡입니다. RP5와 KPG의 왼쪽 계획선 끝은 각각 -2.95 m, -3.00 m이고 지반선 표시 범위는 ±6 m, ±3 m입니다. 좌표와 수량을 보정하지 않았습니다.
+- 전체 검사 최초 3,631건 통과, 임시 DXF 교체 시 Windows 접근 거부 1건, 건너뜀 11건, 선택 제외 12건입니다. 관련 114건을 별도 실행해 통과했습니다. 실패가 포함된 묶음도 626건 통과, 1건 건너뜀으로 재확인했습니다. 접근 거부의 원인은 미확인입니다. 번호 선택과 상태 표시 보완 뒤 관련 73건도 통과했습니다.
 
-### 151차 목표와 순서
+### 152차 목표와 순서
 
-1. RP5에서 확인한 파일 → 출력의 도면번호 출력선택(Shift+F1), 도면번호 더하기(Shift+F2)를 같은 위치에 둡니다. 기본값은 출력안함과 0입니다.
-2. 자동·수동 번호와 가산값을 횡단면도에 적용합니다. RP에서 관찰하지 못한 번호 부여 규칙은 KPG 적용 범위로 구분합니다. 출력 전 점검에서 측점별 번호를 확인하고 번호 설정도 배치와 함께 복원합니다.
-3. 실제 창에서 저장·재개·발행까지 확인합니다. 여러 장을 AutoCAD 2023으로 대조하고 이전 발행판 검증과 전체 검사를 진행합니다.
+직원 첫 사용 전, 설계자가 발행한 횡단면도에서 지반의 실제 측정 범위와 토공 계산 범위를 구분하고 달라진 도면을 찾을 수 있도록 합니다.
+
+1. 기존 합성 DWG·DXF에서 측점별 중심, 좌우 지반선 끝, 계획선 끝과 표를 나란히 대조합니다. 원지반 입력 범위와 계산 경계가 다른 사본, 같은 사본을 분리합니다. 5 cm 차이가 원자료·계획선·표시 중 어디서 생겼는지 구분하고 일괄 이동은 하지 않습니다.
+2. 횡단면도와 도면측점표에서 쪽과 도면번호를 함께 찾을 수 있게 합니다. 배치·번호만 변경된 판과 설계나 채택값이 바뀐 판을 구분하고, 이전 발행판도 계속 확인할 수 있어야 합니다.
+3. 13 m 추가점, 직전·직후 및 수동 토사값을 포함한 시험판으로 저장·다시 열기·선택 발행·같은 측점 복귀를 시험합니다. AutoCAD 2023에서 변경 전후의 문자·도면층·좌표·단위를 대조합니다.
+4. 직원 첫 사용은 별도 사본으로 진행하고, 도움 없이 마친 단계와 처음 멈춘 지점·소요 시간을 기록합니다. 미확인 공종과 직접 DWG 발행, 실물 인쇄는 별도 과제로 유지합니다.
 
 ### 확인 범위
 
