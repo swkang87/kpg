@@ -450,33 +450,49 @@ class ArrangeSections(QDialog):
 
 class SheetSlot(SheetDialog):
     def __init__(self, parent, numbers, saving):
-        super().__init__(parent, "도면배치저장" if saving else "도면배치 불러오기")
+        super().__init__(parent, "도면배치저장" if saving else "저장된 배치도면 불러오기")
+        self.saving = saving
+        if not saving:
+            self.resize(360, 160)
+            self.number = QComboBox()
+            self.number.setEditable(True)
+            self.number.setInsertPolicy(QComboBox.NoInsert)
+            self.number.setCompleter(None)
+            self.number.addItems([str(n) for n in numbers])
+            self.fields.addRow("도면번호(&N)", self.number)
+            self.note = QLabel()
+            self.body.addWidget(self.note)
+            def validate(text):
+                valid = self.number.findText(text) >= 0
+                self.ok.setEnabled(valid)
+                self.note.setText("현재 설계판의 저장 번호" if valid else "저장된 번호를 선택하세요.")
+            self.number.currentTextChanged.connect(validate)
+            validate(self.number.currentText())
+            self.number.setFocus()
+            self.number.lineEdit().selectAll()
+            return
         self.resize(410, 350)
         self.number = QSpinBox()
         self.number.setRange(1, 999)
-        self.fields.addRow(("저장할" if saving else "불러올")+" 번호(&N)\n1 ~ 999", self.number)
+        self.fields.addRow("저장할 번호(&N)\n1 ~ 999", self.number)
         self.body.addWidget(QLabel("이미 저장된 번호   ·   현재 설계판"))
         items = QListWidget()
-        items.setStyleSheet("QListWidget {color:#12293c;background:white;font-size:16px;}"
-                            "QListWidget::item:selected {background:#145b91;color:white;}")
+        items.setStyleSheet("QListWidget {color:#12293c;background:white;font-size:16px;}")
         items.addItems([str(n) for n in numbers])
         self.body.addWidget(items)
-        if saving:
-            items.setSelectionMode(QListWidget.NoSelection)
-            self.number.setValue(next((i for i in range(1, 1000) if i not in numbers), 1))
-            self.number.valueChanged.connect(lambda n: self.ok.setEnabled(n not in numbers))
-            self.ok.setEnabled(self.number.value() not in numbers)
-        else:
-            def select_number(n):
-                self.ok.setEnabled(n in numbers)
-                items.setCurrentRow(numbers.index(n) if n in numbers else -1)
-
-            items.currentRowChanged.connect(lambda i: self.number.setValue(numbers[i]) if i >= 0 else None)
-            items.itemDoubleClicked.connect(self.accept)
-            self.number.valueChanged.connect(select_number)
-            items.setCurrentRow(0)
+        items.setSelectionMode(QListWidget.NoSelection)
+        self.number.setValue(next((i for i in range(1, 1000) if i not in numbers), 1))
+        self.number.valueChanged.connect(lambda n: self.ok.setEnabled(n not in numbers))
+        self.ok.setEnabled(self.number.value() not in numbers)
         self.number.setFocus()
         self.number.selectAll()
+
+    def selected_number(self):
+        return self.number.value() if self.saving else int(self.number.currentText())
+
+    def accept(self):
+        if self.ok.isEnabled():
+            super().accept()
 
 
 class SheetNumbers(SheetDialog):
@@ -816,7 +832,7 @@ class Drawing(QDialog):
             try:
                 if not dialog.exec():
                     return
-                number = dialog.number.value()
+                number = dialog.selected_number()
             finally:
                 dialog.deleteLater()
             if saving:
@@ -824,7 +840,7 @@ class Drawing(QDialog):
             else:
                 cfg, index = self.arrangements.read(number)
                 self.refresh(cfg, index=index)
-                self.locate()
+                self.show_sheet(self.plot.positions[self.stations.currentIndex()]["page"])
             action = "저장" if saving else "불러오기"
             page = self.plot.positions[self.stations.currentIndex()]["page"]
             code = f"    도면번호 {self.plot.numbers[page-1]}" if self.plot.numbers else ""

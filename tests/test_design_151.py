@@ -48,20 +48,24 @@ def test_numbered_pages(src, tmp_path, app):
 
 
 def test_number_and_saved_list_agree(src, tmp_path, app, monkeypatch):
-    from PySide6.QtWidgets import QDialog, QListWidget
+    from PySide6.QtWidgets import QDialog
     w = Drawing(None, src, tmp_path, "횡단면도", 0, Options())
     d = SheetSlot(w, [1, 3], False)
-    items = d.findChild(QListWidget)
-    d.number.setValue(2)
-    assert not d.ok.isEnabled() and items.currentRow() == -1
-    d.number.setValue(3)
-    assert d.ok.isEnabled() and items.currentRow() == 1
-    items.setCurrentRow(0)
-    assert d.number.value() == 1
+    d.number.setEditText("2")
+    d.accept()
+    assert not d.ok.isEnabled() and not d.result()
+    d.number.setEditText("3")
+    assert d.ok.isEnabled() and d.selected_number() == 3
+    d.number.setCurrentIndex(1)
+    d.number.setCurrentIndex(0)
+    assert d.selected_number() == 1
     w.arrangements.save(1, Options(columns=1, per_column=1, number_mode="자동출력", number_offset=10), 1)
     monkeypatch.setattr(SheetSlot, "exec", lambda self: QDialog.Accepted)
     w.load_slot.trigger()
     assert "2쪽" in w.info.text() and "도면번호 12" in w.info.text()
+    assert w.canvas.paper.x() == 840 and w.index == 1
+    w.undo_layout.trigger()
+    assert w.index == 0 and w.cfg == Options()
     w.deleteLater()
 
 
