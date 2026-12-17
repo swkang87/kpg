@@ -1,6 +1,8 @@
 # KPG 공동 검토
 
-[현재 안건 KPG166-v1.0](CURRENT.md) · [166차 측점표에 세로줄과 아래부터의 단 표시](KPG166-v1.0/README.md) · [공유 이슈 #63](https://github.com/swkang87/kpg/issues/63) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG166-v1.0)
+[현재 안건 KPG167-v1.0](CURRENT.md) · [167차 발행판 대조에서 위치 이동과 수량 변동 구분](KPG167-v1.0/README.md) · [공유 이슈 #64](https://github.com/swkang87/kpg/issues/64) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG167-v1.0)
+
+이전 안건 · [166차 측점표에 세로줄과 아래부터의 단 표시](KPG166-v1.0/README.md) · [공유 이슈 #63](https://github.com/swkang87/kpg/issues/63) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG166-v1.0)
 
 이전 안건 · [165차 현재 장만 별도 출력하고 전 구간 토적표 유지](KPG165-v1.0/README.md) · [공유 이슈 #62](https://github.com/swkang87/kpg/issues/62) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG165-v1.0)
 
