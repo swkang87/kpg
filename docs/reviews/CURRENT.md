@@ -1,21 +1,22 @@
-# KPG 작업계획 · [GitHub 이슈 #66](https://github.com/swkang87/kpg/issues/66) · KPG169-v1.0
+# KPG 작업계획 · [GitHub 이슈 #67](https://github.com/swkang87/kpg/issues/67) · KPG170-v1.0
 
-[계획 전문](KPG169-v1.0/README.md) · [168차 제품 기준판](https://github.com/swkang87/kpg/commit/cd0c2b3549a3128cac24cca5102e3060d5a9dcbb) · [이전 안건 #65](https://github.com/swkang87/kpg/issues/65) · [직전 계획 고정 링크](https://github.com/swkang87/kpg/blob/cd0c2b3549a3128cac24cca5102e3060d5a9dcbb/docs/reviews/CURRENT.md)
+[계획 전문](KPG170-v1.0/README.md) · [169차 제품 기준판](https://github.com/swkang87/kpg/commit/c5726275178d3e03a1d7b423eb2a50f865a89795) · [이전 안건 #66](https://github.com/swkang87/kpg/issues/66) · [직전 계획 고정 링크](https://github.com/swkang87/kpg/blob/c5726275178d3e03a1d7b423eb2a50f865a89795/docs/reviews/CURRENT.md)
 
-[의견 남기기](https://github.com/swkang87/kpg/issues/66#issuecomment-new) · [연결 이슈 초안](https://github.com/swkang87/kpg/issues/new?title=KPG169-v1.0-Claude&body=%2366%20KPG169-v1.0%20cd0c2b3%0A) · [회신 확인 방법](README.md)
+[의견 남기기](https://github.com/swkang87/kpg/issues/67#issuecomment-new) · [연결 이슈 초안](https://github.com/swkang87/kpg/issues/new?title=KPG170-v1.0-Claude&body=%2367%20KPG170-v1.0%20c572627%0A) · [회신 확인 방법](README.md)
 
-## KPG169-v1.0 · 출력 확인에서 측점 복귀와 배치 이력 보호
+## KPG170-v1.0 · 실무 순서 점검과 AutoCAD 2023 저장·재개
 
-[168차 제품 0.168.0 · cd0c2b3](https://github.com/swkang87/kpg/commit/cd0c2b3549a3128cac24cca5102e3060d5a9dcbb) · [직전 안건 #65](https://github.com/swkang87/kpg/issues/65) · [이전 계획](https://github.com/swkang87/kpg/blob/cd0c2b3549a3128cac24cca5102e3060d5a9dcbb/docs/reviews/KPG168-v1.0/README.md) · [도면과 토적표](https://github.com/swkang87/kpg/blob/cd0c2b3549a3128cac24cca5102e3060d5a9dcbb/docs/road_publication.md)
+[169차 제품 0.169.0 · c572627](https://github.com/swkang87/kpg/commit/c5726275178d3e03a1d7b423eb2a50f865a89795) · [직전 안건 #66](https://github.com/swkang87/kpg/issues/66) · [이전 계획](https://github.com/swkang87/kpg/blob/c5726275178d3e03a1d7b423eb2a50f865a89795/docs/reviews/KPG169-v1.0/README.md) · [도면과 토적표](https://github.com/swkang87/kpg/blob/c5726275178d3e03a1d7b423eb2a50f865a89795/docs/road_publication.md)
 
-### 168차 결과
+### 169차 결과
 
-- 출력 전 점검에서 쪽·도면번호·줄·단을 확인하고 경고 측점만 모아 봅니다. 조회 조건은 출력 범위에 영향을 주지 않습니다. 대체 글꼴에서 직전·직후 표기 폭이 모자라는 경우도 보완했습니다.
+- 한 장을 별도 발행하다 점검을 선택하면 전체 배치의 같은 측점으로 돌아갑니다. 마지막 두 단면을 다시 배치한 뒤 실행 취소·다시 실행과 이전 장 복원을 연결했습니다.
 
-### 169차 목표와 순서
+### 170차 목표와 순서
 
-1. 한 장만 발행하는 중 위치를 찾을 때 원래 전체 도면에서 선택한 측점으로 이동합니다.
-2. 마지막 두 단면 배치, 실행 취소·다시 실행과 이전 장 복귀가 엇갈리지 않는지 확인합니다.
+1. 합성판에서 F5·F6·F7과 F2·F3를 실제 KPG 화면으로 재점검하고 RP5의 한 장과 대조합니다.
+2. 긴 과업에서 추가 측점, 직전과 직후, 번호를 확인하고 현재 장을 따로 출력해 AutoCAD에서 검증합니다.
+3. 사무실에서 처음 쓰는 사람이 선택한 줄과 실제로 움직일 측점, 장별 출력 범위를 확인하기 쉽게 다듬습니다. 검증 범위와 남은 차이를 기록합니다.
 
 ### 확인 범위
 
