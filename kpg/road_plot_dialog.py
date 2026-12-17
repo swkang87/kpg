@@ -107,6 +107,12 @@ class Basic(QDialog):
                     row.addWidget(opt)
                     opt.setChecked((cfg.form == FORMS[1]) == bool(i))
                 form.addRow("토공테이블", row)
+                self.rp_table = QCheckBox("RP 기본 서식")
+                self.rp_table.setChecked(cfg.rp_table if cfg.rp_table is not None else
+                                         all(r.get("derived_mass") for r in source.rows))
+                self.rp_table.setToolTip("토사·리핑암·노체·노상 채택 면적을 표시합니다. "
+                                         "입력 원값·구간 수량을 함께 보려면 체크를 해제하세요.")
+                row.addWidget(self.rp_table)
                 flag("ground_only", "작업 대상", "지반선(&O)", "지반선+계획선(&P)")
                 flag("grid", "눈금표시", "Yes(&Y)", "No(&N)")
                 self.gap = QCheckBox("평탄 절토 좌측 0.5 mm 자동 적용" if cfg.rp_gap is None
@@ -158,6 +164,7 @@ class Basic(QDialog):
         if "pole" in args and self.auto.isChecked():
             args["pole"] = None
         if "ground_only" in args:
+            args["rp_table"] = self.rp_table.isChecked()
             args["rp_gap"] = self.gap.isChecked() if self.cfg.rp_gap is not None else (
                 None if self.gap.isChecked() else False)
             for key, toggle in self.automatic.items():

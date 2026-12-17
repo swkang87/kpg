@@ -13,6 +13,7 @@ from .design_task import _file, _publish, _save, _verify_inputs
 from .report import sha256
 from .road_link import outside
 from .road_layout import check_section
+from .road_cross_table import draw_table
 from .road_profile_sheets import _segment, _vertical
 from .road_sheets import road_input
 from .terrain_link import notice
@@ -51,6 +52,7 @@ class Options:
     selection: list[int] | None = None
     column_counts: list[int] | None = None
     wrap_last: bool = False
+    rp_table: bool | None = False
 
     def sheet_numbers(self, count):
         if (self.number_mode not in NUMBER_MODES or type(self.manual_numbers) is not str or type(self.rp_start) is not bool
@@ -78,7 +80,8 @@ class Options:
 
 def defaults(kind):
     return Options(horizontal=1200 if kind == "종단면도" else 100, rp_start=kind == "횡단면도",
-                   rp_gap=None if kind == "횡단면도" else False, wrap_last=kind == "횡단면도")
+                   rp_gap=None if kind == "횡단면도" else False, wrap_last=kind == "횡단면도",
+                   rp_table=None if kind == "횡단면도" else False)
 
 
 def caption(row):
@@ -100,8 +103,13 @@ class Plot:
                 color = {"표주요선": 1, "표제목문자": 6}.get(layer, color)
             self.doc.layers.add(layer, color=color)
         if kind == "횡단면도" and layout >= 2:
-            self.doc.linetypes.add("CENTER", pattern=[20., 12., -3., 2., -3.], description="중심선")
+            pattern = [2., 1.25, -.25, .25, -.25] if layout >= 9 else [20., 12., -3., 2., -3.]
+            self.doc.linetypes.add("CENTER", pattern=pattern, description="중심선")
             self.doc.layers.get("중심선").dxf.linetype = "CENTER"
+            if layout >= 9:
+                self.doc.linetypes.add("CONTIN", pattern=[0.], description="연속선")
+                for layer in ("표주요선", "표내용문자", "표제목문자", "횡단계획선", "지반선"):
+                    self.doc.layers.get(layer).dxf.linetype = "CONTIN"
         self.positions = []
         self.pick_widths = []
         self.numbers = []
@@ -224,6 +232,10 @@ def _table(p, row, cx, top):
 
 
 def _cross(p, rows, cfg, warning):
+    if cfg.rp_table is not None and type(cfg.rp_table) is not bool:
+        raise ValueError("토공테이블 서식을 확인하세요.")
+    use_rp_table = p.layout >= 9 and (cfg.rp_table if cfg.rp_table is not None
+                                      else all(r.get("derived_mass") for r in rows))
     if cfg.rp_gap is not None and type(cfg.rp_gap) is not bool:
         raise ValueError("좌측 표시 간격 설정을 확인하세요.")
     sx, sy = 1000/cfg.horizontal, 1000/cfg.vertical
@@ -297,6 +309,9 @@ def _cross(p, rows, cfg, warning):
             count = size  # 빈 칸을 남기지 않고 각 줄 안에서 아래부터 균등 배치
         if col == level == 0:
             p.frame(page, cfg, warning)
+            if table and use_rp_table:
+                p.text("표제목문자", (page*840+400, 538),
+                       "채택 면적(㎡)  토사·리핑암·노체·노상  /  자동 0 생략  /  그 외 공종 미산정", 2.5, width=320)
         inset = 14 if three or (p.layout >= 3 and cols == 2 and width <= 385) else 0
         table_x = page*840+1.5+inset+(col+.5)*(798-2*inset)/cols
         gap = use_gap(r)
@@ -378,7 +393,9 @@ def _cross(p, rows, cfg, warning):
                     else:
                         p.text("인출문자", (px+8.5, py+4), f"{abs(x):.2f}/{z:.2f}", 2, 17.19, 13)
                     last = px
-        if table:
+        if table and use_rp_table:
+            draw_table(p, r, table_x, top, caption(r))
+        elif table:
             _table(p, r, table_x, top)
         else:
             p.text("표제목문자", (cx, top), caption(r), 3.5)
@@ -556,7 +573,7 @@ class Source:
                 self.item_issue = f"공종 미산정 · {exc}"
             _verify_inputs(self.tracked)
 
-    def draw(self, kind, cfg, *, layout=8):
+    def draw(self, kind, cfg, *, layout=9):
         if cfg.column_counts is not None and (kind != "횡단면도" or layout < 5):
             raise ValueError("이 형식에는 세로줄 배치를 적용할 수 없습니다.")
         if kind not in KINDS or cfg.form not in FORMS:
