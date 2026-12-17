@@ -46,10 +46,11 @@ class Options:
     number_mode: str = "출력안함"
     manual_numbers: str = ""
     number_offset: int = 0
-    rp_gap: bool = False
+    rp_gap: bool | None = False  # None은 검증한 형상에서만 자동 적용. 이전 배치의 명시값은 유지한다.
     rp_start: bool = False  # 이전 배치의 가산 규칙을 유지한다.
     selection: list[int] | None = None
     column_counts: list[int] | None = None
+    wrap_last: bool = False
 
     def sheet_numbers(self, count):
         if (self.number_mode not in NUMBER_MODES or type(self.manual_numbers) is not str or type(self.rp_start) is not bool
@@ -76,7 +77,8 @@ class Options:
 
 
 def defaults(kind):
-    return Options(horizontal=1200 if kind == "종단면도" else 100, rp_start=kind == "횡단면도")
+    return Options(horizontal=1200 if kind == "종단면도" else 100, rp_start=kind == "횡단면도",
+                   rp_gap=None if kind == "횡단면도" else False, wrap_last=kind == "횡단면도")
 
 
 def caption(row):
@@ -101,6 +103,7 @@ class Plot:
             self.doc.linetypes.add("CENTER", pattern=[20., 12., -3., 2., -3.], description="중심선")
             self.doc.layers.get("중심선").dxf.linetype = "CENTER"
         self.positions = []
+        self.pick_widths = []
         self.numbers = []
         self.layout_checks = []
         self.issues = []
@@ -221,7 +224,7 @@ def _table(p, row, cx, top):
 
 
 def _cross(p, rows, cfg, warning):
-    if type(cfg.rp_gap) is not bool:
+    if cfg.rp_gap is not None and type(cfg.rp_gap) is not bool:
         raise ValueError("좌측 표시 간격 설정을 확인하세요.")
     sx, sy = 1000/cfg.horizontal, 1000/cfg.vertical
     table, drawing = cfg.form != FORMS[1], cfg.form != FORMS[2]
@@ -247,6 +250,15 @@ def _cross(p, rows, cfg, warning):
         raise ValueError("단면이 유효범위 800 x 560 mm를 벗어납니다. 축척이나 줄 수를 확인하세요.")
     count = cfg.per_column or min(len(rows), fit_y)
     cols = cfg.columns or min(ceil(len(rows)/count), fit_x)
+    # RP 기본자료에서 1줄 2단 지정 후 마지막 한 단면까지 같은 장에 놓인 경우.
+    # F7·저장 배치·수동 번호에는 입력한 줄 수를 그대로 사용한다.
+    if type(cfg.wrap_last) is not bool:
+        raise ValueError("마지막 단면의 배치 설정을 확인하세요.")
+    if (p.layout >= 8 and cfg.wrap_last and cfg.columns == 1 and cfg.per_column == 2
+            and len(rows) == count+1
+            and cfg.column_counts is None and cfg.number_mode == NUMBER_MODES[0]
+            and fit_x >= 2):
+        cols = 2
     sizes = [min(count, len(rows)-i) for i in range(0, len(rows), count)]
     if cfg.column_counts is not None:
         sizes = cfg.column_counts
@@ -258,9 +270,24 @@ def _cross(p, rows, cfg, warning):
     cells = [(j, k, n) for j, n in enumerate(sizes) for k in range(n)]
     # RP의 3열 평탄 단면은 표 중심과 선 중심이 다르고 같은 단의 계획선을 맞춘다.
     three = p.layout >= 6 and cols == 3 and width <= 770/3
+    def use_gap(r):
+        if cfg.rp_gap is not None:
+            return cfg.rp_gap
+        line = r["design"]
+        g = ground(r)
+        depth = (r["ground_z_m"]-line[0][1])*sy
+        return (p.layout >= 8 and drawing and table and not cfg.ground_only
+                and cfg.horizontal == cfg.vertical == 100 and cols in (1, 3)
+                and r["surface"] == line and r["ground"] == r["stripped"] and not r.get("cad_lines")
+                and g[0][0] < line[0][0] < 0 < line[-1][0] < g[-1][0]
+                and (line[1][0]-line[0][0])*sx > .5 and 0 < depth <= 10
+                and all(z == line[0][1] for _, z in line) and all(z == r["ground_z_m"] for _, z in g))
+
     common = {}
-    if three and cfg.rp_gap and drawing and not cfg.ground_only and table:
+    if three and drawing and not cfg.ground_only and table:
         for r, (j, k, n) in zip(rows, cells, strict=True):
+            if not use_gap(r):
+                continue
             key = j//cols, k, n
             depth = (r["ground_z_m"]-r["design"][0][1])*sy
             common[key] = max(common.get(key, depth), depth)
@@ -272,16 +299,18 @@ def _cross(p, rows, cfg, warning):
             p.frame(page, cfg, warning)
         inset = 14 if three or (p.layout >= 3 and cols == 2 and width <= 385) else 0
         table_x = page*840+1.5+inset+(col+.5)*(798-2*inset)/cols
-        cx = floor(table_x) if common else table_x
+        gap = use_gap(r)
+        aligned = gap and bool(common)
+        cx = floor(table_x) if aligned else table_x
         cy = 12+(level+.5)*520/count
         gy = cy+min((down+(66 if table else 0)-up)/2+(12 if drawing and table else 0), 260/count-up-4)
         top = gy-down
         base = r["ground_z_m"]
-        if p.layout >= 3 and cfg.rp_gap and drawing and not cfg.ground_only and table:
+        if p.layout >= 3 and gap and drawing and not cfg.ground_only and table:
             # 평탄 절토의 경계선은 지반 위 20, 표는 수평 계획선 아래 20에서 시작한다.
             depth = (base-r["design"][0][1])*sy
             gy = cy+45+depth/2
-            if common:
+            if aligned:
                 gy = cy+45+depth-common[page, level, count]/2
             top = gy-depth-20
             if top-66 < 12+level*520/count or gy+20 > 12+(level+1)*520/count:
@@ -292,8 +321,10 @@ def _cross(p, rows, cfg, warning):
                                 foot=top-66 if table else top-3))
         if p.layout >= 5:
             p.positions[-1].update(column=col+1, level=level+1)
-        if common:
+        if aligned:
             p.positions[-1]["axis_x"] = cx
+        reach = max(abs(x*sx+cx-table_x) for _, pts in paths(r) for x, _ in pts) if drawing else 0
+        p.pick_widths.append(min((798-2*inset)/cols, max(204, 2*reach+16)))
         if p.numbers:
             p.positions[-1]["drawing_number"] = p.numbers[page]
         def xy(x, z):
@@ -310,7 +341,7 @@ def _cross(p, rows, cfg, warning):
                     p.line(layer, xy(*pts[0]), xy(*pts[1]))
                 else:
                     points = [xy(x, z) for x, z in pts]
-                    if cfg.rp_gap and layer == "횡단계획선":
+                    if gap and layer == "횡단계획선":
                         # RP 평탄 절토에서 관찰한 도면 간격만 적용한다. 수직 경계·설계 좌표는 유지한다.
                         x, y = points[0]
                         if (r["surface"] != r["design"] or not all(zy == y for _, zy in points)
@@ -333,8 +364,9 @@ def _cross(p, rows, cfg, warning):
                         px, py = xy((x+x0)/2, (z+z0)/2)
                         p.text("횡단계획선", (px, py+3), f"1:{grade:.3g}", 2, angle, 10)
                     else:
-                        # 세 줄 평탄 절토 원도의 세로선은 표 대신 지반을 기준으로 아래 30 mm까지다.
-                        bottom = gy-30 if p.layout >= 7 and common and down == 30 else top
+                        # 한 줄과 세 줄의 평탄 절토 원도에서 세로선은 지반 아래 30 mm까지다.
+                        fixed = (p.layout >= 7 and aligned) or (p.layout >= 8 and gap and cols == 1 and table)
+                        bottom = gy-30 if fixed and down == 30 else top
                         p.line("횡단계획선", (cx+x*sx, gy+up), (cx+x*sx, bottom))
             last = -1e99
             for x, z in ground(r):
@@ -524,7 +556,7 @@ class Source:
                 self.item_issue = f"공종 미산정 · {exc}"
             _verify_inputs(self.tracked)
 
-    def draw(self, kind, cfg, *, layout=7):
+    def draw(self, kind, cfg, *, layout=8):
         if cfg.column_counts is not None and (kind != "횡단면도" or layout < 5):
             raise ValueError("이 형식에는 세로줄 배치를 적용할 수 없습니다.")
         if kind not in KINDS or cfg.form not in FORMS:

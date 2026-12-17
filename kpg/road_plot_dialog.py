@@ -29,7 +29,7 @@ QDialog QComboBox QAbstractItemView {background:white; color:#12293c;
 QDialog QSpinBox:focus, QDialog QDoubleSpinBox:focus, QDialog QComboBox:focus {
     background:#fff2b7; border:1px solid #0955a5;}
 QDialog QPushButton:default, QDialog QPushButton:hover {background:#095589; color:white;}
-QDialog QPushButton:disabled {background:#e3ebf1; color:#657682;}
+QDialog QPushButton:disabled, QDialog QSpinBox:disabled {background:#e3ebf1; color:#657682;}
 QDialog QLabel#alert {color:#a33216;}
 """
 
@@ -42,6 +42,7 @@ class Basic(QDialog):
         self.setMinimumWidth(465)
         self.cfg = cfg
         self.inputs = {}
+        self.automatic = {}
         form = QFormLayout(self)
         form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
         form.setContentsMargins(21, 22, 21, 17)
@@ -51,12 +52,22 @@ class Basic(QDialog):
             if decimals is not None:
                 box.setDecimals(decimals)
             box.setRange(low, limit)
-            if auto:
-                box.setSpecialValueText("자동")
             box.setValue(getattr(cfg, key) or 0)
             box.setAccessibleName(title)
             box.setKeyboardTracking(False)
-            form.addRow(title, box)
+            if auto:
+                row = QHBoxLayout()
+                toggle = QCheckBox("자동(&A)" if key == "columns" else "자동(&D)")
+                toggle.setAccessibleName(title+" 자동")
+                toggle.toggled.connect(box.setDisabled)
+                toggle.setChecked(box.value() == 0)
+                self.automatic[key] = toggle
+                row.addWidget(toggle)
+                row.addWidget(box, 1)
+                row.addWidget(QLabel("(개)"))
+                form.addRow(title, row)
+            else:
+                form.addRow(title, box)
             self.inputs[key] = box
             return box
         def flag(key, title, yes, no):
@@ -96,11 +107,13 @@ class Basic(QDialog):
                     row.addWidget(opt)
                     opt.setChecked((cfg.form == FORMS[1]) == bool(i))
                 form.addRow("토공테이블", row)
-                flag("ground_only", "작업 대상", "지반선", "지반선+계획선")
-                flag("grid", "눈금표시", "Yes", "No")
-                self.gap = QCheckBox("평탄 절토 좌측 0.5 mm 띄우기")
-                self.gap.setChecked(cfg.rp_gap)
-                self.gap.setToolTip("횡단면도에만 적용합니다. 설계 좌표와 계산 경계는 유지합니다.")
+                flag("ground_only", "작업 대상", "지반선(&O)", "지반선+계획선(&P)")
+                flag("grid", "눈금표시", "Yes(&Y)", "No(&N)")
+                self.gap = QCheckBox("평탄 절토 좌측 0.5 mm 자동 적용" if cfg.rp_gap is None
+                                     else "평탄 절토 좌측 0.5 mm 띄우기")
+                self.gap.setChecked(cfg.rp_gap is not False)
+                self.gap.setToolTip("자동은 양측 지반이 연장된 1:100 평탄 절토의 한 줄·세 줄에 적용합니다. "
+                                    "설계 좌표와 계산 경계는 유지합니다.")
                 form.addRow("RP 표시 간격", self.gap)
             else:
                 self.auto = QCheckBox("폴 최하단 높이 자동")
@@ -145,7 +158,15 @@ class Basic(QDialog):
         if "pole" in args and self.auto.isChecked():
             args["pole"] = None
         if "ground_only" in args:
-            args["rp_gap"] = self.gap.isChecked()
+            args["rp_gap"] = self.gap.isChecked() if self.cfg.rp_gap is not None else (
+                None if self.gap.isChecked() else False)
+            for key, toggle in self.automatic.items():
+                if toggle.isChecked():
+                    args[key] = 0
+                elif not args[key]:
+                    self.error.setText(self.inputs[key].accessibleName()+"에 1 이상 입력하거나 자동을 선택하세요.")
+                    self.inputs[key].setFocus()
+                    return
             last = self.inputs["last"].count()-1 if self.cfg.last is None else self.cfg.last
             if args["last"] != last or any(args[k] != getattr(self.cfg, k)
                                            for k in ("first", "interval", "columns", "per_column")):
@@ -211,13 +232,15 @@ class Canvas(QGraphicsView):
             pen.setWidthF(1.1 if d.layer in ("표주요선", "도각선", "보조그리드선") else 1.8)
             scene.addPath(path, pen)
         if plot.kind == "횡단면도":
-            for pos in plot.positions:
+            self.mark_y = [-p["ground_y"] for p in plot.positions]
+            for pos, w in zip(plot.positions, plot.pick_widths, strict=True):
                 j = (pos["page"]-1)*plot.columns + pos["column"]-1
                 h = 520/plot.sizes[j]
-                w = 770/plot.columns
                 x = pos["center_x"]
                 y = -12-(pos["level"]-.5)*h
-                self.boxes.append(QRectF(x-min(102, w/2), y-min(88, h/2), min(204, w), min(176, h)))
+                top = min(y-min(88, h/2), -pos["ground_y"]-20)
+                bottom = max(y+min(88, h/2), -pos["foot"]+4)
+                self.boxes.append(QRectF(x-w/2, top, w, bottom-top))
                 text = scene.addSimpleText(pos["label"], QFont("Malgun Gothic", 14, QFont.Bold))
                 text.setBrush(QColor("#ffdf68"))
                 text.setScale(.18)
@@ -227,6 +250,7 @@ class Canvas(QGraphicsView):
 
     def fit(self):
         self.paper = None
+        self.setSceneRect(self.scene().sceneRect())
         self.viewport().update()
         self.fitInView(self.sceneRect(), Qt.KeepAspectRatio)
 
@@ -244,7 +268,7 @@ class Canvas(QGraphicsView):
             painter.setPen(pen)
             painter.drawRect(box)
             painter.setPen(QPen(QColor("#ff4848"), 0))
-            painter.drawRect(QRectF(box.x()+box.width()*.24, box.y(), 12, 12))
+            painter.drawRect(QRectF(box.center().x()-10, self.mark_y[self.selected]-10, 20, 20))
 
     def mousePressEvent(self, event):
         self.pressed = event.position() if event.button() == Qt.LeftButton else None
@@ -712,23 +736,41 @@ class Drawing(QDialog):
         p = self.plot.positions[i]
         j = (p["page"]-1)*self.plot.columns+p["column"]-1
         sizes = self.plot.sizes
-        if j+1 == len(sizes) or p["column"] == self.plot.columns:
-            self.guide.setText("마지막 줄 · Esc 선택 해제")
-            self.add_section.setToolTip("다음 줄이 없습니다.")
-            self.remove_section.setToolTip("다음 줄이 없습니다.")
-            return
         end = sum(sizes[:j+1])
-        self.add_section.setToolTip(f"{self.stations.itemText(end)} → 현재 줄 맨 위")
-        self.remove_section.setToolTip(f"{self.stations.itemText(end-1)} → 다음 줄 맨 아래")
-        take = sizes[j+1] > 1 and sizes[j] < self.plot.capacity
-        send = sizes[j] > 1 and sizes[j+1] < self.plot.capacity
+        neighbor = "다음 장" if p["column"] == self.plot.columns else "다음 줄"
         hints = []
-        if take:
-            hints.append("F5  "+self.stations.itemText(end)+" 가져오기")
-        if send:
-            hints.append("F6  "+self.stations.itemText(end-1)+" 보내기")
-        self.guide.setText("   ·   ".join(hints) or "빈 줄 또는 높이 초과로 이동 불가")
-        self.guide.setToolTip("설계 측점과 수량은 유지합니다. Esc로 선택을 해제합니다.")
+        for direction, action, key, row, verb in (
+                (1, self.add_section, "F5", end, "가져오기"),
+                (-1, self.remove_section, "F6", end-1, "보내기")):
+            try:
+                self.shifted_sizes(j, direction)
+            except ValueError as exc:
+                action.setToolTip(str(exc))
+            else:
+                target = self.stations.itemText(row)
+                hints.append(f"{key}  {target} {verb}")
+                action.setToolTip(f"{neighbor} 맨 아래 {target} → 현재 줄 맨 위" if direction > 0 else
+                                  f"{target} → {neighbor} 맨 아래")
+        self.guide.setText("\n".join(hints) or "이동 제한 · 사유는 F5/F6")
+        self.guide.setToolTip(self.add_section.toolTip()+"\n"+self.remove_section.toolTip())
+
+    def shifted_sizes(self, j, direction):
+        """목록 순서는 유지하고 이웃 줄의 경계 한 곳만 옮긴다."""
+        sizes = self.plot.sizes.copy()
+        cols = self.plot.columns
+        edge = (j+1) % cols == 0
+        if j+1 == len(sizes):
+            if direction > 0 or not edge or sizes[j] == 1:
+                raise ValueError("마지막 줄입니다. 이동할 단면이 없습니다.")
+            sizes.append(0)
+        sizes[j] += direction
+        sizes[j+1] -= direction
+        if edge and j+2 == len(sizes) and sizes[j+1] == 0:
+            sizes.pop()
+        if min(sizes) < 1 or max(sizes) > self.plot.capacity:
+            raise ValueError(f"한 줄에는 1~{self.plot.capacity}단면을 배치할 수 있습니다.")
+        self.cfg.sheet_numbers((len(sizes)+cols-1)//cols)
+        return sizes
 
     def reject(self):
         if self.canvas.selected is not None:
@@ -743,20 +785,13 @@ class Drawing(QDialog):
             return
         pos = self.plot.positions[i]
         j = (pos["page"]-1)*self.plot.columns + pos["column"]-1
-        sizes = self.plot.sizes.copy()
-        if j+1 >= len(sizes) or pos["column"] == self.plot.columns:
-            self.info.setText("현재 장의 마지막 줄입니다. 이웃 장은 바꾸지 않습니다.")
-            return
-        boundary = sum(sizes[:j+1])
-        sizes[j] += direction
-        sizes[j+1] -= direction
-        if min(sizes) < 1 or max(sizes) > self.plot.capacity:
-            self.info.setText(f"한 줄에는 1~{self.plot.capacity}단면을 배치할 수 있습니다.")
-            return
+        boundary = sum(self.plot.sizes[:j+1])
         moved = self.stations.itemText(boundary if direction > 0 else boundary-1)
         anchor = min(i, boundary+direction-1)
         try:
-            self.refresh(replace(self.cfg, column_counts=sizes), index=self.stations.itemData(anchor))
+            sizes = self.shifted_sizes(j, direction)
+            cfg = replace(self.cfg, columns=self.plot.columns, column_counts=sizes)
+            self.refresh(cfg, index=self.stations.itemData(anchor))
             self.show_sheet(pos["page"])
             self.pick_cell(anchor)
             self.info.setText(f"{moved} 이동   ·   "+self.info.text())
@@ -774,6 +809,7 @@ class Drawing(QDialog):
             stack.pop()
             self.update_history()
             self.show_sheet(self.plot.positions[self.stations.currentIndex()]["page"])
+            self.pick_cell(self.stations.currentIndex())
 
     def update_history(self):
         self.undo_layout.setEnabled(bool(self.history))
@@ -795,7 +831,7 @@ class Drawing(QDialog):
                     hint += "   마지막 두 단면만 출력합니다.   Ctrl+PgUp으로 이전 배치 복원"
                 self.info.setText(hint)
                 return
-            elif (step > 0 and self.cfg.columns == self.cfg.per_column == 1
+            elif (step > 0 and self.cfg.column_counts is None and self.cfg.columns == self.cfg.per_column == 1
                   and len(positions)-target == 2 and self.cfg.number_mode == NUMBER_MODES[0]):
                 # RP5 1행 1열의 마지막 두 단면은 한 장에 나란히 놓는다.
                 # 임의 순서, 간격과 전후 구분은 기존 출력 목록에서 그대로 가져온다.
@@ -831,7 +867,9 @@ class Drawing(QDialog):
         self.update_tools()
         self.canvas.paper = QRectF(840*(page-1), -560, 800, 560)
         self.canvas.viewport().update()
-        self.canvas.fitInView(QRectF(840*(page-1)-8, -570, 816, 580), Qt.KeepAspectRatio)
+        rect = self.canvas.paper.adjusted(-8, -10, 8, 10)
+        self.canvas.setSceneRect(rect)
+        self.canvas.fitInView(rect, Qt.KeepAspectRatio)
         self.sheet_status(page)
 
     def sheet_status(self, page):
@@ -896,6 +934,7 @@ class Drawing(QDialog):
                 cfg, index = self.arrangements.read(number)
                 self.refresh(cfg, index=index)
                 self.show_sheet(self.plot.positions[self.stations.currentIndex()]["page"])
+                self.pick_cell(self.stations.currentIndex())
             action = "저장" if saving else "불러오기"
             page = self.plot.positions[self.stations.currentIndex()]["page"]
             code = f"    도면번호 {self.plot.numbers[page-1]}" if self.plot.numbers else ""
@@ -981,8 +1020,10 @@ class Drawing(QDialog):
             self.canvas.selected = None
             self.update_tools()
             self.canvas.paper = QRectF(840*(pos["page"]-1), -560, 800, 560)
+            self.canvas.setSceneRect(self.canvas.paper.adjusted(-8, -10, 8, 10))
             self.sheet_status(pos["page"])
-            rect = QRectF(pos["center_x"]-81, -pos["ground_y"]-28, 162, 134)
+            width = self.plot.pick_widths[self.stations.currentIndex()]
+            rect = QRectF(pos["center_x"]-width/2, -pos["ground_y"]-28, width, 134)
         elif self.kind == "종단면도":
             rect = QRectF(pos["x"]-70, -pos["y"]-40, 140, pos["y"]+40)
         else:
