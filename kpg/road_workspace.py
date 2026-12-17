@@ -363,10 +363,14 @@ class RoadBar(QWidget):
         basic = menu.addMenu("기본자료(&B)")
         basic.addAction("표준횡단", lambda: self.show_view(2))
         basic.addAction("구간별 표준횡단", lambda: self.show_view(3))
-        menu.addMenu("평면(&P)").addAction("선형계획(&P)", lambda: self.show_view(0))
+        from .road_plot_dialog import show_drawing
+        plan = menu.addMenu("평면(&P)")
+        plan.addAction("선형계획(&P)", lambda: self.show_view(0))
+        link(plan, "선형도(&A)", editor.book, lambda: show_drawing(editor, "선형도"))
         profile = menu.addMenu("종단(&R)")
         profile.addAction("지반고/측점(&G)", lambda: self.show_view(4))
         profile.addAction("선형계획(&V)", lambda: self.show_view(1))
+        link(profile, "종단면도(&D)", editor.book, lambda: show_drawing(editor, "종단면도"))
         self.cross = cross = menu.addMenu("횡단(&C)")
         base = cross.addMenu("기본자료입력(&B)")
         self.cross_ground = base.addAction("횡단지반고입력(&G)", self.edit_ground)
@@ -377,7 +381,10 @@ class RoadBar(QWidget):
         link(cross.addMenu("토공량조정/계산(&E)"), "토공량조정(&A)...", editor.mass_button,
              lambda: editor.open_mass(command="sheet"))
         drawings = cross.addMenu("계산서/도면(&R)")
-        link(drawings, "횡단면도(&C)...", editor.book, lambda: editor.open_book(sections=True))
+        link(drawings, "횡단면도(&C)", editor.book, lambda: show_drawing(editor, "횡단면도"))
+        link(drawings, "계획평면출력(&P)", editor.book, lambda: show_drawing(editor, "계획평면도"))
+        drawings.addSeparator()
+        link(drawings, "도로 설계도서...", editor.book, lambda: editor.open_book(sections=True))
         link(drawings, "토적표 열기...", editor.ledger_button)
         link(drawings, "DXF 열기...", editor.drawing)
         from .earthwork_dialog import commands

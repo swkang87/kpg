@@ -1,0 +1,396 @@
+"""저장한 설계와 공종판에서 같은 좌표·같은 채택값으로 CAD 도면을 만든다."""
+from dataclasses import asdict, dataclass
+from math import ceil, floor, isfinite
+from pathlib import Path
+
+import ezdxf
+from ezdxf.enums import TextEntityAlignment
+from ezdxf import zoom
+
+from designcore.road import build_profile
+from designcore.road_plan import geometry
+from .design_task import _file, _publish, _save, _verify_inputs
+from .report import sha256
+from .road_link import outside
+from .road_profile_sheets import _segment, _vertical
+from .road_sheets import road_input
+from .terrain_link import notice
+
+KINDS = ("횡단면도", "종단면도", "선형도", "계획평면도")
+FORMS = ("전체", "토적표없이", "토적표만")
+COLORS = {"지반선": 1, "중심선": 1, "횡단계획선": 4, "토공선": 4, "철거후지반": 2,
+          "표주요선": 3, "표내용문자": 3, "표제목문자": 4, "인출문자": 3,
+          "보조그리드선": 1, "종단지반선": 3, "종단계획선": 7, "수직그리드": 1,
+          "선형중심선": 2, "길어깨선": 4, "절성토경계": 4, "측점문자": 3,
+          "도각선": 1, "도각좌표문자": 4, "주보조측점심볼": 1, "IP문자": 4, "IP심볼": 2}
+
+
+@dataclass(frozen=True)
+class Options:
+    horizontal: int = 100
+    vertical: int = 100
+    first: int = 0
+    last: int | None = None
+    interval: float = 0
+    columns: int = 0
+    per_column: int = 0
+    form: str = "전체"
+    ground_only: bool = False
+    grid: bool = False
+    pole: float | None = None
+    chain: float = 20
+    grid_step: float = 100
+
+
+def defaults(kind):
+    return Options(horizontal=1200 if kind == "종단면도" else 100)
+
+
+def caption(row):
+    sta = row["station_m"]
+    km, m = divmod(round(abs(sta)*10000), 10000000)
+    face = {"single": "", "before": " 직전", "after": " 직후"}[row["face"]]
+    return ("-" if sta < 0 else "") + f"{km}+{m/10000:.4f}" + face
+
+
+class Plot:
+    def __init__(self, kind):
+        self.kind = kind
+        self.doc = ezdxf.new("R2010", units=ezdxf.units.M if kind in KINDS[2:] else ezdxf.units.MM)
+        self.doc.styles.add("KPG", font="malgun.ttf")
+        self.space = self.doc.modelspace()
+        for layer, color in COLORS.items():
+            if kind == "종단면도":
+                color = {"표주요선": 1, "표제목문자": 6}.get(layer, color)
+            self.doc.layers.add(layer, color=color)
+        self.positions = []
+        self.issues = []
+
+    def line(self, layer, a, b):
+        if a != b:
+            self.space.add_line(a, b, dxfattribs={"layer": layer})
+
+    def path(self, layer, points):
+        if len(points) >= 2:
+            self.space.add_lwpolyline(points, dxfattribs={"layer": layer})
+
+    def text(self, layer, pos, value, height=2.4, rotation=0, width=None):
+        text = str(value)
+        if not text:
+            return
+        size = sum(1 if ord(c) > 127 else .61 for c in text)*height
+        attrs = dict(layer=layer, style="KPG", width=min(1., width/size) if width else 1.)
+        obj = self.space.add_text(text, height=height, rotation=rotation, dxfattribs=attrs)
+        obj.set_placement(pos, align=TextEntityAlignment.MIDDLE_CENTER)
+
+    def frame(self, page, cfg, warning):
+        x = page*840.
+        self.path("도각선", [(x, 0), (x+800, 0), (x+800, 560), (x, 560), (x, 0)])
+        y = 550 if self.kind == "횡단면도" else 515
+        self.text("표제목문자", (x+400, y), self.kind, 10)
+        self.text("표제목문자", (x+716, y), f"H=1:{cfg.horizontal}   V=1:{cfg.vertical}", 4)
+        self.text("표제목문자", (x+90, y), warning or "검토용", 3, width=165)
+
+
+def _table(p, row, cx, top):
+    # 열 세 묶음, 폭 108 mm. 표 안의 토사는 공종판에서 채택한 값이다.
+    def rule(x1, n1, x2, n2):
+        p.line("표주요선", (cx+x1, top-6*n1), (cx+x2, top-6*n2))
+    for i in range(12):
+        rule(-54, i, 54, i)
+    for x in (-54, 54):
+        rule(x, 0, x, 11)
+    for x in (-30, -18, 6, 18, 42):
+        rule(x, 1, x, 11)
+    p.text("표제목문자", (cx-31, top-3), "측 점", 2.5)
+    p.text("표내용문자", (cx+7, top-3), caption(row), 2.6)
+    a = row.get("area_m2", {})
+    def value(v, digits=None):
+        if v is None:
+            return ""
+        if digits is not None:
+            return f"{v:.{digits}f}"
+        return str(float(v))
+    raw = row.get("manual_m2", {}).get("soil")
+    cols = [
+        [("지 반 고", value(row["ground_z_m"], 2)), ("계 획 고", value(row["design_z_m"], 2)),
+         ("절 토 고", value(max(0., row["ground_z_m"]-row["design_z_m"]), 2)),
+         ("성 토 고", value(max(0., row["design_z_m"]-row["ground_z_m"]), 2)),
+         ("절토 합계 ㎡", value(row["cut_m2"])), ("토사절토", value(a.get("soil"))),
+         ("리 핑 암", value(a.get("ripping"))), ("발 파 암", value(a.get("blasting")))],
+        [("성토 합계 ㎡", value(row["fill_m2"])), ("노 상", value(a.get("subgrade"))),
+         ("노 체", value(a.get("embankment"))), ("철 거 ㎡", value(row.get("waste_m2"))),
+         ("토사 계산", value(row.get("auto_m2", {}).get("soil"))),
+         ("토사 입력", value(raw)), ("앞 구간 m", value(row["length_m"])),
+         ("절 토 ㎥", value(row["cut_m3"])), ("성 토 ㎥", value(row["fill_m3"]))],
+        [("좌측 반폭 m", value(row["left_width_m"], 2)), ("우측 반폭 m", value(row["right_width_m"], 2)),
+         ("토사 구간 ㎥", value(row.get("volume_m3", {}).get("soil")))]
+    ]
+    for j, column in enumerate(cols):
+        for i, (label, val) in enumerate(column):
+            x, y = cx-42+36*j, top-9-6*i
+            p.text("표제목문자", (x, y), label, 2.4, width=22)
+            p.text("표내용문자", (x+18, y), val, 2., width=11)
+    if not a:
+        p.text("표제목문자", (cx, top-63), "일반판 · 공종별 면적 미산정", 2.3, width=22)
+
+
+def _cross(p, rows, cfg, warning):
+    sx, sy = 1000/cfg.horizontal, 1000/cfg.vertical
+    table, drawing = cfg.form != FORMS[1], cfg.form != FORMS[2]
+    def ground(r):
+        return r.get("entered_ground") or r.get("full_ground") or r["ground"]
+    def paths(r):
+        yield "지반선", ground(r)
+        if not cfg.ground_only:
+            if r["stripped"] != r["ground"]:
+                yield "철거후지반", r["stripped"]
+            if r["surface"] != r["design"]:
+                yield "횡단계획선", r["surface"]
+            yield "토공선" if r["surface"] != r["design"] else "횡단계획선", r["design"]
+    points = [(abs(x)*sx, (z-r["ground_z_m"])*sy) for r in rows for _, pts in paths(r) for x, z in pts]
+    half = max(x for x, _ in points) if drawing else 0
+    up = max(20, max(y for _, y in points)+16) if drawing else 0
+    down = max(30, -min(y for _, y in points)+5) if drawing else 0
+    width, height = max(118, 2*half+18), up+down+(66 if table else 0)+12
+    fit_x, fit_y = int(798//width), int(520//height)
+    if not fit_x or not fit_y or cfg.columns > fit_x or cfg.per_column > fit_y:
+        raise ValueError("단면이 유효범위 800 x 560 mm를 벗어납니다. 축척이나 줄 수를 확인하세요.")
+    count = cfg.per_column or min(len(rows), fit_y)
+    cols = cfg.columns or min(ceil(len(rows)/count), fit_x)
+    for i, r in enumerate(rows):
+        page, local = divmod(i, cols*count)
+        col, level = divmod(local, count)
+        if not local:
+            p.frame(page, cfg, warning)
+        cx = page*840+1.5+(col+.5)*798/cols
+        cy = 12+(level+.5)*520/count
+        gy = cy+min((down+(66 if table else 0)-up)/2+(12 if drawing and table else 0), 260/count-up-4)
+        top = gy-down
+        base = r["ground_z_m"]
+        p.positions.append(dict(station=r["station_m"], face=r["face"], page=page+1,
+                                center_x=cx, ground_y=gy, elevation=base, label=caption(r),
+                                foot=top-66 if table else top-3))
+        def xy(x, z):
+            return (cx+x*sx, gy+(z-base)*sy)
+        if drawing:
+            if cfg.grid:
+                for j in range(ceil(-half/10), floor(half/10)+1):
+                    p.line("보조그리드선", (cx+10*j, top), (cx+10*j, gy+up))
+                for j in range(ceil(-down/10), floor(up/10)+1):
+                    p.line("보조그리드선", (cx-half, gy+10*j), (cx+half, gy+10*j))
+            p.line("중심선", (cx, gy-1), (cx, gy+1))
+            for layer, pts in paths(r):
+                p.path(layer, [xy(x, z) for x, z in pts])
+            if not cfg.ground_only:
+                for x in (r["design"][0][0], r["design"][-1][0]):
+                    p.line("횡단계획선", (cx+x*sx, gy+up), (cx+x*sx, top))
+            last = -1e99
+            for x, z in ground(r):
+                px, py = xy(x, z)
+                if abs(x) > 1e-8 and px-last >= 3:
+                    p.text("인출문자", (px+1.4, py+8), f"{abs(x):.2f}/{z:.2f}", 2, 90, 14)
+                    last = px
+        if table:
+            _table(p, r, cx, top)
+        else:
+            p.text("표제목문자", (cx, top), caption(r), 3.5)
+
+
+def _profile(p, rows, project, cfg, warning):
+    profile = build_profile(project["profile"])
+    breaks = _vertical(project["profile"])[0]
+    sx, sy = 1000/cfg.horizontal, 1000/cfg.vertical
+    unique = []
+    for r in rows:
+        if abs(profile.at(r["station_m"])-r["design_z_m"]) > 1e-7:
+            raise ValueError("계획고와 종단면의 중심 표고가 다릅니다.")
+        if unique and unique[-1]["station_m"] == r["station_m"]:
+            if unique[-1]["ground_z_m"] != r["ground_z_m"]:
+                raise ValueError("직전·직후 지반고가 다른 측점은 일괄 도서로 확인하세요.")
+            continue
+        unique.append(r)
+    if len(unique) < 2:
+        raise ValueError("종단면도에는 서로 다른 두 측점 이상이 필요합니다.")
+    first = page = 0
+    while first+1 < len(unique):
+        last = first
+        start = unique[first]["station_m"]
+        while last+1 < len(unique) and (unique[last+1]["station_m"]-start)*sx <= 690:
+            last += 1
+        if last == first:
+            raise ValueError("종단 한 구간이 용지보다 깁니다. 수평 축척을 확인하세요.")
+        group = unique[first:last+1]
+        ground = [(r["station_m"], r["ground_z_m"]) for r in group]
+        design = _segment(profile, breaks, start, ground[-1][0], sy)
+        zs = [z for _, z in ground+design]
+        pole = cfg.pole if cfg.pole is not None else floor(min(zs))-max(1, floor(50/sy))
+        if min(zs) < pole or (max(zs)-pole)*sy > 340:
+            raise ValueError("폴 최하단 높이나 종단 수직 축척을 확인하세요.")
+        p.frame(page, cfg, warning)
+        x0 = page*840+85
+        def xy(s, z):
+            return x0+(s-start)*sx, 145+(z-pole)*sy
+        xs = [xy(s, z)[0] for s, z in ground]
+        p.path("종단지반선", [xy(s, z) for s, z in ground])
+        p.path("종단계획선", [xy(s, z) for s, z in design])
+        step = max(1, ceil(10/sy))
+        for delta in range(0, ceil(max(zs)-pole)+step, step):
+            y = 145+delta*sy
+            if y > 495:
+                break
+            p.text("표내용문자", (x0-13, y), f"{pole+delta:g}", 3)
+            p.line("표주요선", (x0-6, y), (x0, y))
+            if cfg.grid:
+                p.line("보조그리드선", (x0, y), (xs[-1], y))
+        p.line("표주요선", (x0-6, 145), (x0-6, 485))
+        columns = ("평면선형", "측점", "누가거리", "지반고", "계획고", "절토고", "성토고", "종단선형")
+        for i, label in enumerate(columns):
+            p.text("표제목문자", (x0-40, 22.5+15*i), label, 4)
+        for n in range(9):
+            y = 15+15*n
+            p.line("표주요선", (x0-60, y), (xs[-1]+7, y))
+        for x in (x0-60, x0-20, xs[-1]+7):
+            p.line("표주요선", (x, 15), (x, 135))
+        for j, (r, x) in enumerate(zip(group, xs)):
+            gh, fh = r["ground_z_m"], r["design_z_m"]
+            s = r["station_m"]
+            size = min(2.6, .72*min(abs(x-xs[k]) for k in (j-1, j+1) if 0 <= k < len(xs)))
+            if size < .8:
+                raise ValueError("종단 수치표의 측점이 너무 가깝습니다. 수평 축척 분모를 줄이세요.")
+            p.line("수직그리드", (x, 145), xy(s, max(gh, fh)))
+            for i, label in enumerate((caption(r), f"{s:.2f}", f"{gh:.2f}", f"{fh:.2f}",
+                                       f"{gh-fh:.2f}" if gh>fh else "", f"{fh-gh:.2f}" if fh>gh else "",
+                                       f"{fh:.3f}")):
+                p.text("표내용문자", (x, 37.5+i*15), label, size, 90, 13)
+            p.positions.append(dict(page=page+1, station=s, x=x, pole=pole, y=xy(s, fh)[1]))
+        first, page = last, page+1
+
+
+def _plan(p, rows, project, line, cfg, warning):
+    data = geometry(rows, line, project["templates"])
+    if p.kind == "계획평면도":
+        p.issues.extend(data["issues"])
+    axis = data["axis_cad"]
+    pts = [v for seg in data["segments"] for v in seg["axis"]]
+    step = cfg.grid_step
+    if step:
+        def ticks(values):
+            a, b = floor(min(values)/step)-1, floor(max(values)/step)+3
+            if b-a > 500:
+                raise ValueError("도각 1개의 거리를 늘리세요.")
+            return [i*step for i in range(a, b+1)]
+        xs, ys = ticks([v[0] for v in pts]), ticks([v[1] for v in pts])
+        if len(xs)*len(ys) > 5000:
+            raise ValueError("도각이 너무 많습니다. 도각 1개의 거리를 늘리세요.")
+        for x in xs:
+            p.line("도각선", (x, ys[0]), (x, ys[-1]))
+            for y in ys:
+                p.text("도각좌표문자", (x+2, y+10), f"{x:g}", 2, 270)
+                p.text("도각좌표문자", (x-8, y+5), f"{y:g}", 2)
+        for y in ys:
+            p.line("도각선", (xs[0], y), (xs[-1], y))
+    p.space.add_lwpolyline(axis, format="xyb", dxfattribs={"layer": "선형중심선"})
+    for side in ("left", "right"):
+        sign = -1 if side == "left" else 1
+        for seg, a, b in zip(data["segments"], rows, rows[1:]):
+            p.path("길어깨선", seg[side+"_edge"])
+            if p.kind == "계획평면도" and seg["axis"]:
+                # 절성토경계는 실제 계산선 끝을 잇는다. 사면의 지반 교점과 구분한다.
+                index = 0 if sign < 0 else -1
+                ends = [(r["e_m"]+r["right_e"]*r["design"][index][0],
+                         r["n_m"]+r["right_n"]*r["design"][index][0]) for r in (a, b)]
+                if seg[side+"_toe"]:
+                    p.path("절성토경계", seg[side+"_toe"])
+                elif all(abs(r["design"][index][0]-sign*r[side+"_width_m"]) < 1e-7 for r in (a, b)):
+                    p.path("절성토경계", seg[side+"_edge"])
+                elif len(seg["axis"]) == 2:
+                    p.path("절성토경계", ends)
+                else:
+                    raise ValueError("곡선부의 토공 끝선 연결을 확인하세요.")
+    for i, row in enumerate(rows):
+        x, y = row["e_m"], row["n_m"]
+        p.positions.append(dict(station=row["station_m"], face=row["face"], x=x, y=y))
+        if i in (0, len(rows)-1):
+            p.space.add_circle((x, y), 1., dxfattribs={"layer": "IP심볼"})
+            # 시·종점 기호는 각 측점의 진행 방향을 따라 도로 바깥에 놓는다.
+            along = -11 if not i else 11
+            p.text("IP문자", (x-along*row["right_n"], y+along*row["right_e"]), "BP" if not i else "EP", 2.4)
+        if (p.kind == "선형도" or not cfg.chain or i in (0, len(rows)-1)
+                or abs((row["station_m"]-rows[0]["station_m"])/cfg.chain
+                       - round((row["station_m"]-rows[0]["station_m"])/cfg.chain)) < 1e-7):
+            p.line("주보조측점심볼", (x-row["right_e"], y-row["right_n"]), (x+row["right_e"], y+row["right_n"]))
+            p.text("측점문자", (x-4, y+1.5), caption(row), 1.5, width=8)
+    if warning:
+        top = ys[-1]+20 if step else max(v[1] for v in pts)+20
+        p.text("표제목문자", (pts[0][0], top), warning, 1.5, width=40)
+
+
+class Source:
+    def __init__(self, path, digest, revision):
+        self.path = _file(Path(path).absolute())
+        if sha256(self.path) != digest:
+            raise ValueError("저장한 설계 입력이 달라졌습니다.")
+        doc, self.project, record, self.revision, self.line = road_input(self.path)
+        if revision != self.revision:
+            raise ValueError("작도할 설계 판번호가 다릅니다.")
+        self.tracked = {**doc.tracked, self.path: digest}
+        self.warning = notice(record.get("terrain_review"))
+        self.rows = [dict(r, sheet_id=str(i+1), sheet_label=caption(r)) for i, r in enumerate(record["sections"])]
+        if any(r["issue"] or not r["design"] or r.get("terrain_span", {}).get("blocked") or
+               r["cut_m2"] is None for r in self.rows):
+            raise ValueError("미산정 단면이나 측선 사이 지형 결측을 먼저 확인하세요.")
+        _verify_inputs(self.tracked)
+
+    def draw(self, kind, cfg):
+        if kind not in KINDS or cfg.form not in FORMS:
+            raise ValueError("도면 종류와 출력 양식을 확인하세요.")
+        if (not all(type(n) is int and 1 <= n <= 10000 for n in (cfg.horizontal, cfg.vertical))
+                or not all(type(n) is int and n >= 0 for n in (cfg.columns, cfg.per_column))
+                or not all(isfinite(n) and n >= 0 for n in (cfg.interval, cfg.chain, cfg.grid_step))
+                or (cfg.pole is not None and not isfinite(cfg.pole))):
+            raise ValueError("축척, 간격, 줄 수와 기준 높이를 확인하세요.")
+        last = len(self.rows)-1 if cfg.last is None else cfg.last
+        if not 0 <= cfg.first <= last < len(self.rows):
+            raise ValueError("시작측점과 끝측점 순서를 확인하세요.")
+        rows = self.rows[cfg.first:last+1]
+        p = Plot(kind)
+        if kind == "횡단면도":
+            if cfg.interval:
+                def on_chain(r):
+                    n = (r["station_m"]-rows[0]["station_m"])/cfg.interval
+                    return abs(n-round(n)) < 1e-7
+                rows = [r for r in rows if on_chain(r) or r["station_m"] == rows[-1]["station_m"]]
+            _cross(p, rows, cfg, self.warning)
+        elif kind == "종단면도":
+            _profile(p, rows, self.project, cfg, self.warning)
+        else:
+            _plan(p, rows, self.project, self.line, cfg, self.warning)
+        zoom.extents(p.space, factor=1.05)
+        return p
+
+    def publish(self, folder, settings):
+        protected = self.path.parent
+        if protected.name == "input":
+            protected = protected.parent
+        outside(folder, protected)
+        if not settings:
+            raise ValueError("도면을 선택하세요.")
+        def build(target):
+            _verify_inputs(self.tracked)
+            report = dict(revision=self.revision, source_sha256=self.tracked[self.path], drawings={})
+            for kind, cfg in settings.items():
+                plot = self.draw(kind, cfg)
+                path = target/(kind+".dxf")
+                plot.doc.saveas(path)
+                saved = ezdxf.readfile(path)
+                audit = saved.audit()
+                if (audit.has_errors or audit.has_fixes or saved.units != plot.doc.units
+                        or len(saved.modelspace()) != len(plot.space)):
+                    raise ValueError(f"{kind} DXF 검증에 실패했습니다.")
+                report["drawings"][kind] = dict(options=asdict(cfg), positions=plot.positions, units=saved.units,
+                                                issues=plot.issues, entities=len(plot.space), sha256=sha256(path))
+            _save(target/"cad.json", report)
+            _verify_inputs(self.tracked)
+            return report
+        return _publish(folder, "road-cad", build)

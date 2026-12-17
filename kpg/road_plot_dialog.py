@@ -1,0 +1,346 @@
+"""도로 주창과 토공 계산판이 공유하는 기본자료, 도면배치, CAD 출력."""
+from dataclasses import replace
+from pathlib import Path
+
+from PySide6.QtCore import Qt, QRectF, QUrl
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QPainter, QPainterPath, QPen, QTransform
+from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
+                               QDoubleSpinBox, QFormLayout, QGraphicsScene, QGraphicsView,
+                               QHBoxLayout, QLabel, QMenuBar, QMessageBox, QPushButton, QRadioButton,
+                               QSpinBox, QVBoxLayout)
+from ezdxf.colors import aci2rgb
+from ezdxf.path import make_path
+
+from .road_plot import KINDS, FORMS, Source, caption, defaults
+from .road_link import outside
+from .road_workspace import MENU_STYLE
+
+LIGHT = """
+QDialog {background:#f1f4f8;}
+QDialog QLabel, QDialog QRadioButton, QDialog QCheckBox {color:#102a42; font-size:15px;}
+QDialog QComboBox, QDialog QSpinBox, QDialog QDoubleSpinBox, QDialog QPushButton {
+    background:#ffffff; color:#12293c; border:1px solid #879eaf; border-radius:3px;
+    padding:5px 7px; font-size:15px; min-width:74px;}
+QDialog QComboBox QAbstractItemView {background:white; color:#12293c;
+    selection-background-color:#145b91; selection-color:white;}
+QDialog QSpinBox:focus, QDialog QDoubleSpinBox:focus, QDialog QComboBox:focus {
+    background:#fff2b7; border:1px solid #0955a5;}
+QDialog QPushButton:default, QDialog QPushButton:hover {background:#095589; color:white;}
+QDialog QPushButton:disabled {background:#e3ebf1; color:#657682;}
+QDialog QLabel#alert {color:#a33216;}
+"""
+
+
+class Basic(QDialog):
+    def __init__(self, parent, source, kind, index, cfg):
+        super().__init__(parent)
+        self.setWindowTitle({"선형도": "평면선형도 출력", "계획평면도": "계획평면도 선택사항"}.get(kind, kind+" 기본자료"))
+        self.setStyleSheet(LIGHT)
+        self.setMinimumWidth(465)
+        self.cfg = cfg
+        self.inputs = {}
+        form = QFormLayout(self)
+        form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+        form.setContentsMargins(21, 22, 21, 17)
+        form.setSpacing(9)
+        def number(key, title, limit=10000, decimals=None, low=0, auto=False):
+            box = QSpinBox() if decimals is None else QDoubleSpinBox()
+            if decimals is not None:
+                box.setDecimals(decimals)
+            box.setRange(low, limit)
+            if auto:
+                box.setSpecialValueText("자동")
+            box.setValue(getattr(cfg, key) or 0)
+            box.setAccessibleName(title)
+            box.setKeyboardTracking(False)
+            form.addRow(title, box)
+            self.inputs[key] = box
+            return box
+        def flag(key, title, yes, no):
+            row = QHBoxLayout()
+            group = QButtonGroup(self)
+            for i, text in ((1, yes), (0, no)):
+                opt = QRadioButton(text)
+                group.addButton(opt, i)
+                row.addWidget(opt)
+                opt.setChecked(i == int(getattr(cfg, key)))
+            form.addRow(title, row)
+            self.inputs[key] = group
+        if kind in KINDS[:2]:
+            number("horizontal", "수평 SCALE(&H)", low=1)
+            number("vertical", "수직 SCALE(&V)", low=1)
+            names = [caption(r) for r in source.rows]
+            for key, title in (("first", "시작측점 (m)"), ("last", "끝측점 (m)")):
+                combo = QComboBox()
+                combo.setAccessibleName(title)
+                combo.addItems(names)
+                val = getattr(cfg, key)
+                combo.setCurrentIndex(len(names)-1 if val is None else val)
+                form.addRow(title, combo)
+                self.inputs[key] = combo
+            single = QPushButton(f"현재 측점만   {names[index]}")
+            single.clicked.connect(lambda: [self.inputs[k].setCurrentIndex(index) for k in ("first", "last")])
+            if kind == "횡단면도":
+                form.addRow("", single)
+                number("interval", "출력간격(&T) (m)", 1000000, 4)
+                number("columns", "도면당 줄 수", 99, auto=True)
+                number("per_column", "줄당 단면수", 99, auto=True)
+                formbox = self.inputs["form"] = QComboBox()
+                formbox.addItems(FORMS)
+                formbox.setCurrentText(cfg.form)
+                form.addRow("토공테이블", formbox)
+                flag("ground_only", "작업 대상", "지반선", "지반선+계획선")
+                flag("grid", "눈금표시", "Yes", "No")
+            else:
+                self.auto = QCheckBox("폴 최하단 높이 자동")
+                self.auto.setChecked(cfg.pole is None)
+                form.addRow("", self.auto)
+                pole = number("pole", "폴 최하단 높이 (m)", 100000, 3, -100000)
+                pole.setDisabled(self.auto.isChecked())
+                self.auto.toggled.connect(pole.setDisabled)
+                flag("grid", "방안선 표시", "예", "아니오")
+        else:
+            if kind == "계획평면도":
+                number("chain", "체인표시간격 (m)", 100000, 4)
+            number("grid_step", "도각 1개의 거리 (m)", 100000, 4)
+            form.addRow(QLabel("동·북 실좌표 (m)     /     간격 0은 도각 생략"))
+        self.error = QLabel()
+        self.error.setObjectName("alert")
+        self.error.setWordWrap(True)
+        form.addRow(self.error)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.button(QDialogButtonBox.Ok).setText("확인")
+        buttons.button(QDialogButtonBox.Cancel).setText("취소")
+        buttons.button(QDialogButtonBox.Ok).setDefault(True)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        form.addRow(buttons)
+        for b in self.findChildren(QPushButton):
+            b.setAutoDefault(False)
+        first = next(iter(self.inputs.values()))
+        first.setFocus()
+        first.selectAll()
+
+    def accept(self):
+        args = {}
+        for key, box in self.inputs.items():
+            if isinstance(box, QButtonGroup):
+                args[key] = bool(box.checkedId())
+            elif isinstance(box, QComboBox):
+                args[key] = box.currentText() if key == "form" else box.currentIndex()
+            else:
+                box.interpretText()
+                args[key] = box.value()
+        if "pole" in args and self.auto.isChecked():
+            args["pole"] = None
+        if args.get("first", 0) > args.get("last", 0):
+            self.error.setText("끝측점이 시작측점 앞에 있습니다.")
+            return
+        self.cfg = replace(self.cfg, **args)
+        super().accept()
+
+
+class Canvas(QGraphicsView):
+    def __init__(self):
+        super().__init__()
+        self.setScene(QGraphicsScene(self))
+        self.setBackgroundBrush(QColor("#060b13"))
+        self.setDragMode(QGraphicsView.ScrollHandDrag)
+        self.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+        self.setTransformationAnchor(QGraphicsView.AnchorUnderMouse)
+
+    def show_plot(self, plot):
+        scene = self.scene()
+        scene.clear()
+        for entity in plot.space:
+            d = entity.dxf
+            aci = plot.doc.layers.get(d.layer).color
+            color = QColor({1: "#ff5454", 3: "#62ee86", 4: "#59edff"}.get(aci, QColor(*aci2rgb(aci)).name()))
+            if entity.dxftype() == "TEXT":
+                item = scene.addSimpleText(d.text, QFont("Malgun Gothic", 24, QFont.DemiBold))
+                item.setBrush(QColor("#caffae") if d.layer == "표내용문자" else color)
+                rect = item.boundingRect()
+                scale = d.height*1.35/rect.height()
+                item.setPos(d.insert.x, -d.insert.y)
+                item.setTransform(QTransform().rotate(-d.rotation).scale(scale*d.width, scale)
+                                  .translate(-rect.center().x(), -rect.center().y()))
+                continue
+            vertices = iter(make_path(entity).flattening(.025))
+            start = next(vertices)
+            path = QPainterPath()
+            path.moveTo(start.x, -start.y)
+            for v in vertices:
+                path.lineTo(v.x, -v.y)
+            pen = QPen(color)
+            pen.setCosmetic(True)
+            pen.setWidthF(1.1 if d.layer in ("표주요선", "도각선", "보조그리드선") else 1.8)
+            scene.addPath(path, pen)
+        if plot.kind == "횡단면도":
+            for pos in plot.positions:
+                text = scene.addSimpleText(pos["label"], QFont("Malgun Gothic", 14, QFont.Bold))
+                text.setBrush(QColor("#ffdf68"))
+                text.setScale(.18)
+                text.setPos(pos["center_x"]-.09*text.boundingRect().width(), -pos["foot"]+1)
+        scene.setSceneRect(scene.itemsBoundingRect().adjusted(-4, -4, 4, 4))
+        self.fit()
+
+    def fit(self):
+        self.fitInView(self.sceneRect(), Qt.KeepAspectRatio)
+
+    def wheelEvent(self, event):
+        n = 1.22 if event.angleDelta().y() > 0 else 1/1.22
+        self.scale(n, n)
+
+    def mouseDoubleClickEvent(self, event):
+        self.fit()
+
+
+class Drawing(QDialog):
+    def __init__(self, parent, source, output, kind, index, cfg):
+        super().__init__(parent)
+        self.source, self.output, self.kind = source, output, kind
+        self.cfg, self.index, self.folder = cfg, index, None
+        self.setWindowTitle(kind+"   |   "+source.project["name"]+"   /   "+source.revision)
+        self.setStyleSheet(LIGHT)
+        self.resize(1180, 790)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(8, 6, 8, 8)
+        bar = QMenuBar(self)
+        bar.setStyleSheet(MENU_STYLE)
+        layout.setMenuBar(bar)
+        file = bar.addMenu("파일(&F)")
+        export = file.addMenu("출력(&P)")
+        export.addAction("DXF 출력(&D)...", self.save).setShortcut("Alt+D")
+        export.addAction("도면 일괄 출력...", lambda: self.save(True))
+        file.addAction("닫기", self.reject)
+        view = bar.addMenu("보기(&V)")
+        self.canvas = Canvas()
+        view.addAction("전체 보기", self.canvas.fit)
+        view.addAction("선택 측점 확대", self.locate)
+        placement = bar.addMenu("도면배치(&B)")
+        placement.addAction("세로줄 수 변경(&V)..." if kind == "횡단면도" else "기본자료...", self.change).setShortcut("F7")
+        toolbar = QHBoxLayout()
+        self.stations = QComboBox()
+        self.stations.setAccessibleName("도면 측점")
+        self.stations.activated.connect(self.locate)
+        toolbar.addWidget(self.stations)
+        toolbar.addStretch()
+        self.explore = QPushButton("저장 폴더")
+        self.explore.setEnabled(False)
+        self.explore.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.folder))))
+        for name, fn in (("측점 확대", self.locate), ("전체 보기", self.canvas.fit), ("기본자료  F7", self.change),
+                         ("DXF 출력  Alt+D", self.save), ("도면 일괄 출력", lambda: self.save(True))):
+            b = QPushButton(name)
+            b.clicked.connect(fn)
+            toolbar.addWidget(b)
+        toolbar.addWidget(self.explore)
+        back = QPushButton("편집 복귀")
+        back.clicked.connect(self.accept)
+        toolbar.addWidget(back)
+        layout.addLayout(toolbar)
+        layout.addWidget(self.canvas, 1)
+        self.info = QLabel()
+        self.info.setWordWrap(True)
+        self.info.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        layout.addWidget(self.info)
+        for b in self.findChildren(QPushButton):
+            b.setAutoDefault(False)
+        self.refresh(cfg)
+
+    def refresh(self, cfg):
+        plot = self.source.draw(self.kind, cfg)
+        self.cfg = cfg
+        self.plot = plot
+        self.canvas.show_plot(plot)
+        self.stations.clear()
+        keys = {(r["station"], r.get("face")) for r in plot.positions}
+        for i, row in enumerate(self.source.rows):
+            if (row["station_m"], row["face"]) in keys or (row["station_m"], None) in keys:
+                self.stations.addItem(caption(row), i)
+        self.stations.setCurrentIndex(max(0, self.stations.findData(self.index)))
+        self.folder = None
+        self.explore.setEnabled(False)
+        scale = (f"유효범위 800 x 560 mm     수평 SCALE {cfg.horizontal}     수직 SCALE {cfg.vertical}"
+                 if self.kind in KINDS[:2] else "동·북 실좌표 (m)")
+        self.info.setText(f"{scale}     {len(plot.positions)}측점    "+(plot.issues[0] if plot.issues else self.source.warning))
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.canvas.fit()
+
+    def locate(self):
+        self.index = self.stations.currentData()
+        row = self.source.rows[self.index]
+        pos = next(r for r in self.plot.positions if r["station"] == row["station_m"]
+                   and r.get("face", row["face"]) == row["face"])
+        if self.kind == "횡단면도":
+            rect = QRectF(pos["center_x"]-81, -pos["ground_y"]-28, 162, 134)
+        elif self.kind == "종단면도":
+            rect = QRectF(pos["x"]-70, -pos["y"]-40, 140, pos["y"]+40)
+        else:
+            rect = QRectF(pos["x"]-20, -pos["y"]-14, 40, 28)
+        self.canvas.fitInView(rect, Qt.KeepAspectRatio)
+
+    def change(self):
+        dialog = Basic(self, self.source, self.kind, self.stations.currentData(), self.cfg)
+        try:
+            if dialog.exec():
+                self.index = self.stations.currentData()
+                self.refresh(dialog.cfg)
+        except (ValueError, ArithmeticError, OSError) as exc:
+            self.info.setText(str(exc))
+        finally:
+            dialog.deleteLater()
+
+    def save(self, batch=False):
+        settings = {k: defaults(k) for k in KINDS} if batch else {}
+        settings[self.kind] = self.cfg
+        try:
+            folder, report = self.source.publish(self.output, settings)
+            self.folder = folder
+            self.explore.setEnabled(True)
+            self.info.setText(f'{len(settings)}개 DXF 저장    {folder}')
+        except (ValueError, ArithmeticError, OSError) as exc:
+            self.info.setText("출력 보류    "+str(exc))
+
+
+def show_drawing(editor, kind):
+    """작도 중에는 저장판을 바꾸지 않고 명시적인 편집 복귀 때만 행을 옮긴다."""
+    if hasattr(editor, "_commit_focus"):
+        editor._commit_focus()
+    if hasattr(editor, "ready"):
+        if not editor.ready() or not editor.table.currentIndex().isValid():
+            return
+    elif not editor.book.isEnabled():
+        return
+    try:
+        if hasattr(editor, "verify_source"):
+            editor.verify_source()
+        path = getattr(editor, "source_file", editor.saved_folder/"history.json")
+        output = editor.saved_folder.parent
+        outside(output, editor.saved_folder)
+        source = Source(path, editor.saved_digest, editor.saved_report["revision"])
+        cfg = defaults(kind)
+        if kind != "계획평면도":
+            dialog = Basic(editor, source, kind, editor.index, cfg)
+            try:
+                if not dialog.exec():
+                    return
+                cfg = dialog.cfg
+            finally:
+                dialog.deleteLater()
+        window = Drawing(editor, source, output, kind, editor.index, cfg)
+        try:
+            if window.exec():
+                index = window.stations.currentData()
+                if hasattr(editor, "adjusting"):
+                    if editor.adjusting():
+                        editor.panel.jump(index)
+                    else:
+                        editor.search(editor.find.text(), index)
+                else:
+                    editor.select(index)
+        finally:
+            window.deleteLater()
+    except (ValueError, OSError, KeyError, TypeError, ArithmeticError) as exc:
+        QMessageBox.warning(editor, kind+" 작성 보류", str(exc))
