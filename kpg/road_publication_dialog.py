@@ -135,7 +135,7 @@ class CheckTable(QDialog):
         for i, row in enumerate(rows):
             for j, key in enumerate(FIELDS):
                 value = row[key]
-                text = "—" if value is None else f"{value:,.4f}" if isinstance(value, float) else str(value)
+                text = "-" if value is None else f"{value:,.4f}" if isinstance(value, float) else str(value)
                 item = QTableWidgetItem(text)
                 item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 grid.setItem(i, j, item)

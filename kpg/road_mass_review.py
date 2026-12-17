@@ -79,6 +79,14 @@ class MassReview(QDialog):
         bar = QMenuBar(self)
         bar.setStyleSheet(MENU_STYLE)
         box.setMenuBar(bar)
+        file = bar.addMenu("파일(&F)")
+        self.apply_action = file.addAction("적용   (새 계산판)", lambda: self.panel.store())
+        self.apply_action.setShortcut("F2")
+        self.apply_action.setEnabled(False)
+        exchange = file.addMenu("엑셀 입출력")
+        exchange.addAction("CSV파일 저장...", self.export_csv)
+        file.addSeparator()
+        file.addAction("닫기(&X)", self.reject)
         self.earth_menu, self.earth_actions = commands(bar, self.execute)
         self.earth_actions["display"].setCheckable(True)
         self.all_action = bar.addMenu("횡단계획").addAction("횡단토공량계산", lambda: self.execute("all"))
@@ -120,6 +128,7 @@ class MassReview(QDialog):
         self.side.addWidget(stations)
         self.panel = AdjustmentPanel(self)
         self.side.addWidget(self.panel)
+        self.side.currentChanged.connect(lambda _: self.apply_action.setEnabled(self.adjusting()))
         body.addWidget(self.side, 4)
         body.addSpacing(10)
         body.addLayout(right, 6)
@@ -318,8 +327,10 @@ class MassReview(QDialog):
 
     def done(self, result):
         if not self.saved and self.adjusting():
+            pending = self.panel.pending
             self.leave_adjustment()
-            return
+            if pending or result != QDialog.Accepted:
+                return
         super().done(result)
 
     def ready(self):
@@ -341,6 +352,9 @@ class MassReview(QDialog):
 
     def execute(self, key):
         if not self.table.currentIndex().isValid() or self.find.composing:
+            return
+        if key == "forms":
+            self.open_forms()
             return
         if key in ("edit", "sheet"):
             if self.adjusting():
@@ -435,6 +449,34 @@ class MassReview(QDialog):
             else:
                 self.search(self.find.text(), target)
         dialog.deleteLater()
+
+    def export_csv(self):
+        if not self.ready():
+            return
+        from PySide6.QtWidgets import QFileDialog, QInputDialog
+        from .road_quantity_csv import publish
+        dialog = QInputDialog(self)
+        dialog.setWindowTitle("CSV 파일출력")
+        dialog.setLabelText("공종별 채택 면적(㎡)   /   전 구간\n"
+                            "토사절토·리핑암·노상·노체를 저장합니다. 미대응 공종은 공란입니다.\n"
+                            "대조용 파일명   (RP 재입력 미검증)")
+        dialog.setTextValue("토공량조정.csv")
+        dialog.setOkButtonText("확인")
+        dialog.setCancelButtonText("취소")
+        try:
+            if not dialog.exec():
+                return
+            name = dialog.textValue()
+        finally:
+            dialog.deleteLater()
+        folder = QFileDialog.getExistingDirectory(self, "새 발행 폴더를 만들 위치", str(self.saved_folder.parent))
+        if not folder:
+            return
+        try:
+            target, saved = publish(self, folder, name.strip())
+            self.notice.setText(f"CSV파일 출력 완료   /   미대응 공종은 공란   {target/saved}")
+        except (OSError, ValueError, TypeError, KeyError, ArithmeticError) as exc:
+            self.notice.setText(f"출력 보류   {exc}")
 
     def open_forms(self):
         if not self.ready():

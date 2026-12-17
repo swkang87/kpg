@@ -56,8 +56,9 @@ def caption(row):
 
 
 class Plot:
-    def __init__(self, kind):
+    def __init__(self, kind, layout=2):
         self.kind = kind
+        self.layout = layout
         self.doc = ezdxf.new("R2010", units=ezdxf.units.M if kind in KINDS[2:] else ezdxf.units.MM)
         self.doc.styles.add("KPG", font="malgun.ttf")
         self.space = self.doc.modelspace()
@@ -65,6 +66,9 @@ class Plot:
             if kind == "종단면도":
                 color = {"표주요선": 1, "표제목문자": 6}.get(layer, color)
             self.doc.layers.add(layer, color=color)
+        if kind == "횡단면도" and layout >= 2:
+            self.doc.linetypes.add("CENTER", pattern=[20., 12., -3., 2., -3.], description="중심선")
+            self.doc.layers.get("중심선").dxf.linetype = "CENTER"
         self.positions = []
         self.layout_checks = []
         self.issues = []
@@ -123,13 +127,17 @@ def _table(p, row, cx, top):
     raw = row.get("manual_m2", {}).get("soil")
     state = ("미산정" if not a else "수동" if raw is not None else
              "수동 유지" if row.get("hold_soil") else "자동")
+    # 공종판 합계는 채택 수량이고 단순 설계판의 단면적은 형상 기준이다.
+    cut, fill = "절토 합계 ㎡", "성토 합계 ㎡"
+    if p.layout >= 2 and (row.get("derived_mass") or not a):
+        cut, fill = "형상 절토 ㎡", "형상 성토 ㎡"
     cols = [
         [("지 반 고", value(row["ground_z_m"], 2)), ("계 획 고", value(row["design_z_m"], 2)),
          ("절 토 고", value(max(0., row["ground_z_m"]-row["design_z_m"]), 2)),
          ("성 토 고", value(max(0., row["design_z_m"]-row["ground_z_m"]), 2)),
-         ("절토 합계 ㎡", value(row["cut_m2"])), ("토 사", item("soil")),
+         (cut, value(row["cut_m2"])), ("토 사", item("soil")),
          ("리핑암", item("ripping")), ("발파암", item("blasting")), ("기타", "미지원")],
-        [("성토 합계 ㎡", value(row["fill_m2"])), ("노 상", item("subgrade")),
+        [(fill, value(row["fill_m2"])), ("노 상", item("subgrade")),
          ("노 체", item("embankment")), ("철 거 ㎡", value(row.get("waste_m2"))),
          ("토사 계산", value(row.get("auto_m2", {}).get("soil"))),
          ("토사 입력", value(raw)), ("앞 구간 m", value(row["length_m"])),
@@ -138,6 +146,8 @@ def _table(p, row, cx, top):
          ("토사 구간 ㎥", value(row.get("volume_m3", {}).get("soil"))),
          ("토사 채택", state), ("면적 단위", "㎡")]
     ]
+    if p.layout >= 2:
+        cols[2].append(("노반준비공 절토", "미산정"))
     for j, column in enumerate(cols):
         for i, (label, val) in enumerate(column):
             x, y = cx-42+36*j, top-9-6*i
@@ -400,7 +410,7 @@ class Source:
                 self.item_issue = f"공종 미산정 · {exc}"
             _verify_inputs(self.tracked)
 
-    def draw(self, kind, cfg):
+    def draw(self, kind, cfg, *, layout=2):
         if kind not in KINDS or cfg.form not in FORMS:
             raise ValueError("도면 종류와 출력 양식을 확인하세요.")
         if (not all(type(n) is int and 1 <= n <= 10000 for n in (cfg.horizontal, cfg.vertical))
@@ -412,7 +422,7 @@ class Source:
         if not 0 <= cfg.first <= last < len(self.rows):
             raise ValueError("시작측점과 끝측점 순서를 확인하세요.")
         rows = self.rows[cfg.first:last+1]
-        p = Plot(kind)
+        p = Plot(kind, layout)
         if kind == "횡단면도":
             if self.item_issue and cfg.form != FORMS[1]:
                 p.issues.append(self.item_issue)
@@ -457,7 +467,7 @@ class Source:
                 if (audit.has_errors or audit.has_fixes or saved.units != plot.doc.units
                         or len(saved.modelspace()) != len(plot.space)):
                     raise ValueError(f"{kind} DXF 검증에 실패했습니다.")
-                report["drawings"][kind] = dict(options=asdict(cfg), positions=plot.positions, units=saved.units,
+                report["drawings"][kind] = dict(layout=plot.layout, options=asdict(cfg), positions=plot.positions, units=saved.units,
                                                 issues=plot.issues, entities=len(plot.space), sha256=sha256(path),
                                                 file=path.name, layers=sorted({e.dxf.layer for e in plot.space}),
                                                 coordinates="도면 mm" if kind in KINDS[:2] else "동·북 실좌표 m")

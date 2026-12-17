@@ -456,7 +456,6 @@ class RoadBar(QWidget):
         link(terrain, "지반선 확인...", editor.ground_button)
         basic = menu.addMenu("기본자료(&B)")
         basic.addAction("표준횡단", lambda: self.show_view(2))
-        basic.addAction("구간별 표준횡단", lambda: self.show_view(3))
         from .road_plot_dialog import show_drawing
         plan = menu.addMenu("평면(&P)")
         plan.addAction("선형계획(&P)", lambda: self.show_view(0))
@@ -468,6 +467,8 @@ class RoadBar(QWidget):
         self.cross = cross = menu.addMenu("횡단(&C)")
         base = cross.addMenu("기본자료입력(&B)")
         self.cross_ground = base.addAction("횡단지반고입력(&G)", self.edit_ground)
+        base.addSeparator()
+        base.addAction("횡단계획기초자료(&B)   구간별 표준횡단", lambda: self.show_view(3))
         planning = cross.addMenu("횡단계획(&C)")
         planning.addAction("횡단계획/토공량계산(&D)", lambda: self.show_view(2))
         link(planning, "횡단토공량계산(&D)", editor.mass_button, lambda: editor.open_mass(command="all"))
@@ -475,6 +476,8 @@ class RoadBar(QWidget):
         link(cross.addMenu("토공량조정/계산(&E)"), "토공량조정(&A)...", editor.mass_button,
              lambda: editor.open_mass(command="sheet"))
         drawings = cross.addMenu("계산서/도면(&R)")
+        link(drawings, "토공량계산서(&M)", editor.mass_button, lambda: editor.open_mass(command="forms"))
+        drawings.addSeparator()
         link(drawings, "횡단면도(&C)", editor.book, lambda: show_drawing(editor, "횡단면도"))
         link(drawings, "계획평면출력(&P)", editor.book, lambda: show_drawing(editor, "계획평면도"))
         drawings.addSeparator()
