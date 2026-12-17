@@ -7,11 +7,12 @@ from PySide6.QtGui import QColor, QDesktopServices, QFont, QPainter, QPainterPat
 from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
                                QDoubleSpinBox, QFormLayout, QGraphicsScene, QGraphicsView,
                                QHBoxLayout, QLabel, QMenuBar, QMessageBox, QPushButton, QRadioButton,
-                               QSpinBox, QVBoxLayout)
+                               QListWidget, QSpinBox, QVBoxLayout)
 from ezdxf.colors import aci2rgb
 from ezdxf.path import make_path
 
 from .road_plot import KINDS, FORMS, Source, caption, defaults
+from .road_arrangement import Arrangements
 from .road_link import outside
 from .road_publication_dialog import CheckTable, OutputForm, OutputName
 from .road_check_dialog import LayoutReview, Review
@@ -201,6 +202,50 @@ class Canvas(QGraphicsView):
         self.fit()
 
 
+class SheetDialog(QDialog):
+    def __init__(self, parent, title="횡단면도"):
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.body = QVBoxLayout(self)
+        row = QHBoxLayout()
+        self.body.addLayout(row)
+        self.fields = QFormLayout()
+        row.addLayout(self.fields, 1)
+        buttons = QDialogButtonBox(Qt.Vertical)
+        self.ok = buttons.addButton("확인(&O)", QDialogButtonBox.AcceptRole)
+        self.ok.setDefault(True)
+        buttons.addButton("취소(&C)", QDialogButtonBox.RejectRole)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        row.addWidget(buttons, 0, Qt.AlignTop)
+
+
+class SheetSlot(SheetDialog):
+    def __init__(self, parent, numbers, saving):
+        super().__init__(parent, "도면배치저장" if saving else "도면배치 불러오기")
+        self.resize(410, 350)
+        self.number = QSpinBox()
+        self.number.setRange(1, 999)
+        self.fields.addRow(("저장할" if saving else "불러올")+" 번호(&N)\n1 ~ 999", self.number)
+        self.body.addWidget(QLabel("이미 저장된 번호   ·   현재 설계판"))
+        items = QListWidget()
+        items.setStyleSheet("QListWidget {color:#12293c;background:white;font-size:16px;}"
+                            "QListWidget::item:selected {background:#145b91;color:white;}")
+        items.addItems([str(n) for n in numbers])
+        self.body.addWidget(items)
+        if saving:
+            self.number.setValue(next((i for i in range(1, 1000) if i not in numbers), 1))
+            self.number.valueChanged.connect(lambda n: self.ok.setEnabled(n not in numbers))
+            self.ok.setEnabled(self.number.value() not in numbers)
+        else:
+            items.currentTextChanged.connect(lambda s: self.number.setValue(int(s)))
+            items.itemDoubleClicked.connect(self.accept)
+            self.number.valueChanged.connect(lambda n: self.ok.setEnabled(n in numbers))
+            items.setCurrentRow(0)
+        self.number.setFocus()
+        self.number.selectAll()
+
+
 class Drawing(QDialog):
     def __init__(self, parent, source, output, kind, index, cfg):
         super().__init__(parent)
@@ -214,6 +259,11 @@ class Drawing(QDialog):
         bar.setStyleSheet(MENU_STYLE)
         layout.setMenuBar(bar)
         file = bar.addMenu("파일(&F)")
+        self.arrangements = Arrangements(source, output)
+        self.store_slot = file.addAction("배치 저장(&S)...", lambda: self.arrange(True))
+        self.store_slot.setShortcut("F2")
+        self.load_slot = file.addAction("불러오기(&O)...", lambda: self.arrange(False))
+        self.load_slot.setShortcut("F3")
         export = file.addMenu("출력(&P)")
         export.addAction("DXF 출력(&D)...", self.save).setShortcut("Alt+D")
         export.addAction("도면 일괄 출력...", lambda: self.save(True))
@@ -257,16 +307,48 @@ class Drawing(QDialog):
             b.setAutoDefault(False)
         self.refresh(cfg)
 
-    def refresh(self, cfg):
+    def arrange(self, saving):
+        try:
+            numbers = self.arrangements.numbers()
+            if not saving and not numbers:
+                QMessageBox.information(self, "횡단면도", "저장된 도면이 없습니다.")
+                return
+            dialog = SheetSlot(self, numbers, saving)
+            try:
+                if not dialog.exec():
+                    return
+                number = dialog.number.value()
+            finally:
+                dialog.deleteLater()
+            if saving:
+                self.arrangements.save(number, self.cfg, self.stations.currentData())
+            else:
+                cfg, index = self.arrangements.read(number)
+                self.refresh(cfg, index=index)
+                self.locate()
+            action = "저장" if saving else "불러오기"
+            self.info.setText(f"배치 {number}번 {action}   ·   {self.stations.currentText()}   ·   "
+                              f"{len(self.plot.positions)}단면   ·   {self.cfg.form}")
+        except (OSError, ValueError, TypeError, KeyError, ArithmeticError) as exc:
+            self.info.setText("도면배치 보류    "+str(exc))
+
+    def refresh(self, cfg, *, index=None):
         plot = self.source.draw(self.kind, cfg)
+        keys = {(r["station"], r.get("face")) for r in plot.positions}
+        if index is not None:
+            row = self.source.rows[index]
+            if (row["station_m"], row["face"]) not in keys:
+                raise ValueError("저장된 측점이 배치에 없습니다.")
+            self.index = index
         self.basic.setText("세로줄 수 변경(&V)..." if self.kind == "횡단면도" else "기본자료...")
         self.preflight.setEnabled(self.kind == "횡단면도")
+        self.store_slot.setVisible(self.kind == "횡단면도")
+        self.load_slot.setVisible(self.kind == "횡단면도")
         self.setWindowTitle(self.kind+"   |   "+self.source.project["name"]+"   /   "+self.source.revision)
         self.cfg = cfg
         self.plot = plot
         self.canvas.show_plot(plot)
         self.stations.clear()
-        keys = {(r["station"], r.get("face")) for r in plot.positions}
         for i, row in enumerate(self.source.rows):
             if (row["station_m"], row["face"]) in keys or (row["station_m"], None) in keys:
                 self.stations.addItem(caption(row), i)
