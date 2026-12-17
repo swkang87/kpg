@@ -1,21 +1,21 @@
-# KPG 작업계획 · [GitHub 이슈 #58](https://github.com/swkang87/kpg/issues/58) · KPG161-v1.0
+# KPG 작업계획 · [GitHub 이슈 #59](https://github.com/swkang87/kpg/issues/59) · KPG162-v1.0
 
-[계획 전문](KPG161-v1.0/README.md) · [160차 제품 기준판](https://github.com/swkang87/kpg/commit/c6fe66cf141c92642cb74dc78c4f0cfce9aaca16) · [이전 안건 #57](https://github.com/swkang87/kpg/issues/57) · [직전 계획 고정 링크](https://github.com/swkang87/kpg/blob/c6fe66cf141c92642cb74dc78c4f0cfce9aaca16/docs/reviews/CURRENT.md)
+[계획 전문](KPG162-v1.0/README.md) · [161차 제품 기준판](https://github.com/swkang87/kpg/commit/5d44179228c2f1e218312bcc39f854e79362d05c) · [이전 안건 #58](https://github.com/swkang87/kpg/issues/58) · [직전 계획 고정 링크](https://github.com/swkang87/kpg/blob/5d44179228c2f1e218312bcc39f854e79362d05c/docs/reviews/CURRENT.md)
 
-[의견 남기기](https://github.com/swkang87/kpg/issues/58#issuecomment-new) · [연결 이슈 초안](https://github.com/swkang87/kpg/issues/new?title=KPG161-v1.0-Claude&body=%2358%20KPG161-v1.0%20c6fe66c%0A) · [회신 확인 방법](README.md)
+[의견 남기기](https://github.com/swkang87/kpg/issues/59#issuecomment-new) · [연결 이슈 초안](https://github.com/swkang87/kpg/issues/new?title=KPG162-v1.0-Claude&body=%2359%20KPG162-v1.0%205d44179%0A) · [회신 확인 방법](README.md)
 
-## KPG161-v1.0 · 마우스 선택과 도면배치 도구
+## KPG162-v1.0 · 저장된 배치도면 불러오기와 복원 위치
 
-[160차 제품 0.160.0 · c6fe66c](https://github.com/swkang87/kpg/commit/c6fe66cf141c92642cb74dc78c4f0cfce9aaca16) · [직전 안건 #57](https://github.com/swkang87/kpg/issues/57) · [이전 계획](https://github.com/swkang87/kpg/blob/c6fe66cf141c92642cb74dc78c4f0cfce9aaca16/docs/reviews/KPG160-v1.0/README.md) · [도면과 토적표](https://github.com/swkang87/kpg/blob/c6fe66cf141c92642cb74dc78c4f0cfce9aaca16/docs/road_publication.md)
+[161차 제품 0.161.0 · 5d44179](https://github.com/swkang87/kpg/commit/5d44179228c2f1e218312bcc39f854e79362d05c) · [직전 안건 #58](https://github.com/swkang87/kpg/issues/58) · [이전 계획](https://github.com/swkang87/kpg/blob/5d44179228c2f1e218312bcc39f854e79362d05c/docs/reviews/KPG161-v1.0/README.md) · [도면과 토적표](https://github.com/swkang87/kpg/blob/5d44179228c2f1e218312bcc39f854e79362d05c/docs/road_publication.md)
 
-### 160차 결과
+### 161차 결과
 
-- 세 단면을 세 줄·두 줄·자동으로 배치했습니다. 수동 도면번호가 바뀌는 경우 보류합니다. 관찰한 RP5의 0 초기값을 따르고 KPG는 0을 자동으로 해석합니다.
+- 도구줄의 추가·삭제 명령과 메뉴에서 같은 배치 동작을 사용합니다. 옮길 측점을 도구 설명으로 표시하고 드래그 뒤 선택을 유지합니다.
 
-### 161차 목표와 순서
+### 162차 목표와 순서
 
-1. 선택한 단면과 이동할 단면을 구분해 표시합니다. F5·F6·F7을 도구줄로 연결합니다.
-2. 빈 곳 클릭과 Esc는 선택을 풀고 드래그와 선택을 구분합니다. 화면 확대·전체 보기와 상태 표시를 확인합니다.
+1. F2 빈 번호와 F3 저장 번호를 분리합니다. RP5에서 확인한 번호 선택창과 한 장 복원을 적용합니다.
+2. 선택 위치, 직전·직후와 저장판을 검사하고 읽을 수 없는 번호로 기존 배치가 바뀌지 않도록 합니다.
 
 ### 확인 범위
 
