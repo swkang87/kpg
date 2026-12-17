@@ -1,6 +1,8 @@
 # KPG 공동 검토
 
-[현재 안건 KPG158-v1.0](CURRENT.md) · [158차 횡단면도 한 단면 추가·삭제와 배치 복원](KPG158-v1.0/README.md) · [공유 이슈 #55](https://github.com/swkang87/kpg/issues/55) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG158-v1.0)
+[현재 안건 KPG159-v1.0](CURRENT.md) · [159차 세 줄 도면의 표와 중심선 정렬 및 170차까지의 작업 순서](KPG159-v1.0/README.md) · [공유 이슈 #56](https://github.com/swkang87/kpg/issues/56) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG159-v1.0)
+
+이전 안건 · [158차 횡단면도 한 단면 추가·삭제와 배치 복원](KPG158-v1.0/README.md) · [공유 이슈 #55](https://github.com/swkang87/kpg/issues/55) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG158-v1.0)
 
 이전 안건 · [157차 도면 삽입 배율 확인과 선택 측점·도면번호 연속 대조](KPG157-v1.0/README.md) · [공유 이슈 #54](https://github.com/swkang87/kpg/issues/54) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG157-v1.0)
 
