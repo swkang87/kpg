@@ -255,15 +255,24 @@ def _cross(p, rows, cfg, warning):
             raise ValueError("세로줄별 단면수와 출력 범위 또는 용지 높이를 확인하세요.")
     p.columns, p.capacity, p.sizes = cols, fit_y, sizes.copy()
     p.numbers = cfg.sheet_numbers(ceil(len(sizes)/cols))
-    cells = ((j, k, n) for j, n in enumerate(sizes) for k in range(n))
+    cells = [(j, k, n) for j, n in enumerate(sizes) for k in range(n)]
+    # RP의 3열 평탄 단면은 표 중심과 선 중심이 다르고 같은 단의 계획선을 맞춘다.
+    three = p.layout >= 6 and cols == 3 and width <= 770/3
+    common = {}
+    if three and cfg.rp_gap and drawing and not cfg.ground_only and table:
+        for r, (j, k, n) in zip(rows, cells, strict=True):
+            key = j//cols, k, n
+            depth = (r["ground_z_m"]-r["design"][0][1])*sy
+            common[key] = max(common.get(key, depth), depth)
     for r, (j, level, size) in zip(rows, cells, strict=True):
         page, col = divmod(j, cols)
         if p.layout >= 5:
             count = size  # 빈 칸을 남기지 않고 각 줄 안에서 아래부터 균등 배치
         if col == level == 0:
             p.frame(page, cfg, warning)
-        inset = 14 if p.layout >= 3 and cols == 2 and width <= 385 else 0
-        cx = page*840+1.5+inset+(col+.5)*(798-2*inset)/cols
+        inset = 14 if three or (p.layout >= 3 and cols == 2 and width <= 385) else 0
+        table_x = page*840+1.5+inset+(col+.5)*(798-2*inset)/cols
+        cx = floor(table_x) if common else table_x
         cy = 12+(level+.5)*520/count
         gy = cy+min((down+(66 if table else 0)-up)/2+(12 if drawing and table else 0), 260/count-up-4)
         top = gy-down
@@ -272,15 +281,19 @@ def _cross(p, rows, cfg, warning):
             # 평탄 절토의 경계선은 지반 위 20, 표는 수평 계획선 아래 20에서 시작한다.
             depth = (base-r["design"][0][1])*sy
             gy = cy+45+depth/2
+            if common:
+                gy = cy+45+depth-common[page, level, count]/2
             top = gy-depth-20
             if top-66 < 12+level*520/count or gy+20 > 12+(level+1)*520/count:
                 raise ValueError("평탄 절토 표시가 배치 칸을 벗어납니다. 줄당 단면수를 줄이세요.")
         start = len(p.space)
         p.positions.append(dict(station=r["station_m"], face=r["face"], page=page+1,
-                                center_x=cx, ground_y=gy, elevation=base, label=caption(r),
+                                center_x=table_x, ground_y=gy, elevation=base, label=caption(r),
                                 foot=top-66 if table else top-3))
         if p.layout >= 5:
             p.positions[-1].update(column=col+1, level=level+1)
+        if common:
+            p.positions[-1]["axis_x"] = cx
         if p.numbers:
             p.positions[-1]["drawing_number"] = p.numbers[page]
         def xy(x, z):
@@ -332,7 +345,7 @@ def _cross(p, rows, cfg, warning):
                         p.text("인출문자", (px+8.5, py+4), f"{abs(x):.2f}/{z:.2f}", 2, 17.19, 13)
                     last = px
         if table:
-            _table(p, r, cx, top)
+            _table(p, r, table_x, top)
         else:
             p.text("표제목문자", (cx, top), caption(r), 3.5)
         bounds = (page*840+1.5+col*798/cols, 12+level*520/count, 798/cols, 520/count)
@@ -509,7 +522,7 @@ class Source:
                 self.item_issue = f"공종 미산정 · {exc}"
             _verify_inputs(self.tracked)
 
-    def draw(self, kind, cfg, *, layout=5):
+    def draw(self, kind, cfg, *, layout=6):
         if cfg.column_counts is not None and (kind != "횡단면도" or layout < 5):
             raise ValueError("이 형식에는 세로줄 배치를 적용할 수 없습니다.")
         if kind not in KINDS or cfg.form not in FORMS:
