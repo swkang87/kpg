@@ -3,7 +3,7 @@ from collections import Counter
 import csv
 from dataclasses import asdict, dataclass
 import json
-from math import dist
+from math import dist, fsum, isclose, isfinite
 from pathlib import Path
 
 import ezdxf
@@ -11,7 +11,7 @@ import ezdxf
 from .design_task import _file, _verify_inputs
 from .report import sha256
 from .road_plot import KINDS, Options
-from .road_publication import FIELDS, inspect_plot, stem, totals
+from .road_publication import FIELDS, inspect_plot, project_key, stem, totals
 
 
 def unit(code):
@@ -128,6 +128,14 @@ def _check_table(folder, table, drawings, source, expected):
         digest = source.tracked[source.ledger] if source.ledger else None
         if files.get(book) != digest:
             raise ValueError("현재 판의 엑셀과 다릅니다.")
+    for r in rows:
+        if not r["측점"] or not r[FIELDS[1]] or any(v and not isfinite(float(v))
+                                                for v in (r[k] for k in FIELDS[1:-1])):
+            raise ValueError("측점표의 숫자를 확인하세요.")
+    for field, key in zip(FIELDS[6:8], ("cut_m3", "fill_m3")):
+        total = fsum(float(r[field]) for r in rows if r[field])
+        if not isclose(total, table["totals"][key], abs_tol=1e-7, rel_tol=0):
+            raise ValueError("측점표와 발행 기록의 전 구간 수량이 다릅니다.")
     return rows
 
 
@@ -141,6 +149,8 @@ def check(folder, source):
     if not drawings or not set(drawings) <= set(KINDS) or not isinstance(report["revision"], str):
         raise ValueError("도면 종류와 판번호를 확인하세요.")
     same = report["revision"] == source.revision and report["source_sha256"] == source.tracked[source.path]
+    if same and "project_key" in report and report["project_key"] != project_key(source):
+        raise ValueError("발행한 과업 또는 노선 기준이 다릅니다.")
     seen, details, expected = set(), [], None
     for kind, info in drawings.items():
         name = info["file"]
@@ -161,7 +171,8 @@ def check(folder, source):
             plot = source.draw(kind, cfg)
             rows = inspect_plot(source, plot, cfg)
             if (plot.positions != info["positions"] or _objects(doc) != _objects(plot.doc)
-                    or plot.issues != info["issues"]):
+                    or plot.issues != info["issues"]
+                    or ("layout_checks" in info and plot.layout_checks != info["layout_checks"])):
                 raise ValueError(f"{kind} 측점, 좌표 또는 도면 내용이 현재 판과 다릅니다.")
             if report.get("table", {}).get("basis") == kind:
                 expected = rows
@@ -178,3 +189,36 @@ def check(folder, source):
         raise ValueError(f"발행 목록에 없는 도면 또는 표가 있습니다. {extras[0]}")
     _verify_inputs(source.tracked)
     return Checked(folder, report, same, rows, details)
+
+
+def changes(previous, current):
+    """승인 수량을 바꾸지 않고 두 발행판의 측점표 원문을 대조한다."""
+    if not current.same or not previous.rows or not current.rows:
+        raise ValueError("현재 저장판에서 두 발행판의 도면측점표가 필요합니다.")
+    if previous.folder == current.folder:
+        raise ValueError("다른 발행 폴더를 고르세요.")
+    key = current.report.get("project_key")
+    if not key or previous.report.get("project_key") != key:
+        raise ValueError("과업·노선·좌표 기준이 다르거나 확인할 수 없습니다. 148차 이후 발행판을 선택하세요.")
+    old, new = previous.report["table"], current.report["table"]
+    if old["basis"] != new["basis"]:
+        raise ValueError("도면 포함 여부의 기준 도면이 다릅니다.")
+    left, right = ({r["측점"]: r for r in data.rows} for data in (previous, current))
+    result = []
+    def order(k):
+        return float((left.get(k) or right[k])[FIELDS[1]]), k
+    for label in sorted(left.keys() | right.keys(), key=order):
+        if label not in left or label not in right:
+            result.append((label, "측점", "추가" if label in right else "삭제", "", ""))
+            continue
+        a, b = left[label], right[label]
+        if a[FIELDS[1]] != b[FIELDS[1]]:
+            raise ValueError("같은 측점명에 서로 다른 누가거리가 있습니다.")
+        for i, field in enumerate(FIELDS[2:], 2):
+            if a[field] != b[field]:
+                kind = "앞 구간" if i in (6, 7, 10) else "출력 범위" if i == 12 else "단면"
+                result.append((label, kind, field, a[field] or "공란", b[field] or "공란"))
+    a, b = (Counter(s["review"]) for s in (old, new))
+    for op, items in (("추가", b-a), ("이전만", a-b), ("유지", a&b)):
+        result.extend(("전 구간", "검토 "+op, name, str(a[name]), str(b[name])) for name in items)
+    return result

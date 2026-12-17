@@ -6,7 +6,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QFileDialo
                                QHeaderView, QLineEdit, QPushButton, QTableWidget, QTableWidgetItem,
                                QVBoxLayout)
 
-from .road_check import check, compare_pair
+from .road_check import changes, check, compare_pair
 from .road_plot import Options, caption
 from .road_publication_dialog import line
 
@@ -22,9 +22,11 @@ def grid(labels):
     table.setSelectionMode(QAbstractItemView.SingleSelection)
     table.verticalHeader().setVisible(False)
     table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
+    table.horizontalHeader().setMinimumSectionSize(72)
     table.horizontalHeader().setStretchLastSection(True)
     table.setStyleSheet("QTableWidget {background:white;color:#102a42;font-size:15px;"
                         "selection-background-color:#145b91;selection-color:white;}"
+                        "QTableWidget::item {padding:2px 7px;}"
                         "QHeaderView::section {background:#dae5ef;color:#102a42;padding:6px;}")
     return table
 
@@ -73,6 +75,8 @@ class Review(QDialog):
         row = QHBoxLayout()
         layout.addLayout(row)
         action(row, "DXF 두 파일 대조", self.compare)
+        self.diff = action(row, "이전 발행판 대조", self.previous)
+        self.diff.setEnabled(False)
         row.addStretch()
         self.combo = QComboBox()
         self.combo.setMinimumWidth(175)
@@ -88,6 +92,7 @@ class Review(QDialog):
 
     def clear(self):
         self.result = None
+        self.diff.setEnabled(False)
         self.files.setRowCount(0)
         self.combo.clear()
         self.go.setEnabled(False)
@@ -107,7 +112,9 @@ class Review(QDialog):
         try:
             result = check(Path(self.path.text().strip()), self.view.source)
             report = result.report
-            status = "같은 저장판 · 좌표와 표 대조" if result.same else "다른 판 또는 입력 · 파일 구성과 지문만 확인"
+            status = ("같은 저장판 · 좌표와 표 대조" if result.rows else "같은 저장판 · 좌표 대조")
+            if not result.same:
+                status = "다른 판 또는 입력 · 파일 구성과 지문만 확인"
             self.status.setText(report["revision"]+"    /    "+status)
             if result.rows:
                 table = report["table"]
@@ -118,6 +125,7 @@ class Review(QDialog):
             else:
                 self.ledger.setText("별도 표 없음 · 도면만 확인")
             self.result = result
+            self.diff.setEnabled(bool(result.same and result.rows))
             fill(self.files, result.details)
             kinds = [d[0] for d in result.details]
             self.files.selectRow(kinds.index(self.view.kind) if self.view.kind in kinds else 0)
@@ -144,6 +152,18 @@ class Review(QDialog):
         if self.go.isEnabled():
             super().accept()
 
+    def previous(self):
+        dialog = Difference(self)
+        try:
+            if dialog.exec():
+                basis = self.result.report["table"]["basis"]
+                self.files.selectRow([d[0] for d in self.result.details].index(basis))
+                self.combo.setCurrentIndex(self.combo.findText(dialog.label))
+                if self.combo.currentIndex() >= 0:
+                    self.accept()
+        finally:
+            dialog.deleteLater()
+
     def compare(self):
         paths = []
         for title in ("원래 DXF 사본", "재개한 DXF 사본"):
@@ -157,3 +177,107 @@ class Review(QDialog):
             self.pair.setText(" → ".join(p.name for p in paths)+"\n"+compare_pair(*paths))
         except ERRORS as exc:
             self.pair.setText("대조 보류    "+str(exc))
+
+
+class Difference(QDialog):
+    def __init__(self, review):
+        super().__init__(review)
+        self.review = review
+        self.setWindowTitle("이전 발행판 대조   |   측점표와 검토 내역")
+        self.resize(960, 595)
+        layout = QVBoxLayout(self)
+        row = QHBoxLayout()
+        layout.addLayout(row)
+        self.path = QLineEdit()
+        self.path.setPlaceholderText("이전 발행 폴더")
+        self.path.setStyleSheet("padding:6px;font-size:15px;background:white;color:#102a42;")
+        row.addWidget(self.path)
+        action(row, "폴더 선택", self.choose)
+        action(row, "대조", self.load)
+        self.status = line("같은 과업·노선의 다른 발행 폴더를 선택하세요.")
+        layout.addWidget(self.status)
+        self.table = grid(("측점", "구분", "항목", "이전", "현재"))
+        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
+        self.table.horizontalHeader().setStretchLastSection(False)
+        layout.addWidget(self.table)
+        layout.addWidget(line("앞 구간은 해당 측점에서 끝납니다. 검토 유지 항목은 두 판 모두에 남아 있습니다."))
+        bottom = QHBoxLayout()
+        layout.addLayout(bottom)
+        bottom.addStretch()
+        self.go = action(bottom, "현재 도면 측점으로", self.accept)
+        self.go.setEnabled(False)
+        action(bottom, "닫기", self.reject)
+        self.included = {r["측점"] for r in review.result.rows if r["도면 포함"] == "포함"}
+        self.path.textChanged.connect(self.clear)
+        self.path.returnPressed.connect(self.load)
+        self.table.itemSelectionChanged.connect(self.select)
+        self.table.doubleClicked.connect(self.accept)
+
+    def clear(self):
+        self.go.setEnabled(False)
+        self.status.clear()
+        self.table.setRowCount(0)
+
+    def choose(self):
+        folder = QFileDialog.getExistingDirectory(self, "이전 발행 폴더", str(self.review.result.folder.parent))
+        if folder:
+            self.path.setText(folder)
+            self.load()
+
+    def load(self):
+        self.clear()
+        if not self.path.text().strip():
+            return
+        try:
+            source = self.review.view.source
+            old = check(self.path.text().strip(), source)
+            new = check(self.review.result.folder, source)
+            if new.report != self.review.result.report:
+                raise ValueError("현재 발행 폴더를 다시 확인하세요.")
+            rows = changes(old, new)
+            a, b = (p.report["table"]["totals"] for p in (old, new))
+            count = sum(1 for r in rows if r[0] != "전 구간")
+            self.status.setText(f'{old.report["revision"]}   →   {new.report["revision"]}\n'
+                                f'절토 {a["cut_m3"]:,.3f} → {b["cut_m3"]:,.3f} ㎥   ·   '
+                                f'성토 {a["fill_m3"]:,.3f} → {b["fill_m3"]:,.3f} ㎥   ·   측점표 변경 {count}칸')
+            fill(self.table, rows)
+            if rows:
+                self.table.selectRow(0)
+        except ERRORS as exc:
+            self.status.setText("대조 보류    "+str(exc))
+
+    def select(self):
+        item = self.table.item(self.table.currentRow(), 0)
+        self.label = item.text() if item else ""
+        self.go.setEnabled(self.label in self.included)
+
+    def accept(self):
+        if self.go.isEnabled():
+            super().accept()
+
+
+class LayoutReview(QDialog):
+    def __init__(self, view, plot, printing=False):
+        super().__init__(view)
+        self.setWindowTitle("횡단면도 출력 전 점검")
+        self.resize(810, 425)
+        layout = QVBoxLayout(self)
+        rows = plot.layout_checks
+        count = sum(bool(r["notes"]) for r in rows)
+        layout.addWidget(line(f'{rows[-1]["page"]}장   ·   {len(rows)}단면   ·   배치 확인 {count}단면'))
+        self.table = grid(("쪽", "측점", "문자 · 표 배치"))
+        fill(self.table, [(str(r["page"]), r["label"], " / ".join(r["notes"]) or "표시 경고 없음")
+                          for r in rows])
+        self.table.setWordWrap(True)
+        self.table.resizeRowsToContents()
+        layout.addWidget(self.table)
+        self.table.selectRow(next((i for i, r in enumerate(rows) if r["notes"]), 0))
+        layout.addWidget(line("문자 폭은 추정치입니다. 외부 CAD의 실제 글꼴과 인쇄 배율을 확인하세요."))
+        bottom = QHBoxLayout()
+        layout.addLayout(bottom)
+        if printing:
+            action(bottom, "확인 후 출력", self.accept)
+        bottom.addStretch()
+        action(bottom, "측점으로 이동", lambda: self.done(2))
+        action(bottom, "취소" if printing else "닫기", self.reject)
+        self.table.doubleClicked.connect(lambda: self.done(2))

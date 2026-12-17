@@ -14,7 +14,7 @@ from ezdxf.path import make_path
 from .road_plot import KINDS, FORMS, Source, caption, defaults
 from .road_link import outside
 from .road_publication_dialog import CheckTable, OutputForm, OutputName
-from .road_check_dialog import Review
+from .road_check_dialog import LayoutReview, Review
 from .road_workspace import MENU_STYLE
 
 LIGHT = """
@@ -218,6 +218,7 @@ class Drawing(QDialog):
         export.addAction("DXF 출력(&D)...", self.save).setShortcut("Alt+D")
         export.addAction("도면 일괄 출력...", lambda: self.save(True))
         file.addAction("토적표 확인", self.table)
+        self.preflight = file.addAction("횡단면도 출력 전 점검...", self.layout_review)
         file.addAction("발행 자료 확인...", self.review)
         file.addAction("닫기", self.reject)
         view = bar.addMenu("보기(&V)")
@@ -259,6 +260,7 @@ class Drawing(QDialog):
     def refresh(self, cfg):
         plot = self.source.draw(self.kind, cfg)
         self.basic.setText("세로줄 수 변경(&V)..." if self.kind == "횡단면도" else "기본자료...")
+        self.preflight.setEnabled(self.kind == "횡단면도")
         self.setWindowTitle(self.kind+"   |   "+self.source.project["name"]+"   /   "+self.source.revision)
         self.cfg = cfg
         self.plot = plot
@@ -324,6 +326,23 @@ class Drawing(QDialog):
         finally:
             dialog.deleteLater()
 
+    def layout_review(self, checked=False, *, cfg=None):
+        plot = self.plot if cfg is None else self.source.draw("횡단면도", cfg)
+        if cfg is not None and not any(r["notes"] for r in plot.layout_checks):
+            return True
+        dialog = LayoutReview(self, plot, cfg is not None)
+        try:
+            answer = dialog.exec()
+            if answer == 2:
+                if cfg is not None:
+                    self.kind = "횡단면도"
+                    self.refresh(cfg)
+                self.stations.setCurrentIndex(dialog.table.currentRow())
+                self.locate()
+            return answer == QDialog.Accepted
+        finally:
+            dialog.deleteLater()
+
     def save(self, batch=False):
         settings = {k: defaults(k) for k in KINDS} if batch else {}
         settings[self.kind] = self.cfg
@@ -338,6 +357,8 @@ class Drawing(QDialog):
                 if not form.exec():
                     return
                 settings["횡단면도"] = replace(cfg, form=FORMS[form.group.checkedId()])
+                if not self.layout_review(cfg=settings["횡단면도"]):
+                    return
             folder, report = self.source.publish(dialog.folder, settings, name=dialog.filename,
                                                  include_table=dialog.table.isChecked())
             self.folder = folder

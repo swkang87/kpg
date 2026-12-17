@@ -12,6 +12,7 @@ from designcore.road_plan import geometry
 from .design_task import _file, _publish, _save, _verify_inputs
 from .report import sha256
 from .road_link import outside
+from .road_layout import check_section
 from .road_profile_sheets import _segment, _vertical
 from .road_sheets import road_input
 from .terrain_link import notice
@@ -65,6 +66,7 @@ class Plot:
                 color = {"표주요선": 1, "표제목문자": 6}.get(layer, color)
             self.doc.layers.add(layer, color=color)
         self.positions = []
+        self.layout_checks = []
         self.issues = []
 
     def line(self, layer, a, b):
@@ -182,6 +184,7 @@ def _cross(p, rows, cfg, warning):
         gy = cy+min((down+(66 if table else 0)-up)/2+(12 if drawing and table else 0), 260/count-up-4)
         top = gy-down
         base = r["ground_z_m"]
+        start = len(p.space)
         p.positions.append(dict(station=r["station_m"], face=r["face"], page=page+1,
                                 center_x=cx, ground_y=gy, elevation=base, label=caption(r),
                                 foot=top-66 if table else top-3))
@@ -223,6 +226,8 @@ def _cross(p, rows, cfg, warning):
             _table(p, r, cx, top)
         else:
             p.text("표제목문자", (cx, top), caption(r), 3.5)
+        bounds = (page*840+1.5+col*798/cols, 12+level*520/count, 798/cols, 520/count)
+        p.layout_checks.append(check_section(p.positions[-1], p.space[start:], bounds, table))
 
 
 def _profile(p, rows, project, cfg, warning):
@@ -438,7 +443,8 @@ class Source:
             include_table = (table_kind == "횡단면도" and settings[table_kind].form != FORMS[1])
         def build(target):
             _verify_inputs(self.tracked)
-            report = dict(revision=self.revision, source_sha256=self.tracked[self.path], drawings={})
+            report = dict(revision=self.revision, source_sha256=self.tracked[self.path],
+                          project_key=publication.project_key(self), drawings={})
             for kind, cfg in settings.items():
                 plot = self.draw(kind, cfg)
                 path = target/((publication.stem(name) if name is not None else kind)+".dxf")
@@ -455,6 +461,8 @@ class Source:
                                                 issues=plot.issues, entities=len(plot.space), sha256=sha256(path),
                                                 file=path.name, layers=sorted({e.dxf.layer for e in plot.space}),
                                                 coordinates="도면 mm" if kind in KINDS[:2] else "동·북 실좌표 m")
+                if plot.layout_checks:
+                    report["drawings"][kind]["layout_checks"] = plot.layout_checks
             _save(target/"cad.json", report)
             _verify_inputs(self.tracked)
             return report

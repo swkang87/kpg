@@ -1,5 +1,6 @@
 """도면의 측점과 저장판의 토적표를 함께 검증하고 새 폴더에 발행한다."""
 import csv
+import hashlib
 import json
 from math import fsum, isclose
 import ntpath
@@ -11,6 +12,13 @@ from .report import sha256, write_csv
 FIELDS = ("측점", "누가거리(m)", "지반고(m)", "계획고(m)", "절토(㎡)", "성토(㎡)",
           "앞 구간 절토(㎥)", "앞 구간 성토(㎥)", "토사 계산(㎡)", "토사 채택(㎡)",
           "앞 구간 토사(㎥)", "보조선(개)", "도면 포함")
+
+
+def project_key(source):
+    """판번호가 바뀌어도 유지해야 하는 과업·노선과 좌표 기준."""
+    fields = ("name", "alignment_id", "horizontal_crs", "vertical_datum", "length_unit")
+    identity = {k: source.project.get(k) for k in fields}
+    return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
 
 
 def stem(value):
