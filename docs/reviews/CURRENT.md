@@ -1,24 +1,26 @@
-# KPG 작업계획 · [GitHub 이슈 #54](https://github.com/swkang87/kpg/issues/54) · KPG157-v1.0
+# KPG 작업계획 · [GitHub 이슈 #55](https://github.com/swkang87/kpg/issues/55) · KPG158-v1.0
 
-[계획 전문](KPG157-v1.0/README.md) · [156차 제품 기준판](https://github.com/swkang87/kpg/commit/3e13dea9871689e0d61e592d4bc190fff1eac799) · [이전 안건 #53](https://github.com/swkang87/kpg/issues/53) · [직전 계획 고정 링크](https://github.com/swkang87/kpg/blob/3e13dea9871689e0d61e592d4bc190fff1eac799/docs/reviews/CURRENT.md)
+[계획 전문](KPG158-v1.0/README.md) · [157차 제품 기준판](https://github.com/swkang87/kpg/commit/cc9795da1d52eb44efa96b6f30ce23ed9075f049) · [이전 안건 #54](https://github.com/swkang87/kpg/issues/54) · [직전 계획 고정 링크](https://github.com/swkang87/kpg/blob/cc9795da1d52eb44efa96b6f30ce23ed9075f049/docs/reviews/CURRENT.md)
 
-[의견 남기기](https://github.com/swkang87/kpg/issues/54#issuecomment-new) · [연결 이슈 초안](https://github.com/swkang87/kpg/issues/new?title=KPG157-v1.0-Claude&body=%2354%20KPG157-v1.0%203e13dea%0A) · [회신 확인 방법](README.md)
+[의견 남기기](https://github.com/swkang87/kpg/issues/55#issuecomment-new) · [연결 이슈 초안](https://github.com/swkang87/kpg/issues/new?title=KPG158-v1.0-Claude&body=%2355%20KPG158-v1.0%20cc9795d%0A) · [회신 확인 방법](README.md)
 
-## KPG157-v1.0 · 도면 삽입 배율 확인과 선택 측점·도면번호 연속 대조
+## KPG158-v1.0 · 횡단면도 한 단면 추가·삭제와 배치 복원
 
-[156차 제품 0.156.0 · 3e13dea](https://github.com/swkang87/kpg/commit/3e13dea9871689e0d61e592d4bc190fff1eac799) · [직전 안건 #53](https://github.com/swkang87/kpg/issues/53) · [이전 계획](https://github.com/swkang87/kpg/blob/3e13dea9871689e0d61e592d4bc190fff1eac799/docs/reviews/KPG156-v1.0/README.md) · [도면과 토적표](https://github.com/swkang87/kpg/blob/3e13dea9871689e0d61e592d4bc190fff1eac799/docs/road_publication.md)
+[157차 제품 0.157.0 · cc9795d](https://github.com/swkang87/kpg/commit/cc9795da1d52eb44efa96b6f30ce23ed9075f049) · [직전 안건 #54](https://github.com/swkang87/kpg/issues/54) · [이전 계획](https://github.com/swkang87/kpg/blob/cc9795da1d52eb44efa96b6f30ce23ed9075f049/docs/reviews/KPG157-v1.0/README.md) · [도면과 토적표](https://github.com/swkang87/kpg/blob/cc9795da1d52eb44efa96b6f30ce23ed9075f049/docs/road_publication.md)
 
-### 156차 결과
+### 157차 결과
 
-- 횡단면도 서식 4에 제목, 자동번호와 축척의 왼쪽 기준선, 측점·표 수치의 오른쪽 정렬점, 지반 인출문자 기울기와 폭을 반영했습니다. KPG가 사용하던 글꼴과 공종 구분은 유지했습니다.
-- AutoCAD 2023에서 1/100, 수평 1/200·수직 1/100, 13 m 추가점 도면을 각각 편집·저장·재개했습니다. 원객체 737개와 추가 직선 3개를 확인했습니다. 두 축척의 합성 5단면에서 양쪽에 대응되는 문자 47개의 좌표·정렬·높이·회전·폭 계수를 대조했습니다. RP5 노반준비공, 개별 한글 표제, 글꼴과 인쇄는 이 집계에 없습니다.
-- 154차 합성 발행판 3건을 기존 서식으로 다시 확인했습니다. 공종판의 절토 합계와 토사 채택이 모두 4.3인 경우를 구분하도록 신규 검사를 고친 뒤 관련 25건이 통과했습니다.
+- RP5에서 보았던 횡단면도 도면배치와 측점정보 흐름을 기준으로 KPG에서 13 m를 확대했습니다. 31번 도면에서 200 m 직후·직전을 찾아 두 표시를 구분하고 32번에서 400 m를 선택했습니다. 상단과 하단의 측점 불일치 및 토적표에서 직전·직후가 잘리던 문제를 수정했습니다. 43단면에서 5개를 지정한 합성 배치는 154차 발행판과 수량 및 배치 순서가 같습니다.
+- 출력 전 점검에서 외부 DXF 사본의 자동 삽입 배율을 확인합니다. RP5 합성 원도에는 도곽선이 없어 원점·제목·축척·측점 정렬점과 중심선을 대조했습니다. 단위가 불명확하거나 기준점이 다르면 겹쳐 보기용 입력 배율을 제시하지 않습니다.
+- AutoCAD 2023에서 두 단위에 기본 배율과 대조용 입력 배율을 각각 적용하고 DWG 저장·재개로 확인했습니다. 두 도면의 좌표 수치가 같은 합성판에서만 KPG 1과 RP5 사본 0.001을 입력하자 7개 기준점이 두 대상에서 모두 일치했습니다. 실좌표와 일반 출력에 적용할 값은 아닙니다.
+- 이전 서식의 토사 칸 검사를 유지하고 오른쪽 정렬점 검사를 추가했습니다. 글꼴 높이를 얻지 못하는 환경의 미리보기 오류를 고쳤습니다. 6개 묶음과 수정 후 재검사를 합쳐 3,659건 통과, 11건 건너뜀, 12건 선택 제외입니다. 관련 84건은 중복 집계하지 않았습니다.
 
-### 157차 목표와 순서
+### 158차 목표와 순서
 
-1. 횡단면도의 출력 전 점검에서 KPG의 도면 단위와 외부 DXF의 단위를 확인하고 mm·m 대상 도면에 삽입할 때의 자동 배율과 주의 사항을 표시합니다. 단위 미지정은 추정하지 않습니다.
-2. 두 합성 도면의 도곽 수치가 같다는 전제에서만 별도 대조용 삽입을 시험합니다. AutoCAD 2023에서 수정 전 배율과 대조용 배율을 구분하고 DWG 저장·재개 뒤 실제 블록 변환과 문자 좌표를 확인합니다. 원본과 제품 출력 단위는 보존합니다.
-3. 번호가 있는 여러 장에서 13 m 추가점과 같은 거리의 직전·직후를 이동하고 토적표 및 기존 발행판과 대조합니다. 계산 변경과 재배치를 구분하고 다음 과제를 정리합니다.
+1. RP5의 도면배치 → 한 단면 추가(F5)·한 단면 삭제(F6)가 현재 장과 이웃 장에 미치는 영향을 합성 사본에서 확인합니다. 실제 설계 측점 삭제와 도면에서 제외하는 동작을 구별합니다. 업무 원본과 저장된 수량은 건드리지 않습니다.
+2. 관찰한 범위 안에서 KPG 기존 임의 배치와 연결합니다. 단면 선택·취소, 마지막 한 단면, 범위 밖 추가, 직전·직후, 번호 충돌을 확인합니다. 이전 배치 복귀와 F2·F3 재개를 함께 점검합니다.
+3. 한 장 보기에서 이웃 도면의 잘린 부분을 줄이고 도면에 포함되는 범위를 명확히 합니다. 전 구간 토적표와 배치만 달라진 경우를 대조합니다. AutoCAD 2023에서 표 수치와 정렬점, 측점 누락·중복을 검증합니다.
+4. 직원 첫 과업 기록은 별개로 유지합니다. 측점정보의 사면끝·용지끝과 선택·전체 적용은 근거가 확인된 뒤 반영합니다.
 
 ### 확인 범위
 
