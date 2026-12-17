@@ -44,8 +44,12 @@ class OutputName(QDialog):
         self.setMinimumWidth(635)
         self.batch = batch
         self.folder = view.output
+        self.only = QCheckBox()
         layout = QVBoxLayout(self)
         layout.addWidget(line(summary(view)))
+        if not batch and view.kind == "횡단면도" and view.pages.count() > 1:
+            self.only.setText(f"현재 장만 DXF 출력   ·   {view.pages.currentText()}   ·   현재 양식과 전 구간 수량 유지")
+            layout.addWidget(self.only)
         layout.addWidget(line("종횡단은 도면 mm, 평면은 동·북 실좌표 m입니다." if batch else
                               ("도면 mm   ·   유효범위 800 × 560 mm" if view.plot.doc.units == 4
                                else "동·북 실좌표 m")))

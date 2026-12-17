@@ -1,5 +1,5 @@
 """저장한 설계와 공종판에서 같은 좌표·같은 채택값으로 CAD 도면을 만든다."""
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from math import atan2, ceil, degrees, floor, isfinite
 from pathlib import Path
 
@@ -560,6 +560,30 @@ class Source:
             _plan(p, rows, self.project, self.line, cfg, self.warning)
         zoom.extents(p.space, factor=1.05)
         return p
+
+    def single_sheet(self, cfg, plot, page):
+        """현재 장을 원점으로 옮겨 독립 발행한다. 저장판 전체와 기존 배치에는 쓰지 않는다."""
+        if plot.kind != "횡단면도" or not 1 <= page <= plot.positions[-1]["page"]:
+            raise ValueError("출력할 횡단면도 쪽을 확인하세요.")
+        positions = [p for p in plot.positions if p["page"] == page]
+        indices = {(r["station_m"], r["face"]): i for i, r in enumerate(self.rows)}
+        selection = [indices[p["station"], p["face"]] for p in positions]
+        start = (page-1)*plot.columns
+        sizes = plot.sizes[start:start+plot.columns]
+        one = replace(cfg, selection=selection, first=0, last=None, interval=0,
+                      columns=plot.columns, per_column=max(sizes), column_counts=sizes)
+        if cfg.number_mode == NUMBER_MODES[1]:
+            one = replace(one, rp_start=True, number_offset=plot.numbers[page-1])
+        elif cfg.number_mode == NUMBER_MODES[2]:
+            one = replace(one, manual_numbers=cfg.manual_numbers.split(",")[page-1])
+        saved = self.draw(plot.kind, one)
+        for a, b in zip(positions, saved.positions, strict=True):
+            if (a["label"] != b["label"] or a.get("drawing_number") != b.get("drawing_number")
+                    or any(abs(a[k]-b[k]) > 1e-7 for k in ("ground_y", "foot"))
+                    or any(abs(a.get(k,a["center_x"])-b.get(k,b["center_x"])-840*(page-1)) > 1e-7
+                           for k in ("center_x", "axis_x"))):
+                raise ValueError("한 장으로 분리하면 위치가 바뀝니다. 전체 배치로 출력하세요.")
+        return one
 
     def publish(self, folder, settings, *, name=None, include_table=None):
         protected = self.path.parent

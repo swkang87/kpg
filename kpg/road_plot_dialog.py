@@ -1046,10 +1046,13 @@ class Drawing(QDialog):
                 return
             if "횡단면도" in settings:
                 cfg = settings["횡단면도"]
-                form = OutputForm(self, cfg.form)
-                if not form.exec():
-                    return
-                settings["횡단면도"] = replace(cfg, form=FORMS[form.group.checkedId()])
+                if dialog.only.isChecked():
+                    settings["횡단면도"] = self.source.single_sheet(cfg, self.plot, self.pages.currentIndex()+1)
+                else:
+                    form = OutputForm(self, cfg.form)
+                    if not form.exec():
+                        return
+                    settings["횡단면도"] = replace(cfg, form=FORMS[form.group.checkedId()])
                 if not self.layout_review(cfg=settings["횡단면도"]):
                     return
             folder, report = self.source.publish(dialog.folder, settings, name=dialog.filename,
@@ -1059,6 +1062,8 @@ class Drawing(QDialog):
             self.explore.setEnabled(True)
             extra = len(report.get("table", {}).get("files", {}))
             printed = " · "+settings["횡단면도"].form if "횡단면도" in settings else ""
+            if dialog.only.isChecked():
+                printed += " · "+self.pages.currentText()+"만"
             self.info.setText(f'DXF {len(settings)}개{printed} · 표 {extra}개 저장   {folder}')
         except (ValueError, ArithmeticError, OSError) as exc:
             self.info.setText("출력 보류    "+str(exc))
