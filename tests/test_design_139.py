@@ -125,7 +125,18 @@ def test_basic_and_shortcuts(app, src, tmp_path):
     app.processEvents()
     assert view.stations.currentData() == 1
     view.locate()
+    from PySide6.QtCore import QTimer
+    from kpg.road_publication_dialog import OutputName, OutputForm
+    steps = []
+    def confirm():
+        dialog = app.activeModalWidget()
+        steps.append(type(dialog))
+        if isinstance(dialog, OutputName):
+            QTimer.singleShot(0, confirm)
+        dialog.accept()
+    QTimer.singleShot(0, confirm)
     QTest.keyClick(view, Qt.Key_D, Qt.AltModifier)
+    assert steps == [OutputName, OutputForm]
     app.processEvents()
     assert view.folder and (view.folder/"횡단면도.dxf").is_file()
     view.close()

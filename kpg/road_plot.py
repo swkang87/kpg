@@ -15,6 +15,7 @@ from .road_link import outside
 from .road_profile_sheets import _segment, _vertical
 from .road_sheets import road_input
 from .terrain_link import notice
+from . import road_publication as publication
 
 KINDS = ("횡단면도", "종단면도", "선형도", "계획평면도")
 FORMS = ("전체", "토적표없이", "토적표만")
@@ -381,6 +382,8 @@ class Source:
         self.warning = notice(record.get("terrain_review"))
         self.item_issue = ""
         self.rows = [dict(r, sheet_id=str(i+1), sheet_label=caption(r)) for i, r in enumerate(record["sections"])]
+        publication.check_stations(self.rows)
+        self.ledger, self.review = publication.ledger(self)
         if any(r["issue"] or not r["design"] or r.get("terrain_span", {}).get("blocked") or
                r["cut_m2"] is None for r in self.rows):
             raise ValueError("미산정 단면이나 측선 사이 지형 결측을 먼저 확인하세요.")
@@ -421,19 +424,27 @@ class Source:
         zoom.extents(p.space, factor=1.05)
         return p
 
-    def publish(self, folder, settings):
+    def publish(self, folder, settings, *, name=None, include_table=None):
         protected = self.path.parent
         if protected.name == "input":
             protected = protected.parent
         outside(folder, protected)
         if not settings:
             raise ValueError("도면을 선택하세요.")
+        if name is not None and len(settings) != 1:
+            raise ValueError("일괄 출력은 종류별 도면 이름을 사용합니다.")
+        table_kind = "횡단면도" if "횡단면도" in settings else next(iter(settings))
+        if include_table is None:
+            include_table = (table_kind == "횡단면도" and settings[table_kind].form != FORMS[1])
         def build(target):
             _verify_inputs(self.tracked)
             report = dict(revision=self.revision, source_sha256=self.tracked[self.path], drawings={})
             for kind, cfg in settings.items():
                 plot = self.draw(kind, cfg)
-                path = target/(kind+".dxf")
+                path = target/((publication.stem(name) if name is not None else kind)+".dxf")
+                records = publication.inspect_plot(self, plot, cfg)
+                if include_table and kind == table_kind:
+                    report["table"] = publication.attach_table(target, self, plot, records)
                 plot.doc.saveas(path)
                 saved = ezdxf.readfile(path)
                 audit = saved.audit()
@@ -441,7 +452,9 @@ class Source:
                         or len(saved.modelspace()) != len(plot.space)):
                     raise ValueError(f"{kind} DXF 검증에 실패했습니다.")
                 report["drawings"][kind] = dict(options=asdict(cfg), positions=plot.positions, units=saved.units,
-                                                issues=plot.issues, entities=len(plot.space), sha256=sha256(path))
+                                                issues=plot.issues, entities=len(plot.space), sha256=sha256(path),
+                                                file=path.name, layers=sorted({e.dxf.layer for e in plot.space}),
+                                                coordinates="도면 mm" if kind in KINDS[:2] else "동·북 실좌표 m")
             _save(target/"cad.json", report)
             _verify_inputs(self.tracked)
             return report

@@ -13,6 +13,7 @@ from ezdxf.path import make_path
 
 from .road_plot import KINDS, FORMS, Source, caption, defaults
 from .road_link import outside
+from .road_publication_dialog import CheckTable, OutputForm, OutputName
 from .road_workspace import MENU_STYLE
 
 LIGHT = """
@@ -82,13 +83,17 @@ class Basic(QDialog):
             single.clicked.connect(lambda: [self.inputs[k].setCurrentIndex(index) for k in ("first", "last")])
             if kind == "횡단면도":
                 form.addRow("", single)
-                number("interval", "출력간격(&T) (m)", 1000000, 4)
+                number("interval", "출력간격(&I) (m)", 1000000, 4)
                 number("columns", "도면당 줄 수", 99, auto=True)
                 number("per_column", "줄당 단면수", 99, auto=True)
-                formbox = self.inputs["form"] = QComboBox()
-                formbox.addItems(FORMS)
-                formbox.setCurrentText(cfg.form)
-                form.addRow("토공테이블", formbox)
+                row = QHBoxLayout()
+                group = self.inputs["form"] = QButtonGroup(self)
+                for title, i in (("보이기(&T)", 0), ("감추기(&U)", 1)):
+                    opt = QRadioButton(title)
+                    group.addButton(opt, i)
+                    row.addWidget(opt)
+                    opt.setChecked((cfg.form == FORMS[1]) == bool(i))
+                form.addRow("토공테이블", row)
                 flag("ground_only", "작업 대상", "지반선", "지반선+계획선")
                 flag("grid", "눈금표시", "Yes", "No")
             else:
@@ -125,9 +130,9 @@ class Basic(QDialog):
         args = {}
         for key, box in self.inputs.items():
             if isinstance(box, QButtonGroup):
-                args[key] = bool(box.checkedId())
+                args[key] = FORMS[box.checkedId()] if key == "form" else bool(box.checkedId())
             elif isinstance(box, QComboBox):
-                args[key] = box.currentText() if key == "form" else box.currentIndex()
+                args[key] = box.currentIndex()
             else:
                 box.interpretText()
                 args[key] = box.value()
@@ -212,6 +217,7 @@ class Drawing(QDialog):
         export = file.addMenu("출력(&P)")
         export.addAction("DXF 출력(&D)...", self.save).setShortcut("Alt+D")
         export.addAction("도면 일괄 출력...", lambda: self.save(True))
+        file.addAction("토적표 확인", self.table)
         file.addAction("닫기", self.reject)
         view = bar.addMenu("보기(&V)")
         self.canvas = Canvas()
@@ -229,6 +235,7 @@ class Drawing(QDialog):
         self.explore.setEnabled(False)
         self.explore.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.folder))))
         for name, fn in (("측점 확대", self.locate), ("전체 보기", self.canvas.fit), ("기본자료  F7", self.change),
+                         ("토적표 확인", self.table),
                          ("DXF 출력  Alt+D", self.save), ("도면 일괄 출력", lambda: self.save(True))):
             b = QPushButton(name)
             b.clicked.connect(fn)
@@ -292,16 +299,42 @@ class Drawing(QDialog):
         finally:
             dialog.deleteLater()
 
+    def table(self):
+        dialog = CheckTable(self)
+        try:
+            if dialog.exec():
+                self.locate()
+        finally:
+            dialog.deleteLater()
+
     def save(self, batch=False):
         settings = {k: defaults(k) for k in KINDS} if batch else {}
         settings[self.kind] = self.cfg
+        dialog = OutputName(self, batch)
+        form = None
         try:
-            folder, report = self.source.publish(self.output, settings)
+            if not dialog.exec():
+                return
+            if "횡단면도" in settings:
+                cfg = settings["횡단면도"]
+                form = OutputForm(self, cfg.form)
+                if not form.exec():
+                    return
+                settings["횡단면도"] = replace(cfg, form=FORMS[form.group.checkedId()])
+            folder, report = self.source.publish(dialog.folder, settings, name=dialog.filename,
+                                                 include_table=dialog.table.isChecked())
             self.folder = folder
+            self.output = dialog.folder
             self.explore.setEnabled(True)
-            self.info.setText(f'{len(settings)}개 DXF 저장    {folder}')
+            extra = len(report.get("table", {}).get("files", {}))
+            printed = " · "+settings["횡단면도"].form if "횡단면도" in settings else ""
+            self.info.setText(f'DXF {len(settings)}개{printed} · 표 {extra}개 저장   {folder}')
         except (ValueError, ArithmeticError, OSError) as exc:
             self.info.setText("출력 보류    "+str(exc))
+        finally:
+            if form is not None:
+                form.deleteLater()
+            dialog.deleteLater()
 
 
 def show_drawing(editor, kind):
