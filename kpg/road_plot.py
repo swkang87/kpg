@@ -1,6 +1,6 @@
 """저장한 설계와 공종판에서 같은 좌표·같은 채택값으로 CAD 도면을 만든다."""
 from dataclasses import asdict, dataclass, replace
-from math import atan2, ceil, degrees, floor, isfinite
+from math import atan2, ceil, degrees, dist, floor, isfinite
 from pathlib import Path
 
 import ezdxf
@@ -53,6 +53,9 @@ class Options:
     column_counts: list[int] | None = None
     wrap_last: bool = False
     rp_table: bool | None = False
+    plan_step: float = 1.
+    shoulders: bool = True
+    grid_labels: int = 1
 
     def sheet_numbers(self, count):
         if (self.number_mode not in NUMBER_MODES or type(self.manual_numbers) is not str or type(self.rp_start) is not bool
@@ -542,6 +545,16 @@ def _profile(p, rows, project, cfg, warning, interval):
 
 
 def _plan(p, rows, project, line, cfg, warning):
+    rp = p.layout >= 11
+    if (type(cfg.grid_labels) is not int or not 1 <= cfg.grid_labels <= 1000
+            or type(cfg.shoulders) is not bool or type(cfg.plan_step) not in (float, int)
+            or not isfinite(cfg.plan_step) or not .01 <= cfg.plan_step <= 100000):
+        raise ValueError("도각 표기 간격, 길어깨 출력과 계산간격을 확인하세요.")
+    if rp:
+        p.doc.linetypes.add("CONTIN", pattern=[0.], description="연속선")
+        for layer in ("도각선", "도각좌표문자", "선형중심선", "길어깨선", "주보조측점심볼",
+                      "측점문자", "IP문자", "IP심볼"):
+            p.doc.layers.get(layer).dxf.linetype = "CONTIN"
     data = geometry(rows, line, project["templates"])
     if p.kind == "계획평면도":
         p.issues.extend(data["issues"])
@@ -550,25 +563,51 @@ def _plan(p, rows, project, line, cfg, warning):
     step = cfg.grid_step
     if step:
         def ticks(values):
-            a, b = floor(min(values)/step)-1, floor(max(values)/step)+3
+            a, b = floor(min(values)/step)-1, floor(max(values)/step)+(2 if rp else 3)
             if b-a > 500:
                 raise ValueError("도각 1개의 거리를 늘리세요.")
             return [i*step for i in range(a, b+1)]
         xs, ys = ticks([v[0] for v in pts]), ticks([v[1] for v in pts])
         if len(xs)*len(ys) > 5000:
             raise ValueError("도각이 너무 많습니다. 도각 1개의 거리를 늘리세요.")
-        for x in xs:
+        for i, x in enumerate(xs):
+            if rp:
+                for j, y in enumerate(ys):
+                    if i+1 < len(xs):
+                        p.line("도각선", (x, y), (xs[i+1], y))
+                    if j+1 < len(ys):
+                        p.line("도각선", (x, y), (x, ys[j+1]))
+                    if not i % cfg.grid_labels and not j % cfg.grid_labels:
+                        p.text("도각좌표문자", (x+2, y+2), f"{x:g}", 3, 270, align=TextEntityAlignment.RIGHT)
+                        p.text("도각좌표문자", (x-2, y+2), f"{y:g}", 3, align=TextEntityAlignment.RIGHT)
+                continue
             p.line("도각선", (x, ys[0]), (x, ys[-1]))
             for y in ys:
                 p.text("도각좌표문자", (x+2, y+10), f"{x:g}", 2, 270)
                 p.text("도각좌표문자", (x-8, y+5), f"{y:g}", 2)
-        for y in ys:
-            p.line("도각선", (xs[0], y), (xs[-1], y))
+        if not rp:
+            for y in ys:
+                p.line("도각선", (xs[0], y), (xs[-1], y))
     p.space.add_lwpolyline(axis, format="xyb", dxfattribs={"layer": "선형중심선"})
+    remaining = 200000
     for side in ("left", "right"):
         sign = -1 if side == "left" else 1
         for seg, a, b in zip(data["segments"], rows, rows[1:]):
-            p.path("길어깨선", seg[side+"_edge"])
+            edge = seg[side+"_edge"]
+            if not rp:
+                p.path("길어깨선", edge)
+            elif cfg.shoulders and edge:
+                # 설계 코어가 만든 꺾임을 유지하면서 긴 직선만 추가 분할한다.
+                sampled = [edge[0]]
+                for start, end in zip(edge, edge[1:]):
+                    n = max(1, ceil(dist(start, end)/cfg.plan_step-1e-9))
+                    remaining -= n
+                    if remaining < 0:
+                        raise ValueError("길어깨선 점이 너무 많습니다. 계산간격을 늘리세요.")
+                    sampled.extend((start[0]+(end[0]-start[0])*k/n, start[1]+(end[1]-start[1])*k/n)
+                                   for k in range(1, n))
+                    sampled.append(end)
+                p.path("길어깨선", sampled)
             if p.kind == "계획평면도" and seg["axis"]:
                 # 절성토경계는 실제 계산선 끝을 잇는다. 사면의 지반 교점과 구분한다.
                 index = 0 if sign < 0 else -1
@@ -588,8 +627,21 @@ def _plan(p, rows, project, line, cfg, warning):
         if i in (0, len(rows)-1):
             p.space.add_circle((x, y), 1., dxfattribs={"layer": "IP심볼"})
             # 시·종점 기호는 각 측점의 진행 방향을 따라 도로 바깥에 놓는다.
-            along = -11 if not i else 11
-            p.text("IP문자", (x-along*row["right_n"], y+along*row["right_e"]), "BP" if not i else "EP", 2.4)
+            along = (6 if rp else 11)*(1 if i else -1)
+            anchor = x-along*row["right_n"], y+along*row["right_e"]
+            if rp:
+                p.text("IP문자", anchor, "BP" if not i else "EP", 3.5,
+                       align=TextEntityAlignment.RIGHT if anchor[0] < x else TextEntityAlignment.LEFT)
+            else:
+                p.text("IP문자", anchor, "BP" if not i else "EP", 2.4)
+        if rp:
+            s = row["station_m"]
+            if not cfg.chain or abs(s-round(s/cfg.chain)*cfg.chain) < 1e-6 or i in (0, len(rows)-1):
+                p.line("주보조측점심볼", (x-row["right_e"], y-row["right_n"]), (x+row["right_e"], y+row["right_n"]))
+            if not cfg.interval or abs(s-round(s/cfg.interval)*cfg.interval) < 1e-6:
+                p.text("측점문자", (x-.5*row["right_e"], y-.5*row["right_n"]),
+                       caption(row), 2, align=TextEntityAlignment.CENTER)
+            continue
         if (p.kind == "선형도" or not cfg.chain or i in (0, len(rows)-1)
                 or abs((row["station_m"]-rows[0]["station_m"])/cfg.chain
                        - round((row["station_m"]-rows[0]["station_m"])/cfg.chain)) < 1e-7):
@@ -642,7 +694,7 @@ class Source:
                 self.item_issue = f"공종 미산정 · {exc}"
             _verify_inputs(self.tracked)
 
-    def draw(self, kind, cfg, *, layout=10):
+    def draw(self, kind, cfg, *, layout=11):
         if cfg.column_counts is not None and (kind != "횡단면도" or layout < 5):
             raise ValueError("이 형식에는 세로줄 배치를 적용할 수 없습니다.")
         if kind not in KINDS or cfg.form not in FORMS:

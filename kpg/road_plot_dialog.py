@@ -139,9 +139,15 @@ class Basic(QDialog):
                 self.auto.toggled.connect(pole.setDisabled)
                 flag("grid", "방안선 표시", "예(&O)", "아니오(&X)")
         else:
-            if kind == "계획평면도":
-                number("chain", "체인표시간격 (m)", 100000, 4)
-            number("grid_step", "도각 1개의 거리 (m)", 100000, 4)
+            number("plan_step", "계산간격(&I) (m)", 100000, 4, .01)
+            number("chain", "체인표시간격(&C) (m)", 100000, 4)
+            self.shoulders = QCheckBox("길어깨 출력(&G)")
+            self.shoulders.setChecked(cfg.shoulders)
+            form.addRow("평면선형", self.shoulders)
+            number("interval", "측점 표시간격(&S) (m)", 100000, 4)
+            number("grid_step", "도각 1개의 거리(&D) (m)", 100000, 4)
+            number("grid_labels", "좌표 표기 간격", 1000, low=1)
+            form.addRow(QLabel("계산간격은 길어깨선의 최대 분할 길이입니다."))
             form.addRow(QLabel("동·북 실좌표 (m)     /     간격 0은 도각 생략"))
         self.error = QLabel()
         self.error.setObjectName("alert")
@@ -172,6 +178,8 @@ class Basic(QDialog):
                 args[key] = box.value()
         if "pole" in args and self.auto.isChecked():
             args["pole"] = None
+        if "plan_step" in args:
+            args["shoulders"] = self.shoulders.isChecked()
         if "ground_only" in args:
             args["rp_table"] = self.rp_table.isChecked()
             args["rp_gap"] = self.gap.isChecked() if self.cfg.rp_gap is not None else (
@@ -621,7 +629,7 @@ class SheetNumbers(SheetDialog):
 
 
 class Drawing(QDialog):
-    def __init__(self, parent, source, output, kind, index, cfg):
+    def __init__(self, parent, source, output, kind, index, cfg, *, start_plan=False):
         super().__init__(parent)
         self.source, self.output, self.kind = source, output, kind
         self.cfg, self.index, self.folder = cfg, index, None
@@ -633,6 +641,7 @@ class Drawing(QDialog):
         bar.setStyleSheet(MENU_STYLE)
         layout.setMenuBar(bar)
         file = bar.addMenu("파일(&F)")
+        self.init_plan = file.addAction("단일도로 출력/초기화(&R)", self.initialize_plan)
         self.arrangements = Arrangements(source, output)
         self.store_slot = file.addAction("배치 저장(&S)...", lambda: self.arrange(True))
         self.store_slot.setShortcut("F2")
@@ -736,7 +745,38 @@ class Drawing(QDialog):
         layout.addWidget(self.info)
         for b in self.findChildren(QPushButton):
             b.setAutoDefault(False)
+        if kind == "계획평면도" and start_plan:
+            self.setWindowTitle(source.project["name"]+" - 계획평면도")
+            self.strip.hide()
+            self.info.setText("파일 → 단일도로 출력/초기화    ·    "+source.project["name"])
+            self.pending_actions = [a for a in file.actions() if a not in (self.init_plan, file.actions()[-1])]
+            self.pending_actions.extend((view.menuAction(), placement.menuAction()))
+            for a in self.pending_actions:
+                a.setVisible(False)
+            self.pending_controls = [toolbar.itemAt(i).widget() for i in range(toolbar.count())
+                                     if toolbar.itemAt(i).widget()]
+            for widget in self.pending_controls:
+                widget.hide()
+            return
         self.refresh(cfg)
+
+    def initialize_plan(self):
+        if self.kind != "계획평면도":
+            return
+        for action in getattr(self, "pending_actions", ()):
+            action.setVisible(True)
+        try:
+            self.refresh(defaults(self.kind), index=self.stations.currentData() if hasattr(self, "plot") else self.index)
+        except (ValueError, ArithmeticError, OSError) as exc:
+            for action in getattr(self, "pending_actions", ()):
+                action.setVisible(False)
+            self.info.setText("단일도로 출력 보류    "+str(exc))
+            return
+        for widget in getattr(self, "pending_controls", ()):
+            widget.show()
+        self.pending_actions = []
+        self.pending_controls = []
+        self.canvas.fit()
 
     def pick_cell(self, i):
         self.canvas.selected = i if i >= 0 else None
@@ -985,6 +1025,7 @@ class Drawing(QDialog):
             self.future.clear()
         self.update_history()
         self.basic.setText("세로줄 수 변경(&V)..." if self.kind == "횡단면도" else "기본자료...")
+        self.init_plan.setVisible(self.kind == "계획평면도")
         self.move_station.setText("시작측점 변경(&S)..." if self.kind == "종단면도" else "측점 이동(&M)...")
         self.move_station.setVisible(self.kind in KINDS[:2])
         self.preflight.setEnabled(self.kind == "횡단면도")
@@ -1193,7 +1234,7 @@ def show_drawing(editor, kind):
                 cfg = dialog.cfg
             finally:
                 dialog.deleteLater()
-        window = Drawing(editor, source, output, kind, editor.index, cfg)
+        window = Drawing(editor, source, output, kind, editor.index, cfg, start_plan=kind == "계획평면도")
         try:
             if window.exec():
                 index = window.stations.currentData()

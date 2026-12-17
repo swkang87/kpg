@@ -220,6 +220,10 @@ def check(folder, source):
         doc = _read(path)
         cfg = Options(**info["options"])
         expected_options = asdict(cfg)
+        if info.get("layout", 1) < 11:
+            for key in ("plan_step", "shoulders", "grid_labels"):
+                if key not in info["options"]:
+                    expected_options.pop(key)
         if "rp_table" not in info["options"] and info.get("layout", 1) < 9:
             expected_options.pop("rp_table")
         if "wrap_last" not in info["options"] and info.get("layout", 1) < 8:
@@ -243,7 +247,7 @@ def check(folder, source):
             raise ValueError(f"{kind}의 단위·객체·도면층·출력 설정을 확인하세요.")
         if same:
             layout = info.get("layout", 1)
-            if layout not in range(1, 11):
+            if layout not in range(1, 12):
                 raise ValueError("지원하지 않는 도면 서식입니다.")
             plot = source.draw(kind, cfg, layout=layout)
             rows = inspect_plot(source, plot, cfg)
