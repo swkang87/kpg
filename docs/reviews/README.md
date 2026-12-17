@@ -1,6 +1,8 @@
 # KPG 공동 검토
 
-[현재 안건 KPG142-v1.0](CURRENT.md) · [142차 횡단 편집에서 토사 채택과 도면 재출력까지](KPG142-v1.0/README.md) · [공유 이슈 #39](https://github.com/swkang87/kpg/issues/39) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG142-v1.0)
+[현재 안건 KPG143-v1.0](CURRENT.md) · [143차 독립 CAD 작업 화면과 기본 작도·객체 선택](KPG143-v1.0/README.md) · [공유 이슈 #40](https://github.com/swkang87/kpg/issues/40) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG143-v1.0)
+
+이전 안건 · [142차 횡단 편집에서 토사 채택과 도면 재출력까지](KPG142-v1.0/README.md) · [공유 이슈 #39](https://github.com/swkang87/kpg/issues/39) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG142-v1.0)
 
 이전 안건 · [141차 지반고 갱신과 횡단 편집·출력의 차이 해소](KPG141-v1.0/README.md) · [공유 이슈 #38](https://github.com/swkang87/kpg/issues/38) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG141-v1.0)
 
