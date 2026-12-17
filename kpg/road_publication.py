@@ -89,6 +89,11 @@ def inspect_plot(source, plot, cfg):
         used = {key for key in keys if (key[0], None) in used}
     last = len(keys)-1 if cfg.last is None else cfg.last
     expected = set(keys[cfg.first:last+1])
+    if cfg.selection is not None:
+        selected = [keys[i] for i in cfg.selection]
+        if [(pos["station"], pos["face"]) for pos in plot.positions] != selected:
+            raise ValueError("임의 횡단면 배치 순서가 다릅니다.")
+        expected = set(selected)
     if plot.kind == "횡단면도" and cfg.interval:
         def match(s):
             n = (s-keys[cfg.first][0])/cfg.interval

@@ -146,6 +146,8 @@ class Basic(QDialog):
             args["pole"] = None
         if "ground_only" in args:
             args["rp_gap"] = self.gap.isChecked()
+            if (args["first"], args["last"], args["interval"]) != (0, self.inputs["last"].count()-1, 0):
+                args["selection"] = None
         if args.get("first", 0) > args.get("last", 0):
             self.error.setText("끝측점이 시작측점 앞에 있습니다.")
             return
@@ -262,8 +264,88 @@ class StartStation(SheetDialog):
             return
         index = matches[0]
         single = len(rows)-index <= 2
-        self.cfg = replace(self.view.cfg, first=index, last=None, interval=0,
+        self.cfg = replace(self.view.cfg, first=index, last=None, interval=0, selection=None,
                            columns=len(rows)-index if single else 0, per_column=1 if single else 0)
+        super().accept()
+
+
+class ArrangeSections(QDialog):
+    def __init__(self, view):
+        super().__init__(view)
+        self.setWindowTitle("임의 횡단면 배치")
+        self.resize(520, 455)
+        self.setStyleSheet(LIGHT + """
+            QListWidget {background:white; color:#12293c; font-size:16px;}
+            QListWidget::item {padding:4px;}
+            QListWidget::item:selected {background:#145b91;color:white;}
+        """)
+        self.cfg = view.cfg
+        outline = QVBoxLayout(self)
+        lists = QHBoxLayout()
+        outline.addLayout(lists, 1)
+        self.available = QListWidget()
+        self.chosen = QListWidget()
+        for title, box in (("측점(STA.)", self.available), ("횡단면 배치(&H)", self.chosen)):
+            col = QVBoxLayout()
+            label = QLabel(title)
+            label.setBuddy(box)
+            col.addWidget(label)
+            col.addWidget(box)
+            lists.addLayout(col, 1)
+        buttons = QVBoxLayout()
+        lists.insertLayout(1, buttons)
+        buttons.addStretch()
+        for text, fn in (("→ (&A)", self.add), ("← (&D)", self.remove)):
+            b = QPushButton(text)
+            b.setAutoDefault(False)
+            b.clicked.connect(fn)
+            buttons.addWidget(b)
+        buttons.addStretch()
+        self.notice = QLabel("원하는 측점을 순서대로 두 번 누르세요.")
+        outline.addWidget(self.notice)
+        bottom = QHBoxLayout()
+        outline.addLayout(bottom)
+        for title, fn in (("전체 복원", self.reset), ("확인", self.accept), ("취소", self.reject)):
+            b = QPushButton(title)
+            b.setAutoDefault(False)
+            b.clicked.connect(fn)
+            bottom.addWidget(b)
+        self.available.addItems([caption(r) for r in view.source.rows])
+        self.order = list(view.cfg.selection or [])
+        self.chosen.addItems([self.available.item(i).text() for i in self.order])
+        self.available.setCurrentRow(view.stations.currentData())
+        self.available.itemDoubleClicked.connect(self.add)
+        self.chosen.itemDoubleClicked.connect(self.remove)
+
+    def add(self):
+        i = self.available.currentRow()
+        if i < 0:
+            return
+        if i in self.order:
+            self.chosen.setCurrentRow(self.order.index(i))
+            self.notice.setText("이미 배치에 들어 있습니다.")
+            return
+        self.order.append(i)
+        self.chosen.addItem(self.available.item(i).text())
+        self.chosen.setCurrentRow(len(self.order)-1)
+        self.notice.setText(f"지정한 {len(self.order)}단면만 도면에 표시합니다.")
+
+    def remove(self):
+        i = self.chosen.currentRow()
+        if i >= 0:
+            self.available.setCurrentRow(self.order.pop(i))
+            self.chosen.takeItem(i)
+            self.notice.setText(f"배치 {len(self.order)}단면   ·   원래 측점은 유지됩니다.")
+
+    def reset(self):
+        self.cfg = replace(self.cfg, selection=None, first=0, last=None, interval=0)
+        super().accept()
+
+    def accept(self):
+        if not self.order:
+            self.notice.setText("측점을 선택하거나 전체 복원을 눌러 주세요.")
+            return
+        self.cfg = replace(self.cfg, selection=self.order.copy(), first=0, last=None, interval=0)
         super().accept()
 
 
@@ -388,6 +470,8 @@ class Drawing(QDialog):
         placement = bar.addMenu("도면배치(&B)")  # Alt+D는 DXF 출력에 사용한다.
         self.basic = placement.addAction("기본자료...", self.change)
         self.basic.setShortcut("F7")
+        self.custom = placement.addAction("임의 횡단면 배치(&R)...", self.pick_sections)
+        self.custom.setShortcut("Ctrl+F5")
         toolbar = QHBoxLayout()
         self.stations = QComboBox()
         self.stations.setAccessibleName("도면 측점")
@@ -416,6 +500,18 @@ class Drawing(QDialog):
         for b in self.findChildren(QPushButton):
             b.setAutoDefault(False)
         self.refresh(cfg)
+
+    def pick_sections(self):
+        dialog = ArrangeSections(self)
+        try:
+            if dialog.exec():
+                order = dialog.cfg.selection
+                self.refresh(dialog.cfg, index=order[0] if order else self.stations.currentData())
+                self.canvas.fit()
+        except (ValueError, ArithmeticError, OSError) as exc:
+            self.info.setText("임의 배치 보류    "+str(exc))
+        finally:
+            dialog.deleteLater()
 
     def move_start(self):
         dialog = StartStation(self)
@@ -478,14 +574,15 @@ class Drawing(QDialog):
         self.basic.setText("세로줄 수 변경(&V)..." if self.kind == "횡단면도" else "기본자료...")
         self.preflight.setEnabled(self.kind == "횡단면도")
         for action in (self.store_slot, self.load_slot, self.number_mode, self.number_offset, self.number_rule,
-                       self.find_sheet, self.move_station):
+                       self.find_sheet, self.move_station, self.custom):
             action.setVisible(self.kind == "횡단면도")
         self.setWindowTitle(self.kind+"   |   "+self.source.project["name"]+"   /   "+self.source.revision)
         self.cfg = cfg
         self.plot = plot
         self.canvas.show_plot(plot)
         self.stations.clear()
-        for i, row in enumerate(self.source.rows):
+        for i in cfg.selection or range(len(self.source.rows)):
+            row = self.source.rows[i]
             if (row["station_m"], row["face"]) in keys or (row["station_m"], None) in keys:
                 self.stations.addItem(caption(row), i)
         self.stations.setCurrentIndex(max(0, self.stations.findData(self.index)))
@@ -495,6 +592,8 @@ class Drawing(QDialog):
                  if self.kind in KINDS[:2] else "동·북 실좌표 (m)")
         if self.kind == "횡단면도":
             scale += f"    {plot.positions[-1]['page']}장    도면번호 {cfg.number_mode} ({cfg.number_offset:+d})"
+            if cfg.selection:
+                scale += "    임의 배치"
             if any("left_gap_mm" in p for p in plot.positions):
                 scale += "    좌측 표시 간격 0.5 mm"
         self.info.setText(f"{scale}     {len(plot.positions)}측점    "+(plot.issues[0] if plot.issues else self.source.warning))

@@ -173,6 +173,8 @@ def check(folder, source):
         doc = _read(path)
         cfg = Options(**info["options"])
         expected_options = asdict(cfg)
+        if "selection" not in info["options"]:
+            expected_options.pop("selection")
         if "rp_gap" not in info["options"]:
             expected_options.pop("rp_gap")
         if "rp_start" not in info["options"]:
@@ -227,6 +229,12 @@ def changes(previous, current):
         raise ValueError("도면 포함 여부의 기준 도면이 다릅니다.")
     left, right = ({r["측점"]: r for r in data.rows} for data in (previous, current))
     result = []
+    if old["basis"] == "횡단면도":
+        before, after = ({p["label"]: i for i, p in enumerate(
+            data.report["drawings"]["횡단면도"]["positions"], 1)} for data in (previous, current))
+        if before.keys() == after.keys():
+            result.extend((label, "도면 배치", "배치 순서", str(before[label]), str(after[label]))
+                          for label in after if before[label] != after[label])
     def order(k):
         return float((left.get(k) or right[k])[FIELDS[1]]), k
     for label in sorted(left.keys() | right.keys(), key=order):

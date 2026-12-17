@@ -48,6 +48,7 @@ class Options:
     number_offset: int = 0
     rp_gap: bool = False
     rp_start: bool = False  # 이전 배치의 가산 규칙을 유지한다.
+    selection: list[int] | None = None
 
     def sheet_numbers(self, count):
         if (self.number_mode not in NUMBER_MODES or type(self.manual_numbers) is not str or type(self.rp_start) is not bool
@@ -480,6 +481,14 @@ class Source:
         if not 0 <= cfg.first <= last < len(self.rows):
             raise ValueError("시작측점과 끝측점 순서를 확인하세요.")
         rows = self.rows[cfg.first:last+1]
+        if cfg.selection is not None:
+            order = cfg.selection
+            if (kind != "횡단면도" or not isinstance(order, list) or not order or cfg.interval or cfg.first
+                    or last != len(self.rows)-1
+                    or any(type(i) is not int or not 0 <= i < len(self.rows) for i in order)
+                    or len(set(order)) != len(order)):
+                raise ValueError("임의 횡단면의 측점 순서, 중복 및 범위를 확인하세요.")
+            rows = [self.rows[i] for i in order]
         p = Plot(kind, layout)
         if kind == "횡단면도":
             if self.item_issue and cfg.form != FORMS[1]:
