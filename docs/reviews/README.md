@@ -1,6 +1,8 @@
 # KPG 공동 검토
 
-[현재 안건 KPG172-v1.0](CURRENT.md) · [172차 횡단면도 토공표의 구성과 선종류·문자·출력 양식](KPG172-v1.0/README.md) · [공유 이슈 #69](https://github.com/swkang87/kpg/issues/69) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG172-v1.0)
+[현재 안건 KPG173-v1.0](CURRENT.md) · [173차 종단면도 기본자료와 편집 복귀·작도 대조](KPG173-v1.0/README.md) · [공유 이슈 #70](https://github.com/swkang87/kpg/issues/70) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG173-v1.0)
+
+이전 안건 · [172차 횡단면도 토공표의 구성과 선종류·문자·출력 양식](KPG172-v1.0/README.md) · [공유 이슈 #69](https://github.com/swkang87/kpg/issues/69) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG172-v1.0)
 
 이전 안건 · [171차 횡단면도 장 경계와 여러 장 연속 편집](KPG171-v1.0/README.md) · [공유 이슈 #68](https://github.com/swkang87/kpg/issues/68) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG171-v1.0)
 
