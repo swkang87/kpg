@@ -1,6 +1,8 @@
 # KPG 공동 검토
 
-[현재 안건 KPG174-v1.0](CURRENT.md) · [174차 평면선형도·계획평면도 작도 및 출력 경로](KPG174-v1.0/README.md) · [공유 이슈 #71](https://github.com/swkang87/kpg/issues/71) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG174-v1.0)
+[현재 안건 KPG175-v1.0](CURRENT.md) · [175차 독립 CAD 선택 및 수정과 도형 삭제·복구](KPG175-v1.0/README.md) · [공유 이슈 #72](https://github.com/swkang87/kpg/issues/72) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG175-v1.0)
+
+이전 안건 · [174차 평면선형도·계획평면도 작도 및 출력 경로](KPG174-v1.0/README.md) · [공유 이슈 #71](https://github.com/swkang87/kpg/issues/71) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG174-v1.0)
 
 이전 안건 · [173차 종단면도 기본자료와 편집 복귀·작도 대조](KPG173-v1.0/README.md) · [공유 이슈 #70](https://github.com/swkang87/kpg/issues/70) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG173-v1.0)
 
