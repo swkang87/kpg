@@ -40,7 +40,8 @@ def test_mouse_transfer_and_restore(app, src, tmp_path):
         return check(src.publish(tmp_path, {KIND: cfg})[0], src)
     a,b = emit(PAIR),emit(w.cfg)
     assert a.report["table"]["totals"] == b.report["table"]["totals"]
-    assert [r[2] for r in changes(a,b)] == ["세로줄·단"]*2
+    fields = [r[2] for r in changes(a,b)]
+    assert fields.count("세로줄·단") == 2 and fields.count("하단 중심(mm)") == 3
     w.remove_section.trigger()
     assert w.plot.sizes == [1,2]
     w.add_section.trigger()

@@ -197,6 +197,10 @@ class Difference(QDialog):
         action(row, "대조", self.load)
         self.status = line("같은 과업·노선의 다른 발행 폴더를 선택하세요.")
         layout.addWidget(self.status)
+        self.filter = QComboBox()
+        self.filter.addItems(["모든 차이", "도면 배치와 출력 범위", "측점·단면·구간", "검토 내역"])
+        self.filter.currentIndexChanged.connect(self.filter_rows)
+        layout.addWidget(self.filter)
         self.table = grid(("측점", "구분", "항목", "이전", "현재"))
         self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
         self.table.horizontalHeader().setStretchLastSection(False)
@@ -244,10 +248,21 @@ class Difference(QDialog):
                                 f'성토 {a["fill_m3"]:,.3f} → {b["fill_m3"]:,.3f} ㎥   ·   측점표 변경 {count}칸'
                                 f'   (배치·범위 {placement}칸)')
             fill(self.table, rows)
-            if rows:
-                self.table.selectRow(0)
+            self.filter_rows()
         except ERRORS as exc:
             self.status.setText("대조 보류    "+str(exc))
+
+    def filter_rows(self):
+        first = -1
+        for i in range(self.table.rowCount()):
+            kind = self.table.item(i,1).text()
+            group = 1 if kind in ("도면 배치", "출력 범위") else 3 if kind.startswith("검토") else 2
+            visible = self.filter.currentIndex() in (0,group)
+            self.table.setRowHidden(i, not visible)
+            if visible and first == -1:
+                first = i
+        self.table.setCurrentCell(first, 0)
+        self.select()
 
     def select(self):
         item = self.table.item(self.table.currentRow(), 0)

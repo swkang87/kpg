@@ -285,12 +285,18 @@ def changes(previous, current):
             result.extend((label, "도면 배치", "배치 순서", str(before[label]), str(after[label]))
                           for label in after if before[label] != after[label])
         if before == after:
-            def cells(data):
-                for p in data.report["drawings"]["횡단면도"]["positions"]:
-                    yield (f'{p["column"]}줄 {p["level"]}단' if "column" in p else None)
-            result.extend((label, "도면 배치", "세로줄·단", a, b)
-                          for label, a, b in zip(after, cells(previous), cells(current), strict=True)
-                          if a and b and a != b)
+            def location(pos):
+                x = pos["center_x"]-840*(pos["page"]-1)
+                return f'{x:.3f}, {pos["foot"]:.3f}'
+            old_pos, new_pos = (data.report["drawings"]["횡단면도"]["positions"]
+                                for data in (previous, current))
+            for a, b in zip(old_pos, new_pos, strict=True):
+                if "column" in a and "column" in b:
+                    x, y = (f'{r["column"]}줄 {r["level"]}단' for r in (a, b))
+                    if x != y:
+                        result.append((b["label"], "도면 배치", "세로줄·단", x, y))
+                if location(a) != location(b):
+                    result.append((b["label"], "도면 배치", "하단 중심(mm)", location(a), location(b)))
     def order(k):
         return float((left.get(k) or right[k])[FIELDS[1]]), k
     for label in sorted(left.keys() | right.keys(), key=order):
