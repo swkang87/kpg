@@ -182,7 +182,9 @@ class Canvas(QGraphicsView):
                     metrics = QFontMetricsF(item.font())
                     x = metrics.horizontalAdvance(d.text) if d.halign == 2 else 0
                     y = metrics.ascent()
-                    scale = d.height / metrics.capHeight()
+                    # 일부 Qt 글꼴 백엔드는 대문자 높이를 제공하지 않는다.
+                    if metrics.capHeight() > 0:
+                        scale = d.height / metrics.capHeight()
                 else:
                     x, y = rect.center().x(), rect.center().y()
                 item.setTransform(QTransform().rotate(-d.rotation).scale(scale*d.width, scale)
@@ -549,10 +551,14 @@ class Drawing(QDialog):
             self.info.setText("도면 배치 보류    "+str(exc))
 
     def show_sheet(self, page):
-        self.canvas.fitInView(QRectF(840*(page-1)-4, -564, 808, 568), Qt.KeepAspectRatio)
+        self.canvas.fitInView(QRectF(840*(page-1)-8, -570, 816, 580), Qt.KeepAspectRatio)
+        self.sheet_status(page)
+
+    def sheet_status(self, page):
         number = f"   도면번호 {self.plot.numbers[page-1]}" if self.plot.numbers else ""
+        hint = "마지막 두 단면만 출력 · Ctrl+PgUp으로 복원" if self.prior_layout else "전체 보기로 모든 장 확인"
         self.info.setText(f"{page}/{self.plot.positions[-1]['page']}쪽{number}   ·   {self.stations.currentText()}"
-                          f"   ·   수평 1/{self.cfg.horizontal}   수직 1/{self.cfg.vertical}   ·   전체 보기로 모든 장 확인")
+                          f"   ·   수평 1/{self.cfg.horizontal}   수직 1/{self.cfg.vertical}   ·   {hint}")
 
     def pick_sections(self):
         dialog = ArrangeSections(self)
@@ -665,6 +671,7 @@ class Drawing(QDialog):
         pos = next(r for r in self.plot.positions if r["station"] == row["station_m"]
                    and r.get("face", row["face"]) == row["face"])
         if self.kind == "횡단면도":
+            self.sheet_status(pos["page"])
             rect = QRectF(pos["center_x"]-81, -pos["ground_y"]-28, 162, 134)
         elif self.kind == "종단면도":
             rect = QRectF(pos["x"]-70, -pos["y"]-40, 140, pos["y"]+40)

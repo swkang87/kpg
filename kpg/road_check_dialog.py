@@ -2,11 +2,12 @@
 from pathlib import Path
 
 import ezdxf
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QFileDialog, QHBoxLayout,
                                QHeaderView, QLineEdit, QPushButton, QTableWidget, QTableWidgetItem,
                                QVBoxLayout)
 
-from .road_check import changes, check, compare_pair
+from .road_check import changes, check, compare_pair, insert_factors, insertion_note
 from .road_plot import Options, caption
 from .road_publication_dialog import line
 
@@ -276,6 +277,15 @@ class LayoutReview(QDialog):
         layout.addWidget(self.table)
         self.table.selectRow(next((i for i, r in enumerate(rows) if r["notes"]), 0))
         layout.addWidget(line("문자 폭은 추정치입니다. 외부 CAD의 실제 글꼴과 인쇄 배율을 확인하세요."))
+        self.plot = plot
+        insertion = QHBoxLayout()
+        layout.addLayout(insertion)
+        mm, m = insert_factors(plot.doc.units)
+        insertion.addWidget(line(f"삽입 자동 배율  ·  KPG (mm)    mm 대상 {mm:g}배    m 대상 {m:g}배"), 1)
+        action(insertion, "외부 DXF 삽입 배율 확인...", self.inspect_units)
+        self.units_note = line("AutoCAD 사용자 배율 1 기준입니다. 원도와 발행 파일은 변경하지 않습니다.")
+        self.units_note.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        layout.addWidget(self.units_note)
         bottom = QHBoxLayout()
         layout.addLayout(bottom)
         if printing:
@@ -284,3 +294,12 @@ class LayoutReview(QDialog):
         action(bottom, "측점으로 이동", lambda: self.done(2))
         action(bottom, "취소" if printing else "닫기", self.reject)
         self.table.doubleClicked.connect(lambda: self.done(2))
+
+    def inspect_units(self):
+        path, _ = QFileDialog.getOpenFileName(self, "삽입 단위를 확인할 외부 DXF 사본", "", "도면 (*.dxf)")
+        if not path:
+            return
+        try:
+            self.units_note.setText(Path(path).name + "   ·   " + insertion_note(self.plot, path))
+        except ERRORS as exc:
+            self.units_note.setText("삽입 배율 확인 보류    " + str(exc))

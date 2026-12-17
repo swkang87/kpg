@@ -18,6 +18,52 @@ def unit(code):
     return {0: "미지정", 4: "mm", 6: "m"}.get(code, f"기타({code})")
 
 
+def insert_factors(code):
+    """사용자 배율 1로 삽입할 때 mm 도면과 m 도면의 자동 변환값."""
+    return {4: (1., .001), 6: (1000., 1.)}.get(code)
+
+
+def _sheet_marks(doc):
+    # RP 합성 원도에는 도곽선이 없었다. 제목·축척·측점의 정렬점과 중심선을 함께 대조한다.
+    titles, scales, stations, centers = [], [], [], []
+    if any(doc.header.get("$INSBASE", (0, 0, 0))):
+        return None
+    for e in doc.modelspace():
+        d = e.dxf
+        if e.dxftype() == "LINE" and d.layer == "중심선":
+            centers.append(tuple(sorted((_numbers(d.start), _numbers(d.end)))))
+        if e.dxftype() != "TEXT":
+            continue
+        text = d.text.strip()
+        if d.layer == "표제목문자" and text == "횡단면도":
+            group = titles
+        elif d.layer == "표제목문자" and text.startswith(("SCALE", "H:", "V:")):
+            group = scales
+        elif d.layer == "표내용문자" and "+" in text:
+            group = stations
+        else:
+            continue
+        group.append((text, _numbers(e.get_placement()[1]), d.halign, d.valign, d.rotation))
+    if not titles or not scales or not stations or len(stations) != len(centers):
+        return None
+    return tuple(sorted(items) for items in (titles, scales, stations, centers))
+
+
+def insertion_note(plot, reference):
+    """외부 도면은 읽기만 한다. 설계 좌표와 출력 단위는 바꾸지 않는다."""
+    doc = _read(Path(reference))
+    factors = insert_factors(doc.units)
+    if not factors:
+        return f"외부 DXF 단위 {unit(doc.units)} · 자동 배율 미확인. 원도의 단위를 확인하세요."
+    mm, m = factors
+    note = f"외부 DXF ({unit(doc.units)})    mm 대상 {mm:g}배    m 대상 {m:g}배"
+    marks = _sheet_marks(plot.doc)
+    if plot.kind != "횡단면도" or plot.doc.units != 4 or not marks or marks != _sheet_marks(doc):
+        return note + "\n원점·제목·축척·측점·중심선 일치 미확인. 대조용 입력 배율을 제안하지 않습니다."
+    return (note + f"\n기준점 일치 · 같은 원점에 겹쳐 볼 때만 KPG 1, 외부 DXF {1/mm:g} 입력"
+            "\n합성 횡단면도 비교용입니다. 실좌표·인쇄에는 적용하지 마세요.")
+
+
 def _read(path):
     if path.suffix.lower() != ".dxf":
         raise ValueError("DXF 사본을 선택하세요.")

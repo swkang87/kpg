@@ -96,13 +96,20 @@ def test_cad_soil_cell(road, tmp_path, manual, expected):
         output, record = src.publish(tmp_path/"출력", {"횡단면도": cfg})
         at = next(p for p in record["drawings"]["횡단면도"]["positions"] if p["station"] == 10)
         m = ezdxf.readfile(output/"횡단면도.dxf").modelspace()
-        def read(x, y):
-            return [e.dxf.text for e in m.query("TEXT") if abs(e.dxf.insert.x-at["center_x"]-x) < 1e-5
-                    and abs(e.dxf.insert.y-at["foot"]-y) < 1e-5]
+        def read(x, y, *, space=m, right=False):
+            # 서식 4의 수치는 오른쪽 기준선 정렬이다. 글꼴에 따라 이동하는 삽입점과 구분한다.
+            return [e.dxf.text for e in space.query("TEXT")
+                    if (e.dxf.halign == 2) == right
+                    and abs(e.get_placement()[1].x-at["center_x"]-x) < 1e-5
+                    and abs(e.get_placement()[1].y-at["foot"]-y) < 1e-5]
         assert read(-49, 18) == ["흙깎기"] and read(-37, 27) == ["토 사"]
-        assert read(-24.2, 27) == [expected]
-        assert read(12, 33) == (["5.4"] if manual is None else ["6.0"])
-        assert read(48, 39) == (["자동"] if manual is None else ["수동"])
+        legacy = src.draw("횡단면도", cfg, layout=3).space
+        for x, y, value in [(-24.2, 27, expected), (12, 33, "5.4" if manual is None else "6.0"),
+                            (48, 39, "자동" if manual is None else "수동")]:
+            assert read(x, y, space=legacy) == [value]
+        assert read(-18.2, 25.5, right=True) == [expected]
+        assert read(17.8, 31.5, right=True) == (["5.4"] if manual is None else ["6.0"])
+        assert read(53.8, 37.5, right=True) == (["자동"] if manual is None else ["수동"])
         if manual is None:
             assert "공종 자동계산" in read(0, 3)[0]
             assert not any(at["center_x"]-54 < e.dxf.start.x < at["center_x"]+54

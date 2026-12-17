@@ -158,9 +158,11 @@ class CheckTable(QDialog):
                 item = QTableWidgetItem(text)
                 item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 grid.setItem(i, j, item)
+        grid.ensurePolished()
         grid.resizeColumnsToContents()
+        station_width = max(grid.fontMetrics().horizontalAdvance(row[FIELDS[0]]) for row in rows) + 30
         for i in range(len(FIELDS)):
-            grid.setColumnWidth(i, max(grid.columnWidth(i)+14, 128 if i == 0 else 91))
+            grid.setColumnWidth(i, max(grid.columnWidth(i)+14, max(164, station_width) if i == 0 else 91))
         grid.horizontalHeader().setMinimumHeight(54)
         if view.kind == "횡단면도":
             for dest, key in enumerate(("쪽", "도면번호"), 1):
