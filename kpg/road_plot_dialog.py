@@ -668,6 +668,12 @@ class Drawing(QDialog):
             strip.addWidget(button)
             self.tools[action] = button
         self.guide = QLabel()
+        self.pages = QComboBox()
+        self.pages.setAccessibleName("쪽과 도면번호로 이동")
+        self.pages.setMinimumContentsLength(14)
+        self.pages.activated.connect(self.go_page)
+        strip.addWidget(self.pages)
+        self.stations.currentIndexChanged.connect(self.sync_page)
         self.guide.setStyleSheet("color:#124f75; font-weight:600;")
         strip.addWidget(self.guide, 1)
         layout.addWidget(self.strip)
@@ -796,6 +802,18 @@ class Drawing(QDialog):
         except (ValueError, ArithmeticError, OSError) as exc:
             self.info.setText("도면 배치 보류    "+str(exc))
 
+    def sync_page(self, index):
+        if self.kind == "횡단면도" and index >= 0:
+            self.pages.setCurrentIndex(self.plot.positions[index]["page"]-1)
+
+    def go_page(self, index):
+        if 0 <= index < self.pages.count():
+            row = self.pages.itemData(index)
+            if self.plot.positions[self.stations.currentIndex()]["page"] != index+1:
+                self.stations.setCurrentIndex(row)
+            self.index = self.stations.currentData()
+            self.show_sheet(index+1)
+
     def show_sheet(self, page):
         self.canvas.selected = None
         self.update_tools()
@@ -903,6 +921,17 @@ class Drawing(QDialog):
         self.canvas.show_plot(plot)
         self.strip.setVisible(self.kind == "횡단면도")
         self.update_tools()
+        self.pages.clear()
+        if self.kind == "횡단면도":
+            start = 0
+            for j in range(0, len(plot.sizes), plot.columns):
+                page = j//plot.columns
+                count = sum(plot.sizes[j:j+plot.columns])
+                label = f"{page+1}쪽" + (f" · {plot.numbers[page]}번" if plot.numbers else "")
+                self.pages.addItem(f"{label} · {count}단면", start)
+                names = [r["label"] for r in plot.positions[start:start+count]]
+                self.pages.setItemData(page, " · ".join(names), Qt.ToolTipRole)
+                start += count
         self.stations.clear()
         for i in cfg.selection or range(len(self.source.rows)):
             row = self.source.rows[i]
