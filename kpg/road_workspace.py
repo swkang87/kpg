@@ -450,7 +450,7 @@ class RoadBar(QWidget):
         project.addSeparator()
         project.addAction("닫기", editor.reject)
         from .cad_window import add_cad_menu
-        add_cad_menu(menu, editor)
+        add_cad_menu(menu, editor, editor=editor)
         terrain = menu.addMenu("현황(&E)")
         self.reload_ground = terrain.addAction("자동종횡단 입력(&G)", self.read_ground)
         link(terrain, "지반선 확인...", editor.ground_button)

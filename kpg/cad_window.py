@@ -4,12 +4,12 @@ from pathlib import Path
 import ezdxf
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QShortcut
-from PySide6.QtWidgets import (QDialog, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QMenuBar,
-                               QMessageBox, QPushButton, QVBoxLayout)
+from PySide6.QtWidgets import (QComboBox, QDialog, QFileDialog, QHBoxLayout, QInputDialog,
+                               QLabel, QLineEdit, QMenuBar, QMessageBox, QPushButton, QVBoxLayout)
 
 from .cad_canvas import CadCanvas
 from .cad_edit import OPERATIONS, SNAPS
-from PySide6.QtWidgets import QComboBox, QInputDialog
+from . import cad_design
 from .cad_drawing import Drawing
 from .road_workspace import MENU_STYLE
 
@@ -23,12 +23,12 @@ def choose_drawing(parent):
             QMessageBox.warning(parent, "도면 열기", str(exc))
 
 
-def add_cad_menu(menu, parent):
+def add_cad_menu(menu, parent, *, editor=None):
     group = menu.addMenu("캐드파일")
     def start(open_existing):
         model = choose_drawing(parent) if open_existing else Drawing()
         if model is not None:
-            dialog = CadWindow(parent, model)
+            dialog = CadWindow(parent, model, editor=editor)
             dialog.exec()
             dialog.deleteLater()
 
@@ -45,9 +45,26 @@ COMMANDS = {
 }
 
 
+class CadChoice(QComboBox):
+    def showPopup(self):
+        super().showPopup()
+        # Windows 테두리가 목록 높이에 포함되어 마지막 줄이 잘리는 경우를 보정한다.
+        if 0 < self.count() <= self.maxVisibleItems():
+            view = self.view()
+            popup = view.window()
+            bottom = view.visualRect(self.model().index(self.count()-1, 0)).bottom()+1
+            extra = bottom-view.viewport().height()
+            if extra > 0:
+                available = popup.screen().availableGeometry()
+                popup.resize(popup.width(), min(available.height(), popup.height()+extra))
+                if popup.geometry().bottom() > available.bottom():
+                    popup.move(popup.x(), available.bottom()-popup.height()+1)
+
+
 class CadWindow(QDialog):
-    def __init__(self, parent=None, model=None):
+    def __init__(self, parent=None, model=None, *, editor=None):
         super().__init__(parent)
+        self.editor = editor
         self.resize(1260, 790)
         self.setWindowFlag(Qt.WindowMaximizeButtonHint)
         self.setStyleSheet("""
@@ -60,7 +77,9 @@ class CadWindow(QDialog):
                        font-size:16px;padding:4px;}
             QComboBox, QComboBox QAbstractItemView {color:#102840;background:white;
                         font-size:14px;selection-background-color:#146395;selection-color:white;}
-            QComboBox {padding:4px;border:1px solid #96aabd;}
+            QComboBox {padding:4px;border:1px solid #96aabd;combobox-popup:0;}
+            QComboBox QAbstractItemView {padding:0px;border:1px solid #7893ad;}
+            QComboBox QAbstractItemView::item {height:27px;padding:0px 4px;}
         """)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(3, 2, 3, 2)
@@ -100,7 +119,7 @@ class CadWindow(QDialog):
         options = QHBoxLayout()
         outer.addLayout(options)
         options.addWidget(QLabel("도면층"))
-        self.layers = QComboBox()
+        self.layers = CadChoice()
         self.layers.setMinimumWidth(150)
         self.layers.setMaximumWidth(220)
         self.layers.currentTextChanged.connect(self.set_layer)
@@ -108,7 +127,7 @@ class CadWindow(QDialog):
         self.tool(options, "새 도면층", self.new_layer)
         options.addSpacing(12)
         options.addWidget(QLabel("도형특징점"))
-        self.snaps = QComboBox()
+        self.snaps = CadChoice()
         self.snaps.addItems(SNAPS)
         self.snaps.currentTextChanged.connect(self.set_snap)
         options.addWidget(self.snaps)
@@ -120,6 +139,8 @@ class CadWindow(QDialog):
         options.addStretch()
         self.tool(options, "실행 취소", self.undo)
         self.tool(options, "명령 복구", lambda: self.undo(True))
+        if editor is not None:
+            self.connection(outer)
         self.notice = QLabel()
         self.notice.setWordWrap(True)
         self.notice.setStyleSheet("background:#fff1cf;color:#863408;")
@@ -147,6 +168,66 @@ class CadWindow(QDialog):
         v.coords.connect(self.xy.setText)
         v.changed.connect(self.refresh)
         self.switch(model or Drawing())
+
+    def connection(self, outer):
+        menu = self.menu.addMenu("설계 연결")
+        row = QHBoxLayout()
+        outer.addLayout(row)
+        self.road = QLabel()
+        self.road.setTextFormat(Qt.PlainText)
+        self.road.setMinimumWidth(0)
+        self.road.setStyleSheet("color:#074b78;font-weight:bold;")
+        row.addWidget(self.road, 1)
+        self.domain = CadChoice()
+        for kind, (title, axes) in cad_design.SPACES.items():
+            self.domain.addItem(f"{title}   ·   {axes} (m)", kind)
+        row.addWidget(self.domain)
+        for label, action in (("설계 → 새 도면", self.from_design), ("선택선 → 설계 검토", self.to_design)):
+            self.tool(row, label, action)
+            menu.addAction(label, action)
+        try:
+            current = cad_design.current(self.editor)
+            self.road.setText(cad_design.target(self.editor.state, current))
+        except ValueError as exc:
+            self.road.setText(str(exc))
+        self.road.setToolTip(self.road.text())
+
+    def from_design(self):
+        try:
+            row = cad_design.current(self.editor)
+            self.switch(cad_design.extract(self.editor.state, row, self.domain.currentData()))
+        except (ValueError, OSError, ArithmeticError) as exc:
+            self.hint.setText(str(exc))
+
+    def to_design(self):
+        v, editor = self.view, self.editor
+        if v.command not in ("", "select") or v.pending or v.corner is not None or self.entry.text():
+            self.hint.setText("현재 명령을 완료한 뒤 반영할 선을 선택하세요.")
+            return
+        try:
+            version, key = editor.version, editor.selected_key
+            change, summary = cad_design.preview(editor, self.domain.currentData(), v.model, v.selected)
+            if not self.confirm(summary):
+                self.hint.setText("설계 반영 취소   ·   도면과 설계 유지")
+                return
+            cad_design.current(editor)
+            if version != editor.version or key != editor.selected_key:
+                raise ValueError("대상 설계가 변경됐습니다. 다시 확인하세요.")
+            editor._change(change)
+            v.cancel()
+            self.hint.setText("설계에 반영했습니다. 도면을 닫고 설계에서 결과를 확인한 뒤 새 판으로 저장하세요.")
+        except (ValueError, OSError, ArithmeticError) as exc:
+            self.hint.setText(str(exc))
+
+    def confirm(self, summary):
+        box = QMessageBox(QMessageBox.Question, "선택선 설계 반영 검토", "", parent=self)
+        box.setTextFormat(Qt.PlainText)
+        box.setText(summary)
+        yes = box.addButton("설계에 적용", QMessageBox.AcceptRole)
+        no = box.addButton("취소", QMessageBox.RejectRole)
+        box.setDefaultButton(no)
+        box.exec()
+        return box.clickedButton() is yes
 
     @staticmethod
     def tool(bar, label, slot):
