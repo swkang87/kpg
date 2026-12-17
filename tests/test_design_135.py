@@ -153,6 +153,7 @@ def test_inline_ground_edit(road, tmp_path, monkeypatch):
     assert page.data.rowCount() == 3 and view.index == 2
     view.undo()
     wait()
+    QTimer.singleShot(0, lambda: app.activeModalWidget().reject())
     page.refresh.click()
     wait()
     assert view.record["cut_m3"] == 135

@@ -16,7 +16,7 @@ from designcore.road_edges import build_edges
 from designcore.road_items import build_items
 
 from . import __version__, design_alignment, terrain_span
-from .design_section import edited_template, index_edits
+from .design_section import edited_spec, index_edits
 from .ground_levels import apply_level, entered_profile, index_levels
 from .design_task import _digest, _file, _inputs, _publish, _render, _save, _verify_inputs
 from .report import sha256, write_csv
@@ -264,7 +264,7 @@ def _generate(data, line, interval, terrain, boundary, items, *, section_cache=N
         template, edges = templates[key]
         change = individual.pop((s, face), None)
         if change:
-            template = edited_template(data, change, key)
+            template, edges = _template(edited_spec(data, change, key))
         position = line.at(axis_m)
         fh = profile.at(s)
         observed = None
@@ -324,6 +324,8 @@ def _generate(data, line, interval, terrain, boundary, items, *, section_cache=N
             row["observed_left_m"], row["observed_right_m"] = observed
         if change:
             row["section_edit"] = change["values"]
+            if "planning" in change:
+                row["planning"] = change["planning"]
         if applied:
             row["original_ground"] = _pairs(original)
         if "work_items" in data:

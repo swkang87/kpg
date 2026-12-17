@@ -316,12 +316,12 @@ class DesignEditor(QDialog):
             if dialog.open_book:
                 self.open_book()
 
-    def edit_section(self):
+    def edit_section(self, checked=False, *, side_change=None):
         from .design_edit_dialogs import SectionDialog
         self._commit_focus()
         if not self.section_button.isEnabled() or self.doc.site:
             return
-        dialog = SectionDialog(self)
+        dialog = SectionDialog(self, side_change)
         try:
             if dialog.exec() == QDialog.Accepted:
                 self._change(dialog.updated)

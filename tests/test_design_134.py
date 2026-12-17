@@ -68,6 +68,8 @@ def test_ground_rp_flow(road, tmp_path, monkeypatch):
     assert bar.picker.currentText() == "13" and view.index == page.table.currentIndex().row() == 2
     assert view.record["cut_m3"] == 120 and not view.copy_error
     assert view.copies.restore(view.copies.entries()[0])[0] == view.state
+    from PySide6.QtCore import QTimer
+    QTimer.singleShot(0, lambda: app.activeModalWidget().apply.click())
     page.refresh.click()
     wait()
     assert view.state.project["additional_stations_m"] == [13]
@@ -88,10 +90,10 @@ def test_ground_rp_flow(road, tmp_path, monkeypatch):
     assert view.index == 2
     page = view.form.ground
     bar.show_view(4)
-    monkeypatch.setattr(qt.QMessageBox, "question", lambda *args: qt.QMessageBox.No)
+    QTimer.singleShot(0, lambda: app.activeModalWidget().reject())
     page.reset.click()
     assert view.state == view.saved
-    monkeypatch.setattr(qt.QMessageBox, "question", lambda *args: qt.QMessageBox.Yes)
+    QTimer.singleShot(0, lambda: app.activeModalWidget().apply.click())
     page.reset.click()
     wait()
     assert [r["station_m"] for r in view.model.rows] == [0, 10, 20]

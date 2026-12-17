@@ -5,10 +5,11 @@ import re
 
 from PySide6.QtCore import QAbstractTableModel, QEvent, QModelIndex, Qt, QSignalBlocker
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QHeaderView, QHBoxLayout, QLineEdit,
-                               QDialog, QDialogButtonBox, QLabel, QRadioButton, QStyledItemDelegate,
+                               QDialog, QDialogButtonBox, QLabel, QPlainTextEdit, QRadioButton, QStyledItemDelegate,
                                QMenuBar, QMessageBox, QPushButton, QSizePolicy, QTableView, QVBoxLayout, QWidget)
 
 from .desktop_widgets import label
+from .design_section import MODES, SIDES, boundary_controls_width, mode
 from .ground_levels import SCOPES, change_level
 
 MENU_STYLE = """
@@ -105,6 +106,82 @@ class LevelDelegate(QStyledItemDelegate):
             field.submission = (index.row(), field.text().strip(), getattr(field, "advance", False))
 
 
+class GroundInput(QDialog):
+    """현황 메뉴와 종단 표에서 같은 변경안과 경고를 보여 준다."""
+    def __init__(self, editor, regenerate):
+        super().__init__(editor)
+        self.ed = editor
+        self.setWindowTitle("자동 종횡단 입력")
+        self.resize(615, 374)
+        self.setStyleSheet("""
+            QDialog {background:#f4f7fa;}
+            QLabel, QRadioButton {color:#112638; font-size:15px; padding:3px;}
+            QRadioButton:checked {font-weight:bold; color:#064d86;}
+            QLineEdit, QPlainTextEdit {color:#112638; background:white; font-size:15px;
+                border:1px solid #9aafc1; padding:5px;}
+            QLineEdit:disabled {background:#e5eaf0; color:#43576c;}
+            QPushButton {background:white; color:#12344c; padding:6px 16px; border:1px solid #8cabbf;}
+            QPushButton:enabled#applyGround {background:#075c9e; color:white;}
+        """)
+        box = QVBoxLayout(self)
+        box.setContentsMargins(18, 14, 18, 16)
+        box.addWidget(QLabel("종단지반고 및 측점 생성 기준"))
+        bar = QHBoxLayout()
+        self.chain = QRadioButton("정체인 간격으로 읽기 (현재 측점 교체)")
+        self.height_only = QRadioButton("지반고만 다시 읽기")
+        self.chain.setEnabled("stations" not in editor.state.project)
+        self.chain.setChecked(regenerate and self.chain.isEnabled())
+        self.height_only.setChecked(not self.chain.isChecked())
+        self.interval = QLineEdit()
+        self.interval.setAccessibleName("정체인 간격 (m)")
+        self.interval.setMaximumWidth(94)
+        axis = editor.state.alignment
+        self.interval.setText(str(axis["station_interval_m"] if axis else editor.doc.interval))
+        bar.addWidget(self.chain)
+        bar.addStretch()
+        bar.addWidget(QLabel("정체인 간격"))
+        bar.addWidget(self.interval)
+        bar.addWidget(QLabel("m"))
+        box.addLayout(bar)
+        box.addWidget(self.height_only)
+        self.summary = QPlainTextEdit()
+        self.summary.setReadOnly(True)
+        self.summary.setAccessibleName("적용 전에 확인할 변경 내용")
+        box.addWidget(self.summary)
+        box.addWidget(QLabel("저장판은 유지됩니다. 적용 후 새 판 저장으로 결과를 보관하세요."))
+        buttons = QDialogButtonBox()
+        self.apply = buttons.addButton("편집판에 적용", QDialogButtonBox.AcceptRole)
+        self.apply.setObjectName("applyGround")
+        self.apply.setAutoDefault(False)
+        buttons.addButton("취소", QDialogButtonBox.RejectRole).setDefault(True)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        box.addWidget(buttons)
+        self.chain.toggled.connect(self.preview)
+        self.interval.textChanged.connect(self.preview)
+        self.preview()
+
+    def preview(self):
+        from .ground_update import plan_update
+        ed = self.ed
+        regen = self.chain.isChecked()
+        self.interval.setEnabled(regen and ed.state.alignment is not None)
+        self.updated = None
+        try:
+            step = ed.doc.interval
+            if self.interval.isEnabled():
+                try:
+                    step = float(self.interval.text())
+                except ValueError:
+                    raise ValueError("정체인 간격을 m 단위로 입력하세요.") from None
+            self.updated, text = plan_update(ed.state, ed.model.rows, ed.doc.line, step, regenerate=regen)
+        except ValueError as exc:
+            text = "적용 보류   " + str(exc)
+        self.apply.setEnabled(self.updated is not None)
+        self.summary.setPlainText(text)
+
+
+
 class GroundPage(QWidget):
     def __init__(self):
         super().__init__()
@@ -163,8 +240,8 @@ class GroundPage(QWidget):
         self.distance.returnPressed.connect(self.add.click)
         self.add.clicked.connect(self.insert)
         self.remove.clicked.connect(self.discard)
-        self.reset.clicked.connect(lambda: self.discard(all_extra=True))
-        self.refresh.clicked.connect(self.recalculate)
+        self.reset.clicked.connect(lambda: self.read_ground(True))
+        self.refresh.clicked.connect(lambda: self.read_ground(False))
         self.restore.clicked.connect(self.restore_height)
         self.table.selectionModel().currentRowChanged.connect(self.selected)
 
@@ -273,7 +350,7 @@ class GroundPage(QWidget):
         allow = enabled and "stations" not in ed.state.project
         self.distance.setEnabled(allow)
         self.add.setEnabled(allow)
-        self.reset.setEnabled(allow and bool(self.data.extra))
+        self.reset.setEnabled(allow)
         self.remove.setEnabled(allow and ed.selected_key is not None and ed.selected_key[1] in self.data.extra)
         self.restore.setEnabled(False)
         if enabled and 0 <= ed.index < len(self.data.rows):
@@ -305,22 +382,31 @@ class GroundPage(QWidget):
         self.distance.clear()
         ed._change(state)
 
-    def recalculate(self):
-        self.editor._queue()
-        self.editor._message("추가 측점과 직접 입력 지반고를 유지하고 지형과 수량을 다시 계산합니다.")
-
-    def discard(self, checked=False, *, all_extra=False):
+    def read_ground(self, regenerate):
         ed = self.editor
-        points = self.data.extra if all_extra else {ed.selected_key[1]}
-        desc = ", ".join(f"{s:.3f}" for s in sorted(points)[:8]) + (" 외" if len(points)>8 else "")
+        ed._commit_focus()
+        if not self.isEnabled() or not ed.record:
+            return
+        dialog = GroundInput(ed, regenerate)
+        try:
+            if dialog.exec() == QDialog.Accepted and dialog.updated is not None:
+                if dialog.updated == ed.state:
+                    ed._queue()
+                else:
+                    ed._change(dialog.updated)
+        finally:
+            dialog.deleteLater()
+
+    def discard(self):
+        ed = self.editor
+        points = {ed.selected_key[1]}
         data = ed.state.project
         for key in ("changes", "overrides", "section_edits", "removal_by_station", "ground_levels"):
             if any(row["station_m"] in points for row in data.get(key, [])):
                 self.hint.setText("지반고·단면 또는 철거 입력이 연결된 추가점이 있어 삭제를 중단했습니다.")
                 return
-        title = "정체인 재생성" if all_extra else "추가점 삭제"
-        if QMessageBox.question(self, title,
-                f"추가 측점 {len(points)}곳의 지정을 해제합니다.\n누가거리(m)  {desc}\n"
+        if QMessageBox.question(self, "추가점 삭제",
+                f"추가 측점 {ed.selected_key[1]:.3f} m의 지정을 해제합니다.\n"
                 "정체인과 설계 경계점은 유지됩니다. 기존 저장판은 바뀌지 않습니다. 계속하시겠습니까?",
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
             return
@@ -358,7 +444,7 @@ class RoadBar(QWidget):
         project.addSeparator()
         project.addAction("닫기", editor.reject)
         terrain = menu.addMenu("현황(&E)")
-        self.reload_ground = terrain.addAction("지반고만 다시 읽기", self.read_ground)
+        self.reload_ground = terrain.addAction("자동종횡단 입력(&G)", self.read_ground)
         link(terrain, "지반선 확인...", editor.ground_button)
         basic = menu.addMenu("기본자료(&B)")
         basic.addAction("표준횡단", lambda: self.show_view(2))
@@ -389,6 +475,9 @@ class RoadBar(QWidget):
         link(drawings, "DXF 열기...", editor.drawing)
         from .earthwork_dialog import commands
         self.earth_menu, self.earth_actions = commands(menu, lambda key: editor.open_mass(command=key))
+        self.paving = menu.addMenu("도로폭/포장(&P)")
+        self.adjust = self.paving.addAction("도로폭 조정(&W)", self.adjust_width)
+        self.adjust.setShortcut("Ctrl+W")
         analysis = menu.addMenu("설계분석/규칙참조(&A)")
         link(analysis, "기준 검토...", editor.review_button)
         link(analysis, "수량 검토...", editor.warning_button)
@@ -437,6 +526,15 @@ class RoadBar(QWidget):
         self.widths.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.widths.setStyleSheet("color:#27425a;font-weight:bold;padding-left:6px;")
         row.addWidget(self.widths, 1)
+        self.plans = {}
+        for side, title in SIDES.items():
+            box = self.plans[side] = QComboBox()
+            box.setAccessibleName(title+" 횡단계획")
+            box.setToolTip(title+" 계획 · 구간기초 / 측점기초 / 수동")
+            for key, text in MODES.items():
+                box.addItem(title[0]+" "+text, key)
+            box.activated.connect(lambda i, s=side: self.change_plan(s, i))
+            row.addWidget(box)
         self.modes = {}
         for index, text in ((None, "전체"), (0, "평면"), (1, "종단"), (2, "횡단")):
             b = QPushButton(text)
@@ -445,6 +543,23 @@ class RoadBar(QWidget):
             self.modes[index] = b
             row.addWidget(b)
             window.addAction(text+" 보기", b.click)
+
+    def change_plan(self, side, index):
+        key = self.plans[side].itemData(index)
+        self.sync()
+        self.ed.edit_section(side_change=(side, key))
+
+    def adjust_width(self):
+        ed = self.ed
+        if not self.adjust.isEnabled() or not ed.record:
+            return
+        row = ed.model.rows[ed.index]
+        if all(mode(row, side) == "manual" for side in SIDES):
+            ed._message("횡단계획 양측 수동상태에서는 도로폭을 수정할 수 없습니다. 바꿀 쪽을 측점기초로 전환하세요.", True)
+        elif boundary_controls_width(ed.state.project):
+            ed._message("포장 경계 DXF로 정한 도로폭입니다.", True)
+        else:
+            ed.edit_section()
 
     def _width_label(self):
         text = self.widths.toolTip()
@@ -479,7 +594,7 @@ class RoadBar(QWidget):
 
     def read_ground(self):
         self.show_view(4)
-        self.ed.form.ground.refresh.click()
+        self.ed.form.ground.read_ground(True)
 
     def navigate(self, index):
         if self.picker.isEnabled() and self.ed.record and not self.ed.syncing and self.ed.index != index:
@@ -516,6 +631,13 @@ class RoadBar(QWidget):
         self.reload_ground.setEnabled(ready)
         self.cross_ground.setEnabled(ready)
         planning = ed.views.focus_plot == 2
+        self.paving.menuAction().setVisible(planning)
+        self.adjust.setEnabled(planning and ready)
+        for side, box in self.plans.items():
+            box.setVisible(planning)
+            box.setEnabled(ready)
+            if ready and 0 <= ed.index < len(ed.model.rows):
+                box.setCurrentIndex(box.findData(mode(ed.model.rows[ed.index], side)))
         self.cross.setTitle("횡단" if planning else "횡단(&C)")
         self.earth_menu.menuAction().setVisible(planning)
         self.earth_menu.setEnabled(planning and ready and ed.mass_button.isEnabled())

@@ -1,6 +1,6 @@
 """저장한 설계와 공종판에서 같은 좌표·같은 채택값으로 CAD 도면을 만든다."""
 from dataclasses import asdict, dataclass
-from math import ceil, floor, isfinite
+from math import atan2, ceil, degrees, floor, isfinite
 from pathlib import Path
 
 import ezdxf
@@ -97,13 +97,15 @@ def _table(p, row, cx, top):
     def rule(x1, n1, x2, n2):
         p.line("표주요선", (cx+x1, top-6*n1), (cx+x2, top-6*n2))
     for i in range(12):
-        rule(-54, i, 54, i)
+        rule(-44 if 7 <= i <= 9 else -54, i, 54, i)
+    rule(-44, 6, -44, 10)
+    p.text("표제목문자", (cx-49, top-48), "흙깎기", 2.3, width=9)
     for x in (-54, 54):
         rule(x, 0, x, 11)
     for x in (-30, -18, 6, 18, 42):
-        rule(x, 1, x, 11)
-    p.text("표제목문자", (cx-31, top-3), "측 점", 2.5)
-    p.text("표내용문자", (cx+7, top-3), caption(row), 2.6)
+        rule(x, 1, x, 10)
+    p.text("표제목문자", (cx-18, top-3), "STA.", 2.5)
+    p.text("표내용문자", (cx+18, top-3), caption(row), 2.6)
     a = row.get("area_m2", {})
     def value(v, digits=None):
         if v is None:
@@ -111,28 +113,37 @@ def _table(p, row, cx, top):
         if digits is not None:
             return f"{v:.{digits}f}"
         return str(float(v))
+    def item(key):
+        if a.get(key) is None:
+            return "미지원" if a and key not in a else "미산정"
+        return value(a[key])
     raw = row.get("manual_m2", {}).get("soil")
+    state = ("미산정" if not a else "수동" if raw is not None else
+             "수동 유지" if row.get("hold_soil") else "자동")
     cols = [
         [("지 반 고", value(row["ground_z_m"], 2)), ("계 획 고", value(row["design_z_m"], 2)),
          ("절 토 고", value(max(0., row["ground_z_m"]-row["design_z_m"]), 2)),
          ("성 토 고", value(max(0., row["design_z_m"]-row["ground_z_m"]), 2)),
-         ("절토 합계 ㎡", value(row["cut_m2"])), ("토사절토", value(a.get("soil"))),
-         ("리 핑 암", value(a.get("ripping"))), ("발 파 암", value(a.get("blasting")))],
-        [("성토 합계 ㎡", value(row["fill_m2"])), ("노 상", value(a.get("subgrade"))),
-         ("노 체", value(a.get("embankment"))), ("철 거 ㎡", value(row.get("waste_m2"))),
+         ("절토 합계 ㎡", value(row["cut_m2"])), ("토 사", item("soil")),
+         ("리핑암", item("ripping")), ("발파암", item("blasting")), ("기타", "미지원")],
+        [("성토 합계 ㎡", value(row["fill_m2"])), ("노 상", item("subgrade")),
+         ("노 체", item("embankment")), ("철 거 ㎡", value(row.get("waste_m2"))),
          ("토사 계산", value(row.get("auto_m2", {}).get("soil"))),
          ("토사 입력", value(raw)), ("앞 구간 m", value(row["length_m"])),
          ("절 토 ㎥", value(row["cut_m3"])), ("성 토 ㎥", value(row["fill_m3"]))],
         [("좌측 반폭 m", value(row["left_width_m"], 2)), ("우측 반폭 m", value(row["right_width_m"], 2)),
-         ("토사 구간 ㎥", value(row.get("volume_m3", {}).get("soil")))]
+         ("토사 구간 ㎥", value(row.get("volume_m3", {}).get("soil"))),
+         ("토사 채택", state), ("면적 단위", "㎡")]
     ]
     for j, column in enumerate(cols):
         for i, (label, val) in enumerate(column):
             x, y = cx-42+36*j, top-9-6*i
-            p.text("표제목문자", (x, y), label, 2.4, width=22)
-            p.text("표내용문자", (x+18, y), val, 2., width=11)
-    if not a:
-        p.text("표제목문자", (cx, top-63), "일반판 · 공종별 면적 미산정", 2.3, width=22)
+            grouped = j == 0 and i >= 5
+            p.text("표제목문자", (x+5 if grouped else x, y), label, 2.4, width=13 if grouped else 22)
+            p.text("표내용문자", (x+17.8 if j == 0 else x+18, y), val, 2., width=11)
+    if not a or row.get("derived_mass"):
+        basis = "단순 도로 · 공종 자동계산 / 노상 0 m" if a else "공종 미산정"
+        p.text("표제목문자", (cx, top-63), basis, 2.1, width=88)
 
 
 def _cross(p, rows, cfg, warning):
@@ -183,13 +194,24 @@ def _cross(p, rows, cfg, warning):
             for layer, pts in paths(r):
                 p.path(layer, [xy(x, z) for x, z in pts])
             if not cfg.ground_only:
-                for x in (r["design"][0][0], r["design"][-1][0]):
-                    p.line("횡단계획선", (cx+x*sx, gy+up), (cx+x*sx, top))
+                for index, step in ((0, 1), (-1, -1)):
+                    x, z = r["design"][index]
+                    x0, z0 = r["design"][index+step]
+                    # 사면 교점에 수직 벽을 덧그리지 않는다. 실제 마지막 선분의 비율을 기입한다.
+                    if (abs(x) > abs(r["surface"][index][0]) and x != x0 and z != z0
+                            and tuple(r["stripped"][index]) == (x, z)):
+                        grade = abs((x-x0)/(z-z0))
+                        angle = degrees(atan2((z-z0)*sy, (x-x0)*sx))
+                        angle = (angle+90) % 180 - 90
+                        px, py = xy((x+x0)/2, (z+z0)/2)
+                        p.text("횡단계획선", (px, py+3), f"1:{grade:.3g}", 2, angle, 10)
+                    else:
+                        p.line("횡단계획선", (cx+x*sx, gy+up), (cx+x*sx, top))
             last = -1e99
             for x, z in ground(r):
                 px, py = xy(x, z)
                 if abs(x) > 1e-8 and px-last >= 3:
-                    p.text("인출문자", (px+1.4, py+8), f"{abs(x):.2f}/{z:.2f}", 2, 90, 14)
+                    p.text("인출문자", (px+8.5, py+4), f"{abs(x):.2f}/{z:.2f}", 2, 17.19, 13)
                     last = px
         if table:
             _table(p, r, cx, top)
@@ -326,6 +348,22 @@ def _plan(p, rows, project, line, cfg, warning):
         p.text("표제목문자", (pts[0][0], top), warning, 1.5, width=40)
 
 
+def _drawing_items(source, project, rows, tracked):
+    """단순 도로도 공종판과 같은 입력 변환과 형상 검사를 통과해야 채택값을 쓴다."""
+    from designcore.project import parse_json
+    from . import road_mass
+    from .road_mass_example import from_road
+    if source.name.lower() == "history.json":
+        source = source.parent/"input/road.json"
+        tracked[source] = sha256(source)
+        project = parse_json(source.read_text(encoding="utf-8-sig"))
+    data = from_road(project, source, tracked, keep_edges=True)
+    calculated = road_mass.compute(data, source.parent, tracked)["sections"]
+    road_mass.verify_sections(rows, calculated)
+    for row, result in zip(rows, calculated):
+        row.update(derived_mass=True, **{k: result[k] for k in ("area_m2", "volume_m3", "auto_m2", "waste_m2")})
+
+
 class Source:
     def __init__(self, path, digest, revision):
         self.path = _file(Path(path).absolute())
@@ -336,11 +374,18 @@ class Source:
             raise ValueError("작도할 설계 판번호가 다릅니다.")
         self.tracked = {**doc.tracked, self.path: digest}
         self.warning = notice(record.get("terrain_review"))
+        self.item_issue = ""
         self.rows = [dict(r, sheet_id=str(i+1), sheet_label=caption(r)) for i, r in enumerate(record["sections"])]
         if any(r["issue"] or not r["design"] or r.get("terrain_span", {}).get("blocked") or
                r["cut_m2"] is None for r in self.rows):
             raise ValueError("미산정 단면이나 측선 사이 지형 결측을 먼저 확인하세요.")
         _verify_inputs(self.tracked)
+        if self.project["schema_version"] == "KPG-road/1":
+            try:
+                _drawing_items(self.path, self.project, self.rows, self.tracked)
+            except ValueError as exc:
+                self.item_issue = f"공종 미산정 · {exc}"
+            _verify_inputs(self.tracked)
 
     def draw(self, kind, cfg):
         if kind not in KINDS or cfg.form not in FORMS:
@@ -356,6 +401,8 @@ class Source:
         rows = self.rows[cfg.first:last+1]
         p = Plot(kind)
         if kind == "횡단면도":
+            if self.item_issue and cfg.form != FORMS[1]:
+                p.issues.append(self.item_issue)
             if cfg.interval:
                 def on_chain(r):
                     n = (r["station_m"]-rows[0]["station_m"])/cfg.interval

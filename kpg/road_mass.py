@@ -311,18 +311,22 @@ def reopen(folder):
     return dict(result, project_sha256=tracked[path])
 
 
+def verify_sections(original, sections):
+    fields = ("station_m", "axis_station_m", "face", "e_m", "n_m", "right_e", "right_n",
+              "ground_z_m", "design_z_m")
+    shapes = ("ground", "stripped", "surface", "design")
+    if len(original) != len(sections) or any(
+            any(a[k] != b[k] for k in fields) or any(not np.array_equal(a[k], b[k]) for k in shapes)
+            for a, b in zip(original, sections)):
+        raise ValueError("원 설계의 측점·지형·계획 조건을 그대로 연결할 수 없습니다.")
+
+
 def run(path, data, output, tracked, *, original=None):
     from .design_road_drawing import draw
     from .road_mass_book import write
     result = compute(data, path.parent, tracked)
     if original is not None:
-        fields = ("station_m", "axis_station_m", "face", "e_m", "n_m", "right_e", "right_n",
-                  "ground_z_m", "design_z_m")
-        shapes = ("ground", "stripped", "surface", "design")
-        if len(original) != len(result["sections"]) or any(
-                any(a[k] != b[k] for k in fields) or any(not np.array_equal(a[k], b[k]) for k in shapes)
-                for a, b in zip(original, result["sections"])):
-            raise ValueError("원 설계의 측점·지형·계획 조건을 그대로 연결할 수 없습니다.")
+        verify_sections(original, result["sections"])
 
     def build(folder):
         result["input"] = snapshot(data, path.parent, folder/"input", tracked)

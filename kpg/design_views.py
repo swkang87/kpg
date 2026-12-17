@@ -377,7 +377,9 @@ class DesignViews(QWidget):
         if i == 1:
             return list(enumerate(self._vpis))
         if self._widths and len(self._surface) >= 2:
-            return [("left", self._surface[0]), ("right", self._surface[-1])]
+            from .design_section import mode
+            return [(side, self._surface[j]) for side, j in (("left", 0), ("right", -1))
+                    if mode(self._row, side) != "manual"]
         return []
 
     def _header(self, p, i, plot):
