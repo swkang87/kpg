@@ -1,6 +1,8 @@
 # KPG 공동 검토
 
-[현재 안건 KPG168-v1.0](CURRENT.md) · [168차 출력 전 장별 점검과 확인 위치 복귀](KPG168-v1.0/README.md) · [공유 이슈 #65](https://github.com/swkang87/kpg/issues/65) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG168-v1.0)
+[현재 안건 KPG169-v1.0](CURRENT.md) · [169차 출력 확인에서 측점 복귀와 배치 이력 보호](KPG169-v1.0/README.md) · [공유 이슈 #66](https://github.com/swkang87/kpg/issues/66) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG169-v1.0)
+
+이전 안건 · [168차 출력 전 장별 점검과 확인 위치 복귀](KPG168-v1.0/README.md) · [공유 이슈 #65](https://github.com/swkang87/kpg/issues/65) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG168-v1.0)
 
 이전 안건 · [167차 발행판 대조에서 위치 이동과 수량 변동 구분](KPG167-v1.0/README.md) · [공유 이슈 #64](https://github.com/swkang87/kpg/issues/64) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG167-v1.0)
 

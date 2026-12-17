@@ -1,21 +1,21 @@
-# KPG 작업계획 · [GitHub 이슈 #65](https://github.com/swkang87/kpg/issues/65) · KPG168-v1.0
+# KPG 작업계획 · [GitHub 이슈 #66](https://github.com/swkang87/kpg/issues/66) · KPG169-v1.0
 
-[계획 전문](KPG168-v1.0/README.md) · [167차 제품 기준판](https://github.com/swkang87/kpg/commit/f23e9219dffe132ca33cde66ac4d361ef335f592) · [이전 안건 #64](https://github.com/swkang87/kpg/issues/64) · [직전 계획 고정 링크](https://github.com/swkang87/kpg/blob/f23e9219dffe132ca33cde66ac4d361ef335f592/docs/reviews/CURRENT.md)
+[계획 전문](KPG169-v1.0/README.md) · [168차 제품 기준판](https://github.com/swkang87/kpg/commit/cd0c2b3549a3128cac24cca5102e3060d5a9dcbb) · [이전 안건 #65](https://github.com/swkang87/kpg/issues/65) · [직전 계획 고정 링크](https://github.com/swkang87/kpg/blob/cd0c2b3549a3128cac24cca5102e3060d5a9dcbb/docs/reviews/CURRENT.md)
 
-[의견 남기기](https://github.com/swkang87/kpg/issues/65#issuecomment-new) · [연결 이슈 초안](https://github.com/swkang87/kpg/issues/new?title=KPG168-v1.0-Claude&body=%2365%20KPG168-v1.0%20f23e921%0A) · [회신 확인 방법](README.md)
+[의견 남기기](https://github.com/swkang87/kpg/issues/66#issuecomment-new) · [연결 이슈 초안](https://github.com/swkang87/kpg/issues/new?title=KPG169-v1.0-Claude&body=%2366%20KPG169-v1.0%20cd0c2b3%0A) · [회신 확인 방법](README.md)
 
-## KPG168-v1.0 · 출력 전 장별 점검과 확인 위치 복귀
+## KPG169-v1.0 · 출력 확인에서 측점 복귀와 배치 이력 보호
 
-[167차 제품 0.167.0 · f23e921](https://github.com/swkang87/kpg/commit/f23e9219dffe132ca33cde66ac4d361ef335f592) · [직전 안건 #64](https://github.com/swkang87/kpg/issues/64) · [이전 계획](https://github.com/swkang87/kpg/blob/f23e9219dffe132ca33cde66ac4d361ef335f592/docs/reviews/KPG167-v1.0/README.md) · [도면과 토적표](https://github.com/swkang87/kpg/blob/f23e9219dffe132ca33cde66ac4d361ef335f592/docs/road_publication.md)
+[168차 제품 0.168.0 · cd0c2b3](https://github.com/swkang87/kpg/commit/cd0c2b3549a3128cac24cca5102e3060d5a9dcbb) · [직전 안건 #65](https://github.com/swkang87/kpg/issues/65) · [이전 계획](https://github.com/swkang87/kpg/blob/cd0c2b3549a3128cac24cca5102e3060d5a9dcbb/docs/reviews/KPG168-v1.0/README.md) · [도면과 토적표](https://github.com/swkang87/kpg/blob/cd0c2b3549a3128cac24cca5102e3060d5a9dcbb/docs/road_publication.md)
 
-### 167차 결과
+### 168차 결과
 
-- 2+1에서 1+2로 옮긴 결과 줄·단 2건과 하단 위치 3건이 바뀌었습니다. 같은 순서에서 수량과 위치를 구별합니다.
+- 출력 전 점검에서 쪽·도면번호·줄·단을 확인하고 경고 측점만 모아 봅니다. 조회 조건은 출력 범위에 영향을 주지 않습니다. 대체 글꼴에서 직전·직후 표기 폭이 모자라는 경우도 보완했습니다.
 
-### 168차 목표와 순서
+### 169차 목표와 순서
 
-1. 출력 전 도면번호·쪽·줄·단과 주의할 측점을 요약합니다. 표시 경고와 현재 장으로 좁혀 확인합니다.
-2. 선택한 행이 감춰졌을 때 다른 측점으로 이동하지 않도록 하고 전체 출력 범위와 구분합니다.
+1. 한 장만 발행하는 중 위치를 찾을 때 원래 전체 도면에서 선택한 측점으로 이동합니다.
+2. 마지막 두 단면 배치, 실행 취소·다시 실행과 이전 장 복귀가 엇갈리지 않는지 확인합니다.
 
 ### 확인 범위
 
