@@ -14,6 +14,7 @@ from ezdxf.path import make_path
 from .road_plot import KINDS, FORMS, Source, caption, defaults
 from .road_link import outside
 from .road_publication_dialog import CheckTable, OutputForm, OutputName
+from .road_check_dialog import Review
 from .road_workspace import MENU_STYLE
 
 LIGHT = """
@@ -205,7 +206,6 @@ class Drawing(QDialog):
         super().__init__(parent)
         self.source, self.output, self.kind = source, output, kind
         self.cfg, self.index, self.folder = cfg, index, None
-        self.setWindowTitle(kind+"   |   "+source.project["name"]+"   /   "+source.revision)
         self.setStyleSheet(LIGHT)
         self.resize(1180, 790)
         layout = QVBoxLayout(self)
@@ -218,13 +218,15 @@ class Drawing(QDialog):
         export.addAction("DXF 출력(&D)...", self.save).setShortcut("Alt+D")
         export.addAction("도면 일괄 출력...", lambda: self.save(True))
         file.addAction("토적표 확인", self.table)
+        file.addAction("발행 자료 확인...", self.review)
         file.addAction("닫기", self.reject)
         view = bar.addMenu("보기(&V)")
         self.canvas = Canvas()
         view.addAction("전체 보기", self.canvas.fit)
         view.addAction("선택 측점 확대", self.locate)
         placement = bar.addMenu("도면배치(&B)")
-        placement.addAction("세로줄 수 변경(&V)..." if kind == "횡단면도" else "기본자료...", self.change).setShortcut("F7")
+        self.basic = placement.addAction("기본자료...", self.change)
+        self.basic.setShortcut("F7")
         toolbar = QHBoxLayout()
         self.stations = QComboBox()
         self.stations.setAccessibleName("도면 측점")
@@ -235,7 +237,7 @@ class Drawing(QDialog):
         self.explore.setEnabled(False)
         self.explore.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.folder))))
         for name, fn in (("측점 확대", self.locate), ("전체 보기", self.canvas.fit), ("기본자료  F7", self.change),
-                         ("토적표 확인", self.table),
+                         ("토적표 확인", self.table), ("발행 확인", self.review),
                          ("DXF 출력  Alt+D", self.save), ("도면 일괄 출력", lambda: self.save(True))):
             b = QPushButton(name)
             b.clicked.connect(fn)
@@ -256,6 +258,8 @@ class Drawing(QDialog):
 
     def refresh(self, cfg):
         plot = self.source.draw(self.kind, cfg)
+        self.basic.setText("세로줄 수 변경(&V)..." if self.kind == "횡단면도" else "기본자료...")
+        self.setWindowTitle(self.kind+"   |   "+self.source.project["name"]+"   /   "+self.source.revision)
         self.cfg = cfg
         self.plot = plot
         self.canvas.show_plot(plot)
@@ -303,6 +307,19 @@ class Drawing(QDialog):
         dialog = CheckTable(self)
         try:
             if dialog.exec():
+                self.locate()
+        finally:
+            dialog.deleteLater()
+
+    def review(self):
+        dialog = Review(self)
+        try:
+            if dialog.exec():
+                self.kind = dialog.kind
+                self.index = dialog.combo.currentData()
+                self.refresh(dialog.cfg)
+                self.folder = dialog.result.folder
+                self.explore.setEnabled(True)
                 self.locate()
         finally:
             dialog.deleteLater()
