@@ -112,19 +112,37 @@ class Plot:
         if len(points) >= 2:
             self.space.add_lwpolyline(points, dxfattribs={"layer": layer})
 
-    def text(self, layer, pos, value, height=2.4, rotation=0, width=None):
+    def text(self, layer, pos, value, height=2.4, rotation=0, width=None, *,
+             align=TextEntityAlignment.MIDDLE_CENTER, factor=1.):
         text = str(value)
         if not text:
             return
         size = sum(1 if ord(c) > 127 else .61 for c in text)*height
-        attrs = dict(layer=layer, style="KPG", width=min(1., width/size) if width else 1.)
+        attrs = dict(layer=layer, style="KPG", width=min(factor, width/size) if width else factor)
         obj = self.space.add_text(text, height=height, rotation=rotation, dxfattribs=attrs)
-        obj.set_placement(pos, align=TextEntityAlignment.MIDDLE_CENTER)
+        obj.set_placement(pos, align=align)
 
     def frame(self, page, cfg, warning):
         x = page*840.
         self.path("도각선", [(x, 0), (x+800, 0), (x+800, 560), (x, 560), (x, 0)])
         y = 550 if self.kind == "횡단면도" else 515
+        if self.kind == "횡단면도" and self.layout >= 4:
+            def title(dx, dy, value, height, width):
+                self.text("표제목문자", (x+dx, dy), value, height, width=width, align=TextEntityAlignment.LEFT)
+            title(350, 545, self.kind, 10, 95)
+            if self.numbers:
+                if cfg.rp_start and cfg.number_mode == NUMBER_MODES[1]:
+                    title(450, 545, f"({self.numbers[page]})", 10, 70)
+                else:
+                    title(525, 548, f"도면번호 {self.numbers[page]}", 4, 100)
+            if cfg.horizontal == cfg.vertical:
+                title(700, 550, f"SCALE : {cfg.horizontal}", 4, 98)
+            else:
+                title(700, 550, "SCALE", 4, 28)
+                title(730, 555, f"H:{cfg.horizontal}", 4, 68)
+                title(730, 545, f"V:{cfg.vertical}", 4, 68)
+            self.text("표제목문자", (x+90, y), warning or "검토용", 3, width=165)
+            return
         self.text("표제목문자", (x+400, y), self.kind, 10)
         if self.numbers:
             if cfg.rp_start and cfg.number_mode == NUMBER_MODES[1]:
@@ -148,7 +166,10 @@ def _table(p, row, cx, top):
     for x in (-30, -18, 6, 18, 42):
         rule(x, 1, x, 10)
     p.text("표제목문자", (cx-18, top-3), "STA.", 2.5)
-    p.text("표내용문자", (cx+18, top-3), caption(row), 2.6)
+    if p.layout >= 4:
+        p.text("표내용문자", (cx+18.2, top-4.5), caption(row), 1.9, width=29, align=TextEntityAlignment.RIGHT)
+    else:
+        p.text("표내용문자", (cx+18, top-3), caption(row), 2.6)
     a = row.get("area_m2", {})
     def value(v, digits=None):
         if v is None:
@@ -189,7 +210,10 @@ def _table(p, row, cx, top):
             x, y = cx-42+36*j, top-9-6*i
             grouped = j == 0 and i >= 5
             p.text("표제목문자", (x+5 if grouped else x, y), label, 2.4, width=13 if grouped else 22)
-            p.text("표내용문자", (x+17.8 if j == 0 else x+18, y), val, 2., width=11)
+            if p.layout >= 4:
+                p.text("표내용문자", (x+23.8, y-1.5), val, 1.9, width=11, align=TextEntityAlignment.RIGHT)
+            else:
+                p.text("표내용문자", (x+17.8 if j == 0 else x+18, y), val, 2., width=11)
     if not a or row.get("derived_mass"):
         basis = "단순 도로 · 공종 자동계산 / 노상 0 m" if a else "공종 미산정"
         p.text("표제목문자", (cx, top-63), basis, 2.1, width=88)
@@ -289,7 +313,11 @@ def _cross(p, rows, cfg, warning):
             for x, z in ground(r):
                 px, py = xy(x, z)
                 if abs(x) > 1e-8 and px-last >= 3:
-                    p.text("인출문자", (px+8.5, py+4), f"{abs(x):.2f}/{z:.2f}", 2, 17.19, 13)
+                    if p.layout >= 4:
+                        p.text("인출문자", (px, py+1), f"{abs(x):.2f}/{z:.2f}", 2, degrees(.3),
+                               align=TextEntityAlignment.LEFT, factor=2/3)
+                    else:
+                        p.text("인출문자", (px+8.5, py+4), f"{abs(x):.2f}/{z:.2f}", 2, 17.19, 13)
                     last = px
         if table:
             _table(p, r, cx, top)
@@ -469,7 +497,7 @@ class Source:
                 self.item_issue = f"공종 미산정 · {exc}"
             _verify_inputs(self.tracked)
 
-    def draw(self, kind, cfg, *, layout=3):
+    def draw(self, kind, cfg, *, layout=4):
         if kind not in KINDS or cfg.form not in FORMS:
             raise ValueError("도면 종류와 출력 양식을 확인하세요.")
         if (not all(type(n) is int and 1 <= n <= 10000 for n in (cfg.horizontal, cfg.vertical))

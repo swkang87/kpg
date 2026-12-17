@@ -3,7 +3,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QRectF, QUrl
-from PySide6.QtGui import QColor, QDesktopServices, QFont, QPainter, QPainterPath, QPen, QTransform
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QFontMetricsF, QPainter, QPainterPath, QPen, QTransform
 from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
                                QDoubleSpinBox, QFormLayout, QGraphicsScene, QGraphicsView,
                                QHBoxLayout, QLabel, QMenuBar, QMessageBox, QPushButton, QRadioButton,
@@ -176,9 +176,17 @@ class Canvas(QGraphicsView):
                 item.setBrush(QColor("#caffae") if d.layer == "표내용문자" else color)
                 rect = item.boundingRect()
                 scale = d.height*1.35/rect.height()
-                item.setPos(d.insert.x, -d.insert.y)
+                _, anchor, _ = entity.get_placement()
+                item.setPos(anchor.x, -anchor.y)
+                if d.valign == 0:
+                    metrics = QFontMetricsF(item.font())
+                    x = metrics.horizontalAdvance(d.text) if d.halign == 2 else 0
+                    y = metrics.ascent()
+                    scale = d.height / metrics.capHeight()
+                else:
+                    x, y = rect.center().x(), rect.center().y()
                 item.setTransform(QTransform().rotate(-d.rotation).scale(scale*d.width, scale)
-                                  .translate(-rect.center().x(), -rect.center().y()))
+                                  .translate(-x, -y))
                 continue
             vertices = iter(make_path(entity).flattening(.025))
             start = next(vertices)

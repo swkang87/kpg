@@ -16,6 +16,12 @@ def check_section(pos, entities, bounds, table):
         cx, cy = d.insert.x, d.insert.y
         angle = radians(d.rotation)
         w = sum(1 if ord(c) > 127 else .61 for c in d.text)*d.height*d.width
+        if d.valign == 0 and d.halign in (0, 2):
+            # 왼쪽/오른쪽 기준선 정렬은 기준점에서 회전한 문자 상자의 중심으로 옮긴다.
+            origin = d.align_point if d.halign == 2 else d.insert
+            half = -w/2 if d.halign == 2 else w/2
+            cx = origin.x + half*cos(angle) - d.height/2*sin(angle)
+            cy = origin.y + half*sin(angle) + d.height/2*cos(angle)
         dx = (w*abs(cos(angle))+d.height*abs(sin(angle)))/2
         dy = (w*abs(sin(angle))+d.height*abs(cos(angle)))/2
         if cx-dx < x or cx+dx > x+width or cy-dy < y or cy+dy > y+height:
