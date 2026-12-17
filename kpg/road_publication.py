@@ -13,7 +13,8 @@ BASE_FIELDS = ("측점", "누가거리(m)", "지반고(m)", "계획고(m)", "절
           "앞 구간 절토(㎥)", "앞 구간 성토(㎥)", "토사 계산(㎡)", "토사 채택(㎡)",
           "앞 구간 토사(㎥)", "보조선(개)", "도면 포함")
 SHEET_FIELDS = ("쪽", "도면번호", "좌측 표시 간격(mm)")
-FIELDS = BASE_FIELDS + SHEET_FIELDS
+CELL_FIELDS = ("세로줄", "단")
+FIELDS = BASE_FIELDS + SHEET_FIELDS + CELL_FIELDS
 
 
 def project_key(source):
@@ -110,7 +111,8 @@ def inspect_plot(source, plot, cfg):
                    r.get("auto_m2", {}).get("soil"), r.get("area_m2", {}).get("soil"),
                    r.get("volume_m3", {}).get("soil") if r["length_m"] else None,
                    len(r.get("cad_lines", ())), "포함" if key in used else "제외",
-                   pos.get("page"), pos.get("drawing_number"), pos.get("left_gap_mm"))
+                   pos.get("page"), pos.get("drawing_number"), pos.get("left_gap_mm"),
+                   pos.get("column"), pos.get("level"))
         records.append(dict(zip(FIELDS, numbers, strict=True)))
     return records
 

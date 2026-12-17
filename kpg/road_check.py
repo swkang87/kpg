@@ -161,22 +161,23 @@ def _check_table(folder, table, drawings, source, expected):
         reader = csv.DictReader(stream)
         rows = list(reader)
         columns = tuple(reader.fieldnames or ())
-        if columns not in (BASE_FIELDS, FIELDS):
+        if columns not in (BASE_FIELDS, BASE_FIELDS + SHEET_FIELDS, FIELDS):
             raise ValueError("측점표 열 구성이 다릅니다.")
     included = [r["측점"] for r in rows if r["도면 포함"] == "포함"]
     if (not rows or table["rows"] != len(rows) or len(included) != table["included"]
             or len({r["측점"] for r in rows}) != len(rows)
             or any(None in r or None in r.values() or r["도면 포함"] not in ("포함", "제외") for r in rows)):
         raise ValueError("누락·중복 측점 또는 도면 포함 범위를 확인하세요.")
-    if columns == FIELDS:
+    if columns != BASE_FIELDS:
         positions = drawings[table["basis"]]["positions"] if table["basis"] == "횡단면도" else []
         by_label = {p["label"]: p for p in positions}
+        keys = ("page", "drawing_number", "left_gap_mm", "column", "level")
+        fields = columns[len(BASE_FIELDS):]
         for row in rows:
             pos = by_label.get(row["측점"], {})
-            if (tuple(row[k] for k in SHEET_FIELDS) != tuple(str(pos.get(k, "")) for k in
-                    ("page", "drawing_number", "left_gap_mm"))
+            if (any(row[field] != str(pos.get(key, "")) for field, key in zip(fields, keys))
                     or positions and bool(pos) != (row["도면 포함"] == "포함")):
-                raise ValueError("도면의 쪽·번호·표시 간격이 측점표와 다릅니다.")
+                raise ValueError("도면의 쪽·번호·표시 간격 또는 줄·단이 측점표와 다릅니다.")
     if expected is not None:
         if (rows != [{k: "" if row[k] is None else str(row[k]) for k in columns} for row in expected]
                 or table["totals"] != totals(source.rows) or table["review"] != source.review):

@@ -5,7 +5,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QCheckBox, QDial
                                QRadioButton, QTableWidget, QTableWidgetItem, QVBoxLayout)
 
 from .road_plot import FORMS
-from .road_publication import FIELDS, inspect_plot, stem, totals
+from .road_publication import CELL_FIELDS, FIELDS, SHEET_FIELDS, inspect_plot, stem, totals
 
 
 def line(text):
@@ -169,10 +169,13 @@ class CheckTable(QDialog):
             grid.setColumnWidth(i, max(grid.columnWidth(i)+14, max(164, station_width) if i == 0 else 91))
         grid.horizontalHeader().setMinimumHeight(54)
         if view.kind == "횡단면도":
-            for dest, key in enumerate(("쪽", "도면번호"), 1):
+            for dest, key in enumerate(("쪽", "도면번호", *CELL_FIELDS), 1):
                 grid.horizontalHeader().moveSection(grid.horizontalHeader().visualIndex(FIELDS.index(key)), dest)
+            for key in CELL_FIELDS:
+                grid.setColumnWidth(FIELDS.index(key), 70)
+            grid.horizontalHeaderItem(FIELDS.index("단")).setToolTip("같은 세로줄 맨 아래부터 1단입니다.")
         else:
-            for key in ("쪽", "도면번호", "좌측 표시 간격(mm)"):
+            for key in SHEET_FIELDS + CELL_FIELDS:
                 grid.hideColumn(FIELDS.index(key))
         grid.selectRow(view.stations.currentData())
         layout.addWidget(grid, 1)
