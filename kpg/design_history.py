@@ -16,6 +16,8 @@ from .report import sha256
 
 
 _FORMAT = "KPG-design-history/1"
+NRP_NOTICE = ("RP5 원본(.nrp)은 열기와 저장을 지원하지 않습니다. "
+              "RP5에서 원본 사본을 열거나 KPG 저장판 폴더를 선택하세요.")
 _JSON_LIMIT = 64 * 1024**2
 _REFERENCES = {"alignment", "terrain", "reference", "pavement_boundary"}
 # 발행할 때 Document._write_sources가 새 판번호와 검토 기록 등으로 대체한 편집기 값.
@@ -282,6 +284,8 @@ def open_folder(folder):
     root = Path(folder).absolute()
     path = root/"history.json"
     if not path.is_file():
+        if root.is_dir() and any(f.suffix.lower() == ".nrp" and f.is_file() for f in root.iterdir()):
+            raise ValueError(NRP_NOTICE)
         raise ValueError("새 판 저장으로 만든 design-edit 폴더를 선택하세요.")
     expected = set(_history(path)["files"]) | {"history.json"}
     found = {f.relative_to(root).as_posix() for f in root.rglob("*") if f.is_symlink() or not f.is_dir()}

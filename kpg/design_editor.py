@@ -537,6 +537,10 @@ class DesignEditor(QDialog):
         self.job.start()
 
     def load(self, path, *, background=None):
+        if Path(path).suffix.lower() == ".nrp":
+            from .design_history import NRP_NOTICE
+            self._message(NRP_NOTICE, alert=True)
+            return
         if self.job or not self._discard():
             return
         self.timer.stop()
