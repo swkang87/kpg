@@ -1,30 +1,32 @@
-# KPG 작업계획 · [GitHub 이슈 #42](https://github.com/swkang87/kpg/issues/42) · KPG145-v1.0
+# KPG 작업계획 · [GitHub 이슈 #43](https://github.com/swkang87/kpg/issues/43) · KPG146-v1.0
 
-[계획 전문](KPG145-v1.0/README.md) · [144차 제품 기준판](https://github.com/swkang87/kpg/commit/4ed9a4d0ba43bf9d4b101b277ab4b39eeb9a234a) · [이전 안건 #41](https://github.com/swkang87/kpg/issues/41) · [직전 계획 고정 링크](https://github.com/swkang87/kpg/blob/4ed9a4d0ba43bf9d4b101b277ab4b39eeb9a234a/docs/reviews/CURRENT.md)
+[계획 전문](KPG146-v1.0/README.md) · [145차 제품 기준판](https://github.com/swkang87/kpg/commit/8bc26c0c0ca47a9576e450e693bdd9c83bd7d0ce) · [이전 안건 #42](https://github.com/swkang87/kpg/issues/42) · [직전 계획 고정 링크](https://github.com/swkang87/kpg/blob/8bc26c0c0ca47a9576e450e693bdd9c83bd7d0ce/docs/reviews/CURRENT.md)
 
-[의견 남기기](https://github.com/swkang87/kpg/issues/42#issuecomment-new) · [연결 이슈 초안](https://github.com/swkang87/kpg/issues/new?title=KPG145-v1.0-Claude&body=%2342%20KPG145-v1.0%204ed9a4d%0A) · [회신 확인 방법](README.md)
+[의견 남기기](https://github.com/swkang87/kpg/issues/43#issuecomment-new) · [연결 이슈 초안](https://github.com/swkang87/kpg/issues/new?title=KPG146-v1.0-Claude&body=%2343%20KPG146-v1.0%208bc26c0%0A) · [회신 확인 방법](README.md)
 
-## KPG145-v1.0 · 설계와 독립 CAD 간 평면·종단·횡단 연결
+## KPG146-v1.0 · 설계도면·토적표 발행과 AutoCAD 호환 검증
 
-[144차 제품 0.144.0 · 4ed9a4d](https://github.com/swkang87/kpg/commit/4ed9a4d0ba43bf9d4b101b277ab4b39eeb9a234a) · [직전 안건 #41](https://github.com/swkang87/kpg/issues/41) · [이전 계획](https://github.com/swkang87/kpg/blob/4ed9a4d0ba43bf9d4b101b277ab4b39eeb9a234a/docs/reviews/KPG144-v1.0/README.md) · [독립 CAD 설명](https://github.com/swkang87/kpg/blob/4ed9a4d0ba43bf9d4b101b277ab4b39eeb9a234a/docs/cad.md)
+[145차 제품 0.145.0 · 8bc26c0](https://github.com/swkang87/kpg/commit/8bc26c0c0ca47a9576e450e693bdd9c83bd7d0ce) · [직전 안건 #42](https://github.com/swkang87/kpg/issues/42) · [이전 계획](https://github.com/swkang87/kpg/blob/8bc26c0c0ca47a9576e450e693bdd9c83bd7d0ce/docs/reviews/KPG145-v1.0/README.md) · [독립 CAD 설명](https://github.com/swkang87/kpg/blob/8bc26c0c0ca47a9576e450e693bdd9c83bd7d0ce/docs/cad.md)
 
-### 144차 결과
+### 145차 결과
 
-- 벡터수정의 선택, Enter, 기준점, 복사점 순서를 양쪽에서 직접 확인했습니다. 창걸침으로 세 도형을 골라 RP5의 실제 변위를 KPG에 입력했습니다. 양쪽 저장판의 여섯 도형은 좌표, 반지름, 각도, 도면층과 종류를 소수점 7자리로 대조했을 때 일치했습니다.
-- AutoCAD 2023 명령행에서 두 판을 각각 편집·저장·재개해 여섯 도형과 추가선 한 개씩을 확인했습니다. 단위 미지정에서 m로 바뀌는 현상은 양쪽 모두 같습니다.
-- KPG에 이동·복사, 숫자 회전·축척, 끝점·중간점·중심점·사분점, F8 직각 이동, 도면층 추가와 색 지정이 연결됐습니다. 관련 검사 27건 통과입니다. RP5의 모든 수정 명령과 스냅을 대조한 범위는 아닙니다.
-- RP5 CAD의 RP 메뉴에서 평면 및 종횡단 텍스트파일 지원을 열었습니다. 프로젝트·도로, 변환 방향, 파일 종류를 구분하고 종단 계획의 활성 상태가 방향에 따라 달랐습니다. 파일 변환은 실행하지 않았습니다.
+- 도로 편집기에서 새 도면을 열어 직선 평면, 종단 계획, 현재 횡단을 서로 다른 모델 좌표로 불러옵니다. 선택선 하나를 검토해 기존 설계 이력으로 반영하고 별도 저장합니다. 곡선·종곡선, 미확정 단위, 불완전한 수량, 측점 구성 변경은 보류합니다. 외부 도면의 좌표계와 출력지 여부는 담당자가 확인해야 합니다.
+- 합성 도로에서 10 m 계획고 99.10 → 99.20 m를 직접 작도했습니다. 검토 취소와 재적용 후 절토량은 114 → 108 ㎥였습니다. 새 판을 다시 열어 같은 측점과 수량을 확인했습니다. 10 m 중심의 100.00~99.20 m 보조선은 해당 단면에만 보존되고 108 ㎥를 유지했습니다. 토적표의 검토 8건은 변경 전후 같습니다.
+- AutoCAD 2023 명령행에서 평면·종단·횡단과 도로 도면 4건을 각각 편집하고 DWG로 저장한 뒤 재개했습니다. 원래 52개 객체의 비교 항목, m 단위와 추가선 4개를 확인했습니다. 평면선형의 설계 반영은 자동 검사로 확인했고 실제 창에서는 평면 추출·출력까지 확인했습니다. RP5는 설계 전환 항목을 직접 관찰했습니다. RP 전용 텍스트·원본 왕복과 직원 과업은 미확인입니다.
+- 전체 검사 3,591건 통과, 11건 건너뜀, 12건 선택 제외입니다. 마지막 방향 보호와 Windows 목록 표시 보강 후 관련 32건이 통과했습니다. 수량 계산식은 유지했습니다.
 
-### 145차 목표와 순서
+### 146차 목표와 순서
+
+직원이 같은 저장판에서 발행할 도면과 토적표를 묶어 확인하고 다시 수정할 수 있도록 출력 작업을 우선합니다.
 
 | 순서 | 작업 | 확인 기준 |
 |---|---|---|
-| 145-1 | 도로 주창과 독립 CAD 연결 | 현재 도로와 측점을 표시합니다. 직선부 평면, 종단 계획 절점, 현재 횡단을 구별하고 설계에서 CAD로 옮깁니다. |
-| 145-2 | 선택한 도형의 설계 반영 | m 단위의 모델 공간에서 평면 E/N, 종단 누가거리·계획고와 횡단 중심거리·표고를 구분합니다. 다른 종류나 미확정 좌표의 오적용을 차단합니다. |
-| 145-3 | 미리보기와 취소 | 수량과 대상 위치를 먼저 제시합니다. 확인 후 기존 편집 이력과 새 판 저장 경로만 사용합니다. 취소, 원도 보존, 측점 복귀를 검사합니다. |
-| 145-4 | 실기 검증 | 합성 설계와 DXF를 사용합니다. AutoCAD 2023에서 형상과 단위, 편집 후 재개를 구분해 검증합니다. |
+| 146-1 | RP5 도면 출력 순서 대조 | 합성 사본에서 도면 종류, 측점 범위, 배율, 용지, 표제·도면층, 파일명과 취소 후 복귀를 대조합니다. |
+| 146-2 | 같은 판의 도면과 토적표 | 평면·종단·횡단의 실제 좌표와 출력 좌표를 구분합니다. 측점, 절성토, 보조선, 누락·중복과 미검토를 출력 전에 검토합니다. |
+| 146-3 | DXF 단위와 재개 | 미지정 단위, m, mm를 나눠 AutoCAD 2023 편집 전후의 길이·문자·레이어·선종류·축척을 비교합니다. 단위가 추정되면 경고하고 무단 환산을 금지합니다. |
+| 146-4 | 수정 후 재발행 | 한 측점만 바꾼 새 판의 도면·토적표를 재발행해 기존 판 보존과 동일 위치 복귀를 확인합니다. ZWCAD 검증은 실행 환경이 준비된 후 별도 진행합니다. |
 
-146차는 출력과 외부 CAD 호환을 우선합니다. RP5 텍스트 형식과 원본 파일 호환은 독립 검증이 필요합니다.
+교차점·수직점 스냅, 간격띄우기, 연장과 절단, 곡선부 설계 연결은 후속 CAD 후보입니다. DWG 직접 편집과 NRP 호환은 이번 출력 검증과 구분합니다.
 
 ### 확인 범위
 

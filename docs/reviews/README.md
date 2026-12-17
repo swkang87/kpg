@@ -1,6 +1,8 @@
 # KPG 공동 검토
 
-[현재 안건 KPG145-v1.0](CURRENT.md) · [145차 설계와 독립 CAD 간 평면·종단·횡단 연결](KPG145-v1.0/README.md) · [공유 이슈 #42](https://github.com/swkang87/kpg/issues/42) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG145-v1.0)
+[현재 안건 KPG146-v1.0](CURRENT.md) · [146차 설계도면·토적표 발행과 AutoCAD 호환 검증](KPG146-v1.0/README.md) · [공유 이슈 #43](https://github.com/swkang87/kpg/issues/43) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG146-v1.0)
+
+이전 안건 · [145차 설계와 독립 CAD 간 평면·종단·횡단 연결](KPG145-v1.0/README.md) · [공유 이슈 #42](https://github.com/swkang87/kpg/issues/42) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG145-v1.0)
 
 이전 안건 · [144차 도형 수정·특징점·도면층과 단축 입력](KPG144-v1.0/README.md) · [공유 이슈 #41](https://github.com/swkang87/kpg/issues/41) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG144-v1.0)
 
