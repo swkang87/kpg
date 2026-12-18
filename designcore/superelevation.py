@@ -82,9 +82,10 @@ def automatic(line, stations, *, width, speed=20, ratio=85., peak=6., normal=-2.
                 raise ValueError("뒤 IP에 완화곡선이 있으면 0% 위치를 지정하세요.")
             if hasattr(first, "ts_m"):
                 # 앞 완화곡선 출구와 뒤 원호 진입이 겹친 짧은 반향곡선.
-                # 뒤 BC 기준으로 완화 길이와 원호 진입부의 1/3을 양쪽에 배분한다.
+                # 전 경사 두 지점의 중점에서 0%까지의 거리는 양쪽 접속 길이 차의 절반이다.
                 spiral = first.st_m-first.ec_m
-                pivot = second.bc_m + (b*tail/3-spiral)/2
+                midpoint = second.bc_m + (b*tail/3-spiral)/2
+                pivot = midpoint + (a-b)*middle/2
             else:
                 # 두 원호의 전 경사 끝에서 각자 0%까지 진행한 두 위치의 중점.
                 pivot = (first.ec_m+second.bc_m+(a*step-b*tail)*2/3)/2

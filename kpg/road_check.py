@@ -323,7 +323,7 @@ def check(folder, source):
             raise ValueError(f"{kind}의 단위·객체·도면층·출력 설정을 확인하세요.")
         if same:
             layout = info.get("layout", 1)
-            if layout not in range(1, 16) or (layout in (13, 14) and kind != "계획평면도"):
+            if layout not in range(1, 17) or (layout in (13, 14, 16) and kind != "계획평면도"):
                 raise ValueError("지원하지 않는 도면 서식입니다.")
             plot = source.draw(kind, cfg, layout=layout)
             rows = inspect_plot(source, plot, cfg)

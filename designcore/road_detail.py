@@ -4,9 +4,11 @@ from dataclasses import dataclass, replace
 from math import hypot
 
 from .geometry import number
-from .ground_features import clip
+from .ground_features import _level, clip
 from .model import Point
 from .road_edges import Edges, Side
+
+GUTTER_BACK = 1.79
 
 
 @dataclass(frozen=True)
@@ -15,6 +17,7 @@ class Detail:
     shoulder: float
     rounding: float
     rates: tuple
+    auto_gutter: bool = False
 
     def at(self, station):
         i = bisect_left(self.rates, station, key=lambda row: row[0])
@@ -29,7 +32,8 @@ class Detail:
 
 def read_detail(raw):
     keys = ("median_half_m", "shoulder_m", "rounding_m", "rates")
-    if not isinstance(raw, dict) or raw.keys() != set(keys):
+    if (not isinstance(raw, dict) or raw.keys() - {"auto_gutter"} != set(keys)
+            or type(raw.get("auto_gutter", False)) is not bool):
         raise ValueError("중앙분리대 반폭, 노견 폭, 라운딩 길이와 편경사 표를 확인하세요.")
     m, w, r = (float(number(raw[k], "횡단 길이")) for k in keys[:3])
     if not (0 < m and 0 < w and 0 <= r):
@@ -47,7 +51,7 @@ def read_detail(raw):
         if any(abs(v) >= 100 for v in values[1:]):
             raise ValueError("차로와 노견 편경사는 절댓값 100% 미만으로 입력하세요.")
         table.append(values)
-    return Detail(m, w, r, tuple(table))
+    return Detail(m, w, r, tuple(table), raw.get("auto_gutter", False))
 
 
 def _gutter(width, height, sign, depth, grade):
@@ -61,11 +65,11 @@ def _gutter(width, height, sign, depth, grade):
     shape = [(0, 0), (.50, -.05), (.59, .25), (.79, .25), (.79, -.25),
              (.50, -.25), (0, -.25), (0, 0)]
     lines = list(zip(shape, shape[1:]))
-    lines.extend([((.79, .25), (1.79, .29)), ((.79, -.25), (1.09, -.25)),
+    lines.extend([((.79, .25), (GUTTER_BACK, .29)), ((.79, -.25), (1.09, -.25)),
                   ((1.09, -.25), (join, .25+.04*(join-.79)))])
     structure = [[[sign*(width+x), height+z] for x, z in pair] for pair in lines]
     bottom = [(foot, grade*foot), (1.09, depth-.25),
-              (join, depth+.25+.04*(join-.79)), (1.79, depth+.29)]
+              (join, depth+.25+.04*(join-.79)), (GUTTER_BACK, depth+.29)]
     return structure, tuple(bottom)
 
 
@@ -101,6 +105,60 @@ def section(detail, station, template, edges, fh, edits):
     return join(top, fh), join(bottom, fh-depth), Edges(*sides), info
 
 
+def select_gutters(edges, ground, surface, base, info):
+    """길어깨 끝에서 설치 여부를 정한다. 설치 후의 사면 절성토 판정과는 별개다."""
+    info["auto_gutter"] = True
+    sides = []
+    for i, side in ((0, edges.left), (-1, edges.right)):
+        tip = surface[i]
+        x = tip.offset_m
+        if tip.elevation_m > _level(ground, x):
+            depth = tip.elevation_m - base[i].elevation_m
+            if depth <= 0:
+                raise ValueError("성토부 포장 두께를 확인하세요.")
+            # 표면에서 시작하는 성토사면의 첫 교점을 구한 뒤 저면에 연결한다.
+            side = Side(((0., depth),), side.slope)
+            info["slope_starts"][i] = x
+            info["gutters"] = [pair for pair in info["gutters"] if pair[0][0]*x < 0]
+        else:
+            # 배면 굴착선은 지반을 뚫고 올라가는 부분만 작도에서 제외한다.
+            # 좌우 구조물의 마지막 선은 굴착 기점에서 배면으로 올라간다.
+            segment = next(p for p in reversed(info["gutters"]) if p[0][0]*x > 0)
+            segment[1] = _back_hit(segment, ground)
+        sides.append(side)
+    return Edges(*sides)
+
+
+def _back_hit(segment, ground):
+    (x0, z0), (x1, z1) = segment
+    span = clip(ground, min(x0, x1), max(x0, x1))
+    if x1 < x0:
+        span = reversed(span)
+    prev = None
+    for point in span:
+        t = (point.offset_m-x0)/(x1-x0)
+        diff = point.elevation_m-(z0+t*(z1-z0))
+        if prev and prev[1] > 0 >= diff:
+            f = prev[0]+(t-prev[0])*prev[1]/(prev[1]-diff)
+            return [x0+f*(x1-x0), z0+f*(z1-z0)]
+        prev = t, diff
+    return segment[1]
+
+
+def _fill_bottom(base, tip, hit, sign, hv, grade):
+    """노견 저면 연장선이 성토사면보다 먼저 지반 아래로 내려가면 끝에서 수직으로 닫는다."""
+    distance = sign*(hit.offset_m-tip.offset_m)
+    x = hit.offset_m
+    if grade + 1/hv > 0:
+        meet = (tip.elevation_m-base.elevation_m)/(grade+1/hv)
+        if meet < distance-1e-9:
+            distance, x = meet, tip.offset_m+sign*meet
+    bottom = Point(x, base.elevation_m + grade*distance)
+    if x == hit.offset_m and abs(bottom.elevation_m-hit.elevation_m) < 1e-9:
+        return [hit]
+    return [hit, bottom]
+
+
 def finish(detail, edges, ground, design, info):
     """기존 사면 탐색으로 구한 첫 교점을 기준으로 지반과 접하는 포물선을 만든다."""
     result = list(design)
@@ -115,7 +173,17 @@ def finish(detail, edges, ground, design, info):
             raise ValueError("측구 배면과 사면의 지반 교점을 확인하세요.")
         points = [tip, hit]
         r = detail.rounding
-        if r:
+        bare = detail.auto_gutter and edge.path[0][0] == 0
+        if bare:
+            if cut:
+                raise ValueError("성토 사면과 지반 교점을 확인하세요.")
+            grade = info["rates"][2 if sign < 0 else 3]/100
+            bottom = _fill_bottom(design[i-2*sign], tip, hit, sign, hv, grade)
+            if sign < 0:
+                result[:3] = bottom
+            else:
+                result[-3:] = reversed(bottom)
+        elif r and (cut or not detail.auto_gutter):
             # 사면을 따라 r만큼 안쪽에서 시작한다. 짧은 사면은 시점까지만 쓴다.
             half = min(run, r*hv/hypot(hv, 1.))
             x, z = hit.offset_m, hit.elevation_m
@@ -134,6 +202,8 @@ def finish(detail, edges, ground, design, info):
             else:
                 result[-1:] = points[1:]
         slopes.append(dict(cut=cut, points=[[p.offset_m, p.elevation_m] for p in points]))
+        if bare:
+            slopes[-1].update(bare=True, vertical=len(bottom) > 1 and bottom[1].offset_m == hit.offset_m)
     info["slopes"] = slopes
     clipped = clip(ground, result[0].offset_m, result[-1].offset_m)
     return tuple(replace(p, point_seq=j) for j, p in enumerate(clipped, 1)), tuple(result)

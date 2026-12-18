@@ -228,6 +228,8 @@ def _table(p, row, cx, top):
             return ""
         if digits is not None:
             return f"{v:.{digits}f}"
+        if row.get("cross_detail", {}).get("auto_gutter") and len(str(float(v))) > 16:
+            return f"{v:.12g}"
         return str(float(v))
     def item(key):
         if a.get(key) is None:
@@ -303,9 +305,15 @@ def _cross(p, rows, cfg, warning):
     down = max(30, -min(y for _, y in points)+5) if drawing else 0
     width, height = max(118, 2*half+18), up+down+(66 if table else 0)+12
     fit_x, fit_y = int(798//width), int(520//height)
-    compact = (p.native_detail and use_rp_table and drawing and table and not cfg.ground_only
+    mixed = p.native_detail and any(not side["cut"] for r in rows for side in r["cross_detail"]["slopes"])
+    def extent(r):
+        levels = [(z-r["ground_z_m"])*sy for _, pts in paths(r) for _, z in pts]
+        return min(levels), max(levels)
+    fits = (all(high-low <= 23 for low, high in map(extent, rows))
+            if mixed else use_rp_table and up == 20 and down == 30)
+    compact = (p.native_detail and fits and drawing and table and not cfg.ground_only
                and not cfg.grid and cfg.horizontal == cfg.vertical == 100 and fit_x == 2
-               and width <= 385 and up == 20 and down == 30 and not any(r.get("cad_lines") for r in rows))
+               and width <= 385 and not any(r.get("cad_lines") for r in rows))
     p.native_detail = compact
     if compact:
         # 상세 평지의 2열 배치. 2열째는 표와 인출문자 여백을 포함해 104 mm씩 사용한다.
@@ -386,6 +394,11 @@ def _cross(p, rows, cfg, warning):
         if compact:
             gy = cy+50
         top = gy-down
+        if compact and mixed:
+            # 혼합 단면의 실제 높이와 표 66 mm, 간격 6 mm를 배치 칸 안에 둔다.
+            low, high = extent(r)
+            gy = cy+(72-low-high)/2
+            top = gy+low-6
         base = r["ground_z_m"]
         if p.layout >= 3 and gap and drawing and not cfg.ground_only and table:
             # 평탄 절토의 경계선은 지반 위 20, 표는 수평 계획선 아래 20에서 시작한다.
@@ -468,11 +481,19 @@ def _cross(p, rows, cfg, warning):
             marks = ground(r)
             # 평탄한 자동 지형에서만 불필요한 TIN 교차점의 반복 표기를 줄인다.
             # RP 합성 원도의 단면 끝 표기는 횡거리/중심 지반고 차다.
-            ends_only = (p.layout == 15 and use_rp_table and table and not cfg.ground_only
+            ends_only = (p.layout == 15 and (use_rp_table or compact) and table and not cfg.ground_only
                          and r.get("ground_source") == "terrain" and not r.get("feature_ids")
                          and not r.get("entered_ground") and all(z == base for _, z in marks))
             if ends_only:
                 marks = [marks[0], marks[-1]]
+            elif (r.get("cross_detail", {}).get("auto_gutter") and r.get("ground_source") == "terrain"
+                  and not r.get("feature_ids") and not r.get("entered_ground")):
+                # 한 직선 위의 TIN 내부 교차점은 표고를 반복 기입하지 않는다.
+                # 지반선 자체와 경사가 달라지는 단면의 모든 절점은 그대로 둔다.
+                x0, z0 = marks[0]
+                x1, z1 = marks[-1]
+                if x1 > x0 and all(abs(z-z0-(z1-z0)*(x-x0)/(x1-x0)) < 1e-9 for x, z in marks):
+                    marks = [marks[0], marks[-1]]
             for x, z in marks:
                 px, py = xy(x, z)
                 if abs(x) > 1e-8 and px-last >= 3:
@@ -513,7 +534,7 @@ def _cross(p, rows, cfg, warning):
         if compact:
             # 지반 기준점이 올라간 5단은 표 하단 여유 6 mm를 인출문자 쪽으로 나눈다.
             bounds = (page*840+1.5+(0 if centered else col*798/cols),
-                      12+level*520/count+(5 if count == 5 else 0), 798 if centered else 798/cols, 520/count)
+                      12+level*520/count+(5 if count == 5 and not mixed else 0), 798 if centered else 798/cols, 520/count)
         p.layout_checks.append(check_section(p.positions[-1], p.space[start:], bounds, table))
 
 
@@ -834,11 +855,14 @@ class Source:
                 self.item_issue = f"공종 미산정 · {exc}"
             _verify_inputs(self.tracked)
 
-    def native_detail(self, kind, cfg):
+    def native_detail(self, kind, cfg, layout=None):
         if cfg.rp_detail is not None and type(cfg.rp_detail) is not bool:
             raise ValueError("상세 작도 설정을 확인하세요.")
-        if (cfg.rp_detail is False or cfg.detail_style is not None or not self.detail_table
-                or kind not in ("횡단면도", "계획평면도")):
+        plan = kind == "계획평면도" and layout in (None, 16) and "cross_detail" in self.project
+        flat = (kind == "횡단면도" and self.project.get("cross_detail", {}).get("auto_gutter")
+                and all(z == r["ground_z_m"] for r in self.rows for _, z in r["ground"]))
+        if (cfg.rp_detail is False or cfg.detail_style is not None
+                or kind not in ("횡단면도", "계획평면도") or not (plan or flat or self.detail_table)):
             return False
         curves = self.line.curves
         return (len(curves) == 2 and curves[0].direction != curves[1].direction
@@ -854,6 +878,10 @@ class Source:
                                       or cfg.first or cfg.last is not None or len(self.line.curves) > 1
                                       or any(hasattr(c, "ts_m") for c in self.line.curves)):
                 layout = 14
+            if kind == "계획평면도" and "cross_detail" in self.project and cfg.detail_style is None:
+                layout = 16
+        if layout == 16 and (kind != "계획평면도" or "cross_detail" not in self.project):
+            raise ValueError("상세 계획평면도 전용 도면 서식입니다.")
         if layout < 14 and (cfg.plan_moves is not None or cfg.plan_marks is not None or not cfg.extra_marks):
             raise ValueError("계획평면도 전용 설정입니다.")
         if cfg.column_counts is not None and (kind != "횡단면도" or layout < 5):
@@ -883,7 +911,7 @@ class Source:
                 raise ValueError("임의 횡단면의 측점 순서, 중복 및 범위를 확인하세요.")
             rows = [source_rows[i] for i in order]
         p = Plot(kind, layout)
-        p.native_detail = self.native_detail(kind, cfg) and layout >= 14
+        p.native_detail = self.native_detail(kind, cfg, layout) and layout >= 14
         if kind == "계획평면도" and p.native_detail:
             p.native_detail = cfg.plan_step == 1 and cfg.first == 0 and last == len(self.rows)-1
             if p.native_detail:

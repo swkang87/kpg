@@ -304,6 +304,8 @@ def _generate(data, line, interval, terrain, boundary, items, *, section_cache=N
                     raise ValueError(f"{s:g} m 보완 지반과 직접 입력 지반고가 겹칩니다")
                 ground = apply_level(ground, position, level)
             terrain_line = items.strip(template, ground, bands=removal)
+            if detail and detail.auto_gutter:
+                edges = road_detail.select_gutters(edges, terrain_line, surface, base, info)
             stripped, design = edges.extend(base, terrain_line)
             if detail:
                 full_ground = ground

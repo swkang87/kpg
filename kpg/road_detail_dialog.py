@@ -52,6 +52,10 @@ class DetailDialog(QDialog):
         self.active = QCheckBox("전 구간에 상세 횡단 적용   ·   L형 측구 1과 좌우 사면")
         self.active.setChecked(True)
         layout.addWidget(self.active)
+        self.auto_gutter = QCheckBox("길어깨 끝이 지반보다 높으면 측구 생략  ·  성토사면은 라운딩 제외")
+        self.auto_gutter.setChecked(raw.get("auto_gutter", not raw))
+        self.active.toggled.connect(self.auto_gutter.setEnabled)
+        layout.addWidget(self.auto_gutter)
         fields = QGridLayout()
         layout.addLayout(fields)
         self.inputs = {}
@@ -193,6 +197,8 @@ class DetailDialog(QDialog):
                     text += f"    0% {mode}   {plan.pivot:.4f} m"
                     start, stop = plan.transition
                     text += f"\n전환 구간   {start:.4f} ~ {stop:.4f} m"
+                    if stop > line.end_sta_m:
+                        text += f"\n종점 {line.end_sta_m:.4f} m 이후에 두 번째 전 경사에 도달합니다."
                 preview.setText(text)
                 return plan.rows
             preview.setText("최대 편경사 직접 적용")
@@ -287,6 +293,8 @@ class DetailDialog(QDialog):
             controls = {row[0] for row in previous.rates}
             rates = [row for row in rates if row[0] in controls or tuple(row[1:]) != previous.at(row[0])]
         project["cross_detail"] = dict(values, rates=rates)
+        if self.auto_gutter.isChecked():
+            project["cross_detail"]["auto_gutter"] = True
         read_detail(project["cross_detail"])
         return state
 

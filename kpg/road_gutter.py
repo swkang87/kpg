@@ -1,6 +1,6 @@
 """복합 반향곡선의 L형 측구 중심을 평면도에 표현한다. 설계·적산 좌표에는 쓰지 않는다."""
 from bisect import bisect_left, bisect_right
-from itertools import pairwise
+from itertools import groupby, pairwise
 from math import sqrt
 
 # 평면도 출력 비교로 선정한 표시용 허용차(m). RP 자체 설정값은 아니다.
@@ -34,7 +34,38 @@ def _thin(path, start, stop):
     return keep+[stop]
 
 
-def runs(points, stations, curves, offset):
+def _refine(path, nodes):
+    """허용차를 넘은 현에만 실제 표본을 추가한다. 적합한 앞뒤 현은 그대로 둔다."""
+    result = [nodes[0]]
+    for a, b in pairwise(nodes):
+        if _within(path, a, b, _MAX):
+            result.append(b)
+        else:
+            result.extend(_thin(path, a, b)[1:])
+    return result
+
+
+def visible(points, present, runs):
+    """측구가 이어진 구간에만 그린다. 절단된 현의 양끝은 설치 측점으로 고정한다."""
+    if all(present):
+        if points:
+            yield from runs or (points,)
+        return
+    keep = {p for part in runs for p in part} if runs else None
+    path = [complex(*p) for p in points] if keep else None
+    for installed, indices in groupby(range(len(points)), key=present.__getitem__):
+        if not installed:
+            continue
+        nodes = list(indices)
+        if len(nodes) < 2:
+            continue
+        if keep:
+            interior = [j for j in nodes[1:-1] if points[j] in keep]
+            nodes = _refine(path, [nodes[0], *interior, nodes[-1]])
+        yield [points[j] for j in reversed(nodes)]
+
+
+def runs(points, stations, curves, offset, *, refine=False):
     """앞쪽 완화곡선과 뒤쪽 단곡선의 전 구간. 분할 조건 밖에서는 원래 정점을 보존한다."""
     first, last = curves
     outside = (first.direction == "right") == (offset < 0)
@@ -64,10 +95,17 @@ def runs(points, stations, curves, offset):
         right.pop()
     right.append(tail)
     nodes = left+[between]+right+[end]
-    if not all(_within(path, a, b, _MAX) for a, b in pairwise(nodes)):
-        return
     pivot = bisect_left([stations[i] for i in left], first.bc_m) - (0 if outside else 1)
+    if refine and pivot == 0:
+        # 짧은 진입부의 첫 현이 BC를 넘으면 시점 대신 첫 번째 내부 정점에서 분할한다.
+        pivot = 1
     if not 0 < pivot < len(left)-1:
+        return
+    if refine:
+        anchor = nodes[pivot]
+        nodes = _refine(path, nodes)
+        pivot = nodes.index(anchor)
+    if not all(_within(path, a, b, _MAX) for a, b in pairwise(nodes)):
         return
     before = [points[i] for i in nodes[:pivot+1]]
     after = [points[i] for i in nodes[pivot:]]

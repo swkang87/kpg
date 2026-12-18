@@ -170,10 +170,10 @@ class Basic(QDialog):
                 form.addRow(QLabel("계산간격은 길어깨선의 최대 분할 길이입니다."))
             form.addRow(QLabel("동·북 실좌표 (m)     /     간격 0은 도각 생략"))
         if source.native_detail(kind, replace(cfg, rp_detail=True)):
-            label = "평탄 절토 2열 배치와 장별 사면층" if kind == "횡단면도" else "측구선 정점 간소화"
+            label = "평탄 지반 2열 배치와 장별 사면층" if kind == "횡단면도" else "측구선 정점 간소화"
             self.rp_detail = QCheckBox(label+" (비교용)")
             self.rp_detail.setChecked(cfg.rp_detail is not False)
-            self.rp_detail.setToolTip("1:100 평탄 절토 전체 양식에서 적용합니다. 도면층 이름으로 절성토를 판정하지 마세요."
+            self.rp_detail.setToolTip("1:100 평탄 지반 전체 양식에서 적용합니다. 도면층 이름으로 절성토를 판정하지 마세요."
                                       if kind == "횡단면도" else
                                       "전 구간 1 m 간격에서 적용합니다. 표시 편차 상한은 0.125 m입니다. 정밀 좌표는 해제하세요.")
             form.addRow("RP 상세 작도", self.rp_detail)
