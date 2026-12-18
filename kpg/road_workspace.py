@@ -231,8 +231,9 @@ class GroundPage(QWidget):
         self.reset = QPushButton("정체인 재생성...")
         footer.addWidget(self.refresh)
         footer.addWidget(self.restore)
-        footer.addWidget(self.reset)
         body.addLayout(footer)
+        # 좁은 측점 표에서도 세 명령이 잘리지 않도록 재생성을 분리한다.
+        body.addWidget(self.reset)
         self.next_cell = None
 
     def connect_editor(self, editor):

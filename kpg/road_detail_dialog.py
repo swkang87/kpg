@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QDialogButtonBo
                                QTableWidgetItem, QVBoxLayout)
 
 from designcore.alignment import build_road_alignment
-from designcore.superelevation import calculate
+from designcore.superelevation import automatic, calculate
 from designcore.road_detail import read_detail
 from .design_forms import _number
 from .design_road import _template
@@ -101,6 +101,7 @@ class DetailDialog(QDialog):
         self.active.toggled.connect(self.calc.setEnabled)
         layout.addWidget(self.calc)
         self.plan_inputs = {}
+        self.by_radius = True
         shoulder = QPushButton("차로에서 노견 경사 계산   ·   기본 -4%, 경사차 7%p 이내")
         shoulder.setAutoDefault(False)
         shoulder.clicked.connect(self.shoulders)
@@ -146,20 +147,31 @@ class DetailDialog(QDialog):
             turn = "우" if c.direction == "right" else "좌"
             form.addWidget(QLabel(f"IP {c.ip_index}   {turn}회전   R {c.radius_m:g} m    "
                                   f"BC {c.bc_m:.4f}    EC {c.ec_m:.4f}"), i, 0, 1, 2)
+        by_radius = QCheckBox("반경별 편경사 자동 산정   ·   도로설계기준 2016 표 3.22~24")
+        by_radius.setChecked(self.by_radius)
+        form.addWidget(by_radius, form.rowCount(), 0, 1, 2)
         fields = {}
-        for key, label, value in (("width", "적용 도로폭 (m)", f"{width:.12g}"),
-                                  ("ratio", "접속설치율 1 /", "85"), ("peak", "적용 최대 편경사 (%)", "6"),
+        for key, label, value in (("speed", "설계속도 (km/h)", "20"), ("width", "적용 도로폭 (m)", f"{width:.12g}"),
+                                  ("ratio", "접속설치율 1 /", "85"),
+                                  ("second_ratio", "두 번째 IP 접속설치율 1 /", ""),
+                                  ("peak", "적용 최대 편경사 (%)", "6"),
                                   ("normal", "표준 차로 (%)", "-2"), ("shoulder", "표준 길어깨 (%)", "-4"),
                                   ("difference", "구배차 (%p)", "7"), ("pivot", "반향곡선 0% 누가거리 (m)", "")):
-            if key == "pivot" and len(line.curves) == 1:
-                break
+            if key in ("second_ratio", "pivot") and len(line.curves) == 1:
+                continue
             widget = fields[key] = QLineEdit(self.plan_inputs.get(key, value))
             widget.setAccessibleName(label)
             widget.setReadOnly(key == "width")
+            if key == "second_ratio":
+                widget.setPlaceholderText("첫 IP와 같음")
             form.addWidget(QLabel(label), form.rowCount(), 0)
             form.addWidget(widget, form.rowCount()-1, 1)
-        form.addWidget(QLabel("최대값을 직접 정합니다. 반경별 자동 선택은 지원하지 않습니다.\n"
-                              "계산하면 현재 표 네 열을 바꿉니다. 적용 전 취소할 수 있습니다."), form.rowCount(), 0, 1, 2)
+        form.addWidget(QLabel("자동은 최대 6·7·8% 표를 사용합니다. 해제하면 직접 입력합니다.\n"
+                              "반향곡선 0% 위치를 비우면 겹침 구간을 추정합니다.\n"
+                              "계산하면 측점별 네 열을 바꿉니다. 적용 전 취소할 수 있습니다."), form.rowCount(), 0, 1, 2)
+        preview = QLabel()
+        preview.setStyleSheet("font-weight:bold")
+        form.addWidget(preview, form.rowCount(), 0, 1, 2)
         message = QLabel()
         message.setWordWrap(True)
         form.addWidget(message, form.rowCount(), 0, 1, 2)
@@ -168,10 +180,43 @@ class DetailDialog(QDialog):
         buttons.button(QDialogButtonBox.Cancel).setText("취소")
         form.addWidget(buttons, form.rowCount(), 0, 1, 2)
 
+        def compute():
+            values = {k: _value(v.text()) for k, v in fields.items()
+                      if (k not in ("speed", "second_ratio") or by_radius.isChecked())
+                      and (k not in ("pivot", "second_ratio") or v.text().strip())}
+            if by_radius.isChecked():
+                plan = automatic(line, self.stations, **values)
+                text = "    ".join(f"IP {c.ip_index}   {str(v)+'%' if v else 'NC'}"
+                                   for c, v in zip(line.curves, plan.peaks))
+                if plan.pivot is not None:
+                    mode = "지정" if values.get("pivot") is not None else "추정"
+                    text += f"    0% {mode}   {plan.pivot:.4f} m"
+                    start, stop = plan.transition
+                    text += f"\n전환 구간   {start:.4f} ~ {stop:.4f} m"
+                preview.setText(text)
+                return plan.rows
+            preview.setText("최대 편경사 직접 적용")
+            return calculate(line, self.stations, **values)
+
+        def refresh():
+            fields["speed"].setEnabled(by_radius.isChecked())
+            if "second_ratio" in fields:
+                fields["second_ratio"].setEnabled(by_radius.isChecked())
+            message.clear()
+            preview.clear()
+            try:
+                compute()
+            except ValueError as exc:
+                message.setText(str(exc))
+
+        for widget in fields.values():
+            widget.textChanged.connect(refresh)
+        by_radius.toggled.connect(refresh)
+        refresh()
+
         def fill():
             try:
-                values = {k: _value(v.text()) for k, v in fields.items()}
-                rows = calculate(line, self.stations, **values)
+                rows = compute()
             except ValueError as exc:
                 message.setText(str(exc))
                 return
@@ -180,6 +225,7 @@ class DetailDialog(QDialog):
                     cell = self.table.item(i, j)
                     cell.setData(Qt.UserRole, v)
                     cell.setText(f"{v:.12g}")
+            self.by_radius = by_radius.isChecked()
             self.plan_inputs = {k: v.text() for k, v in fields.items() if k != "width"}
             self.error.clear()
             dlg.accept()

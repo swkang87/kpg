@@ -10,7 +10,8 @@ from .model import Point
 def _level(points, x):
     for a, b in pairwise(points):
         if a.offset_m <= x <= b.offset_m and a.offset_m < b.offset_m:
-            if a.offset_m == x:
+            # 같은 표고의 가중합에서 생기는 미소 성토가 평탄 절토 도면을 바꾸지 않도록 한다.
+            if a.offset_m == x or a.elevation_m == b.elevation_m:
                 return a.elevation_m
             if b.offset_m == x:
                 return b.elevation_m

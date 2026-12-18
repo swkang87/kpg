@@ -286,6 +286,8 @@ def check(folder, source):
         doc = _read(path)
         cfg = Options(**info["options"])
         expected_options = asdict(cfg)
+        if "rp_detail" not in info["options"]:
+            expected_options.pop("rp_detail")
         if "detail_style" not in info["options"] and info.get("layout", 1) < 15:
             expected_options.pop("detail_style")
         if info.get("layout", 1) < 14:

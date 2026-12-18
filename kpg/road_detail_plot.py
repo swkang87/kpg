@@ -2,6 +2,8 @@
 from itertools import pairwise
 from math import floor
 
+from . import road_gutter
+
 
 def cross_paths(row):
     detail = row["cross_detail"]
@@ -57,11 +59,21 @@ def draw_plan(plot, rows, line, cfg, segments):
     for side, sign, slot in (("left", -1, 0), ("right", 1, 1)):
         paths = {k: [] for k in ("길어깨선", "절성토경계", "중앙분리대선", "L형측구1")}
 
+        stations = []
+
         def flush():
             for layer, points in paths.items():
-                if layer != "길어깨선" or cfg.shoulders:
+                if layer == "L형측구1" and plot.native_detail and points and len(rows) > 1:
+                    offset = (sign*rows[0][side+"_width_m"]+_limits(rows[0], rows[1], 0., slot)[0])/2
+                    runs = road_gutter.runs(points, stations, line.curves, offset)
+                    if not runs:
+                        plot.issues.append(f"{'좌' if slot == 0 else '우'}측 측구 원 정점 유지")
+                    for run in runs or (points,):
+                        plot.path(layer, run)
+                elif layer != "길어깨선" or cfg.shoulders:
                     plot.path(layer, points)
                 points.clear()
+            stations.clear()
 
         previous = None
         for item in _samples(rows, line, cfg.plan_step):
@@ -77,6 +89,7 @@ def draw_plan(plot, rows, line, cfg, segments):
             paths["길어깨선"].append(_xy(pos, sign*width))
             paths["절성토경계"].append(_xy(pos, end))
             paths["중앙분리대선"].append(_xy(pos, sign*a["cross_detail"]["median_edge_m"]))
+            stations.append(pos.station_m)
             paths["L형측구1"].append(_xy(pos, (sign*width+start)/2))
             if previous is not None:
                 plot.line("절성토경계", previous, _xy(pos, start))

@@ -65,6 +65,7 @@ class Options:
     extra_marks: bool = True
     plan_moves: dict[str, list[float]] | None = None
     detail_style: dict | None = None
+    rp_detail: bool | None = False  # 이전 발행판은 전 정점·형상 기준 도면층을 유지한다.
 
     def sheet_numbers(self, count):
         if (self.number_mode not in NUMBER_MODES or type(self.manual_numbers) is not str or type(self.rp_start) is not bool
@@ -93,6 +94,7 @@ class Options:
 def defaults(kind):
     return Options(horizontal=1200 if kind == "종단면도" else 100, rp_start=kind == "횡단면도",
                    rp_gap=None if kind == "횡단면도" else False, wrap_last=kind == "횡단면도",
+                   rp_detail=None if kind in ("횡단면도", "계획평면도") else False,
                    rp_table=None if kind == "횡단면도" else False)
 
 
@@ -105,6 +107,7 @@ class Plot:
     def __init__(self, kind, layout=2):
         self.kind = kind
         self.layout = layout
+        self.native_detail = False
         self.doc = ezdxf.new("R2010", units=ezdxf.units.M if kind in KINDS[2:] else ezdxf.units.MM)
         self.doc.styles.add("KPG", font="malgun.ttf")
         self.space = self.doc.modelspace()
@@ -300,6 +303,13 @@ def _cross(p, rows, cfg, warning):
     down = max(30, -min(y for _, y in points)+5) if drawing else 0
     width, height = max(118, 2*half+18), up+down+(66 if table else 0)+12
     fit_x, fit_y = int(798//width), int(520//height)
+    compact = (p.native_detail and use_rp_table and drawing and table and not cfg.ground_only
+               and not cfg.grid and cfg.horizontal == cfg.vertical == 100 and fit_x == 2
+               and width <= 385 and up == 20 and down == 30 and not any(r.get("cad_lines") for r in rows))
+    p.native_detail = compact
+    if compact:
+        # 상세 평지의 2열 배치. 2열째는 표와 인출문자 여백을 포함해 104 mm씩 사용한다.
+        fit_y = 5
     if not fit_x or not fit_y or cfg.columns > fit_x or cfg.per_column > fit_y:
         raise ValueError("단면이 유효범위 800 x 560 mm를 벗어납니다. 축척이나 줄 수를 확인하세요.")
     count = cfg.per_column or min(len(rows), fit_y)
@@ -314,6 +324,14 @@ def _cross(p, rows, cfg, warning):
             and fit_x >= 2):
         cols = 2
     sizes = [min(count, len(rows)-i) for i in range(0, len(rows), count)]
+    if compact and not cfg.columns and not cfg.per_column and cfg.column_counts is None:
+        cols = min(2, ceil(len(rows)/4))
+        sizes = []
+        left = len(rows)
+        while left:
+            count = 4 if len(sizes) % 2 == 0 else 5
+            sizes.append(min(count, left))
+            left -= sizes[-1]
     if cfg.column_counts is not None:
         sizes = cfg.column_counts
         if (not isinstance(sizes, list) or any(type(n) is not int or not 1 <= n <= fit_y for n in sizes)
@@ -357,11 +375,16 @@ def _cross(p, rows, cfg, warning):
                         else "채택 면적(㎡)  토사·리핑암·노체·노상  /  자동 0 생략  /  그 외 공종 미산정"), 2.5, width=320)
         inset = 14 if three or (p.layout >= 3 and cols == 2 and width <= 385) else 0
         table_x = page*840+1.5+inset+(col+.5)*(798-2*inset)/cols
+        centered = compact and col == 0 and j == len(sizes)-1 and cols == 2
+        if centered:
+            table_x = page*840+400.5
         gap = use_gap(r)
         aligned = gap and bool(common)
         cx = floor(table_x) if aligned else table_x
         cy = 12+(level+.5)*520/count
         gy = cy+min((down+(66 if table else 0)-up)/2+(12 if drawing and table else 0), 260/count-up-4)
+        if compact:
+            gy = cy+50
         top = gy-down
         base = r["ground_z_m"]
         if p.layout >= 3 and gap and drawing and not cfg.ground_only and table:
@@ -403,6 +426,9 @@ def _cross(p, rows, cfg, warning):
                     if layer in ("땅깎기선", "흙쌓기선"):
                         # 한 장 분리 시 원점 이동과 DXF 정밀도에 영향받지 않는 형상.
                         p.slope_shapes.append([(x*sx, (z-base)*sy) for x, z in pts])
+                        # 관찰한 평지 전단면 절토의 장별 출력 관행. 수량·절성토 판정과 분리한다.
+                        if compact and (level+1 < size or col+1 < cols and j+1 < len(sizes)):
+                            layer = "흙쌓기선"
                     points = [xy(x, z) for x, z in pts]
                     if gap and layer == "횡단계획선":
                         # RP 평탄 절토에서 관찰한 도면 간격만 적용한다. 수직 경계·설계 좌표는 유지한다.
@@ -484,6 +510,10 @@ def _cross(p, rows, cfg, warning):
         else:
             p.text("표제목문자", (cx, top), caption(r), 3.5)
         bounds = (page*840+1.5+col*798/cols, 12+level*520/count, 798/cols, 520/count)
+        if compact:
+            # 지반 기준점이 올라간 5단은 표 하단 여유 6 mm를 인출문자 쪽으로 나눈다.
+            bounds = (page*840+1.5+(0 if centered else col*798/cols),
+                      12+level*520/count+(5 if count == 5 else 0), 798 if centered else 798/cols, 520/count)
         p.layout_checks.append(check_section(p.positions[-1], p.space[start:], bounds, table))
 
 
@@ -804,6 +834,17 @@ class Source:
                 self.item_issue = f"공종 미산정 · {exc}"
             _verify_inputs(self.tracked)
 
+    def native_detail(self, kind, cfg):
+        if cfg.rp_detail is not None and type(cfg.rp_detail) is not bool:
+            raise ValueError("상세 작도 설정을 확인하세요.")
+        if (cfg.rp_detail is False or cfg.detail_style is not None or not self.detail_table
+                or kind not in ("횡단면도", "계획평면도")):
+            return False
+        curves = self.line.curves
+        return (len(curves) == 2 and curves[0].direction != curves[1].direction
+                and hasattr(curves[0], "ts_m") and not hasattr(curves[1], "ts_m")
+                and len({r[s+"_width_m"] for s in ("left", "right") for r in self.rows}) == 1)
+
     def draw(self, kind, cfg, *, layout=None):
         if layout is None:
             layout = 13 if kind == "계획평면도" else 12
@@ -842,6 +883,11 @@ class Source:
                 raise ValueError("임의 횡단면의 측점 순서, 중복 및 범위를 확인하세요.")
             rows = [source_rows[i] for i in order]
         p = Plot(kind, layout)
+        p.native_detail = self.native_detail(kind, cfg) and layout >= 14
+        if kind == "계획평면도" and p.native_detail:
+            p.native_detail = cfg.plan_step == 1 and cfg.first == 0 and last == len(self.rows)-1
+            if p.native_detail:
+                p.issues.append("평면 표시용 측구선 간소화 · 원 정점과 최대 0.125 m 차이")
         if "cross_detail" in self.project:
             layers = {"횡단면도": {"측구구조물": 3, "땅깎기선": 4, "흙쌓기선": 4},
                       "계획평면도": {"중앙분리대선": 4, "L형측구1": 3, "절토사면": 1, "성토사면": 3}}
@@ -860,6 +906,8 @@ class Source:
                     return abs(n-round(n)) < 1e-7
                 rows = [r for r in rows if on_chain(r) or r["station_m"] == rows[-1]["station_m"]]
             _cross(p, rows, cfg, self.warning)
+            if p.native_detail:
+                p.issues.append("장별 사면 도면층은 절성토 판정과 다를 수 있습니다.")
         elif kind == "종단면도":
             _profile(p, rows, self.project, cfg, self.warning, self.station_interval)
         else:
