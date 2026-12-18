@@ -2,7 +2,7 @@
 from copy import deepcopy
 from math import isfinite
 
-from designcore.alignment import build_alignment
+from designcore.alignment import build_road_alignment
 from designcore.ground_features import build_features
 from .design_road import _schedule
 from .design_section import FACE
@@ -25,7 +25,7 @@ def plan_update(state, rows, line, interval, *, regenerate):
         if updated.alignment is not None:
             axis = updated.alignment
             axis["station_interval_m"] = interval
-            line = build_alignment(axis["ips"], axis["start_sta_m"])
+            line = build_road_alignment(axis["ips"], axis["start_sta_m"])
         data.pop("additional_stations_m", None)
         features = build_features(data.get("ground_features", []))
         new = {(s, face) for s, _, _, face, _ in _schedule(data, line, interval, data["templates"], features)}

@@ -1,7 +1,7 @@
 """한 설계판에서 실좌표 평면과 평면·종단·횡단 도면을 함께 발행한다."""
 from pathlib import Path
 
-from designcore.alignment import build_alignment
+from designcore.alignment import build_road_alignment
 from designcore.project import parse_json, resource
 from designcore.revisions import fingerprint
 from designcore.road_plan import geometry
@@ -146,7 +146,7 @@ def road_input(source):
     project = state.project
     line = doc.line
     if state.alignment != doc.initial.alignment:
-        line = build_alignment(state.alignment["ips"], state.alignment["start_sta_m"])
+        line = build_road_alignment(state.alignment["ips"], state.alignment["start_sta_m"])
     return doc, project, record, revision, line
 
 

@@ -81,9 +81,7 @@ class Basic(QDialog):
                 opt.setChecked(i == int(getattr(cfg, key)))
             form.addRow(title, row)
             self.inputs[key] = group
-        if kind in KINDS[:2]:
-            number("horizontal", "수평 SCALE(&H)", low=1)
-            number("vertical", "수직 SCALE(&V)", low=1)
+        def stations():
             names = [caption(r) for r in source.rows]
             for key, title in (("first", "시작측점 (m)"), ("last", "끝측점 (m)")):
                 combo = QComboBox()
@@ -93,6 +91,12 @@ class Basic(QDialog):
                 combo.setCurrentIndex(len(names)-1 if val is None else val)
                 form.addRow(title, combo)
                 self.inputs[key] = combo
+            return names
+
+        if kind in KINDS[:2]:
+            number("horizontal", "수평 SCALE(&H)", low=1)
+            number("vertical", "수직 SCALE(&V)", low=1)
+            names = stations()
             single = QPushButton(f"현재 측점만   {names[index]}")
             single.clicked.connect(lambda: [self.inputs[k].setCurrentIndex(index) for k in ("first", "last")])
             if kind == "횡단면도":
@@ -146,10 +150,22 @@ class Basic(QDialog):
             form.addRow("평면선형", self.shoulders)
             if kind == "계획평면도":
                 flag("ip_boxes", "IP 박스 출력", "예(&Y)", "아니오(&N)")
+                stations()
+                self.marks = QCheckBox("주·보조 측점 기호")
+                self.marks.setChecked(cfg.plan_marks if cfg.plan_marks is not None else
+                                      len(source.line.curves) > 1 or any(hasattr(c, "ts_m") for c in source.line.curves))
+                self.additional = QCheckBox("추가 측점 표시")
+                self.additional.setChecked(cfg.extra_marks)
+                self.additional.setEnabled(self.marks.isChecked())
+                self.marks.toggled.connect(self.additional.setEnabled)
+                form.addRow(self.marks, self.additional)
             number("interval", "측점 표시간격(&S) (m)", 100000, 4)
             number("grid_step", "도각 1개의 거리(&D) (m)", 100000, 4)
             number("grid_labels", "좌표 표기 간격", 1000, low=1)
-            form.addRow(QLabel("계산간격은 길어깨선의 최대 분할 길이입니다."))
+            if kind == "계획평면도":
+                form.addRow(QLabel("주측점 간격 0은 100 m, 체인 간격 0은 보조 기호 생략"))
+            else:
+                form.addRow(QLabel("계산간격은 길어깨선의 최대 분할 길이입니다."))
             form.addRow(QLabel("동·북 실좌표 (m)     /     간격 0은 도각 생략"))
         self.error = QLabel()
         self.error.setObjectName("alert")
@@ -182,6 +198,12 @@ class Basic(QDialog):
             args["pole"] = None
         if "plan_step" in args:
             args["shoulders"] = self.shoulders.isChecked()
+        if "ip_boxes" in args:
+            args["plan_marks"] = self.marks.isChecked()
+            args["extra_marks"] = self.additional.isChecked()
+            if args["first"] == args["last"]:
+                self.error.setText("시작측점과 끝측점을 다르게 지정하세요.")
+                return
         if "ground_only" in args:
             args["rp_table"] = self.rp_table.isChecked()
             args["rp_gap"] = self.gap.isChecked() if self.cfg.rp_gap is not None else (
@@ -208,10 +230,14 @@ class Basic(QDialog):
 
 class Canvas(QGraphicsView):
     picked = Signal(int)
+    moved = Signal(str, float, float)
+    cancelled = Signal()
 
     def __init__(self):
         super().__init__()
         self.boxes = []
+        self.drag_note = None
+        self.edit_notes = False
         self.paper = self.selected = self.pressed = None
         self.setScene(QGraphicsScene(self))
         self.setBackgroundBrush(QColor("#060b13"))
@@ -224,12 +250,15 @@ class Canvas(QGraphicsView):
         self.paper = self.selected = self.pressed = None
         scene = self.scene()
         scene.clear()
-        for entity in plot.visible_entities():
+        self.drag_note = None
+        self.plan_rect = QRectF()
+        for entity, key in plot.visible_items():
             d = entity.dxf
             aci = plot.doc.layers.get(d.layer).color
             color = QColor({1: "#ff5454", 3: "#62ee86", 4: "#59edff"}.get(aci, QColor(*aci2rgb(aci)).name()))
             if entity.dxftype() == "TEXT":
                 item = scene.addSimpleText(d.text, QFont("Malgun Gothic", 24, QFont.DemiBold))
+                item.setData(0, key)
                 item.setBrush(QColor("#caffae") if d.layer == "표내용문자" else color)
                 rect = item.boundingRect()
                 scale = d.height*1.35/rect.height()
@@ -250,6 +279,8 @@ class Canvas(QGraphicsView):
                     sx = min(sx, station_text_width(d)/rect.width())
                 item.setTransform(QTransform().rotate(-d.rotation).scale(sx*d.width, scale)
                                   .translate(-x, -y))
+                if key:
+                    self.plan_rect = self.plan_rect.united(item.sceneBoundingRect())
                 continue
             vertices = iter(make_path(entity).flattening(.025))
             start = next(vertices)
@@ -260,7 +291,9 @@ class Canvas(QGraphicsView):
             pen = QPen(color)
             pen.setCosmetic(True)
             pen.setWidthF(1.1 if d.layer in ("표주요선", "도각선", "보조그리드선") else 1.8)
-            scene.addPath(path, pen)
+            scene.addPath(path, pen).setData(0, key)
+            if plot.kind == "계획평면도" and d.layer != "도각선":
+                self.plan_rect = self.plan_rect.united(path.boundingRect().adjusted(-.1, -.1, .1, .1))
         if plot.kind == "횡단면도":
             self.mark_y = [-p["ground_y"] for p in plot.positions]
             for pos, w in zip(plot.positions, plot.pick_widths, strict=True):
@@ -284,6 +317,10 @@ class Canvas(QGraphicsView):
         self.viewport().update()
         self.fitInView(self.sceneRect(), Qt.KeepAspectRatio)
 
+    def fit_plan(self):
+        if self.plan_rect.isValid():
+            self.fitInView(self.plan_rect.adjusted(-5, -5, 5, 5), Qt.KeepAspectRatio)
+
     def drawForeground(self, painter, rect):
         if self.paper:
             outside = QPainterPath()
@@ -300,11 +337,60 @@ class Canvas(QGraphicsView):
             painter.setPen(QPen(QColor("#ff4848"), 0))
             painter.drawRect(QRectF(box.center().x()-10, self.mark_y[self.selected]-10, 20, 20))
 
+    def set_note_mode(self, enabled):
+        self.edit_notes = enabled
+        self.cancel_move()
+        self.setDragMode(QGraphicsView.NoDrag if enabled else QGraphicsView.ScrollHandDrag)
+        if enabled:
+            self.viewport().setCursor(Qt.CrossCursor)
+        else:
+            self.viewport().unsetCursor()
+
+    def cancel_move(self):
+        if self.drag_note:
+            self.scene().removeItem(self.drag_note[2])
+            self.drag_note = None
+
+    def mouseMoveEvent(self, event):
+        if self.drag_note:
+            _, start, ghost = self.drag_note
+            ghost.setPos(self.mapToScene(event.pos())-start)
+            return
+        super().mouseMoveEvent(event)
+
     def mousePressEvent(self, event):
+        if self.edit_notes and event.button() == Qt.RightButton:
+            if self.drag_note:
+                self.cancel_move()
+            else:
+                self.cancelled.emit()
+            return
+        if self.edit_notes and event.button() == Qt.LeftButton:
+            self.cancel_move()
+            hit = next((item for item in self.items(event.pos()) if item.data(0)), None)
+            if hit:
+                key = hit.data(0)
+                box = QRectF()
+                for item in self.scene().items():
+                    if item.data(0) == key:
+                        box = box.united(item.sceneBoundingRect())
+                pen = QPen(QColor("#ffd65e"), 1, Qt.DashLine)
+                pen.setCosmetic(True)
+                ghost = self.scene().addRect(box, pen)
+                self.drag_note = key, self.mapToScene(event.pos()), ghost
+            return
         self.pressed = event.position() if event.button() == Qt.LeftButton else None
         super().mousePressEvent(event)
 
     def mouseReleaseEvent(self, event):
+        if self.edit_notes and event.button() == Qt.LeftButton:
+            if self.drag_note:
+                key, start, _ = self.drag_note
+                self.cancel_move()
+                delta = self.mapToScene(event.pos())-start
+                if delta.manhattanLength()*self.transform().m11() > 3:
+                    self.moved.emit(key, delta.x(), -delta.y())
+            return
         super().mouseReleaseEvent(event)
         start, self.pressed = self.pressed, None
         if start is None or (event.position()-start).manhattanLength() > 4 or not self.boxes:
@@ -693,6 +779,12 @@ class Drawing(QDialog):
         self.undo_layout.setShortcut("Ctrl+Z")
         self.redo_layout = placement.addAction("배치 다시 실행", lambda: self.restore(True))
         self.redo_layout.setShortcut("Ctrl+Y")
+        self.cad_mode = bar.addAction("계획평면/캐드 메뉴전환(&C)")
+        self.cad_mode.setCheckable(True)
+        self.cad_mode.setVisible(False)
+        self.cad_mode.toggled.connect(self.note_mode)
+        self.canvas.cancelled.connect(lambda: self.cad_mode.setChecked(False))
+        self.canvas.moved.connect(self.move_note)
         toolbar = QHBoxLayout()
         self.stations = QComboBox()
         self.stations.setAccessibleName("도면 측점")
@@ -772,7 +864,9 @@ class Drawing(QDialog):
         for action in getattr(self, "pending_actions", ()):
             action.setVisible(True)
         try:
-            self.refresh(defaults(self.kind), index=self.stations.currentData() if hasattr(self, "plot") else self.index)
+            self.cad_mode.setChecked(False)
+            self.refresh(replace(defaults(self.kind), plan_marks=True),
+                         index=self.stations.currentData() if hasattr(self, "plot") else self.index)
         except (ValueError, ArithmeticError, OSError) as exc:
             for action in getattr(self, "pending_actions", ()):
                 action.setVisible(False)
@@ -782,7 +876,24 @@ class Drawing(QDialog):
             widget.show()
         self.pending_actions = []
         self.pending_controls = []
-        self.canvas.fit()
+        self.canvas.fit_plan()
+
+    def note_mode(self, checked):
+        self.canvas.set_note_mode(checked)
+        self.cad_mode.setText("계획평면으로 복귀(&C)" if checked else "계획평면/캐드 메뉴전환(&C)")
+        self.info.setText("주석 이동    IP 표·문자·인출선을 끌어 놓으세요.    취소 Esc 또는 우클릭    실행 취소 Ctrl+Z"
+                          if checked else self.plot_info)
+
+    def move_note(self, key, dx, dy):
+        if self.kind != "계획평면도" or key not in self.plot.annotations.values():
+            return
+        moves = dict(self.cfg.plan_moves or {})
+        x, y = moves.get(key, (0, 0))
+        moves[key] = [x+dx, y+dy]
+        try:
+            self.refresh(replace(self.cfg, plan_moves=moves), index=self.stations.currentData())
+        except (ValueError, ArithmeticError, OSError) as exc:
+            self.info.setText(str(exc))
 
     def pick_cell(self, i):
         self.canvas.selected = i if i >= 0 else None
@@ -843,6 +954,12 @@ class Drawing(QDialog):
         return sizes
 
     def reject(self):
+        if self.canvas.drag_note:
+            self.canvas.cancel_move()
+            return
+        if self.cad_mode.isChecked():
+            self.cad_mode.setChecked(False)
+            return
         if self.canvas.selected is not None:
             self.pick_cell(-1)
             return
@@ -878,6 +995,8 @@ class Drawing(QDialog):
             other.append(now)
             stack.pop()
             self.update_history()
+            if self.kind == "계획평면도":
+                return
             self.show_sheet(self.plot.positions[self.stations.currentIndex()]["page"])
             self.pick_cell(self.stations.currentIndex())
 
@@ -1025,7 +1144,7 @@ class Drawing(QDialog):
         if not hasattr(self, "plot") or self.kind != self.plot.kind:
             self.history.clear()
             self.future.clear()
-        elif remember and self.kind == "횡단면도" and self.cfg != cfg:
+        elif remember and self.kind in ("횡단면도", "계획평면도") and self.cfg != cfg:
             self.history.append((self.cfg, self.stations.currentData(), self.prior_layout))
             del self.history[:-50]
             self.future.clear()
@@ -1039,13 +1158,24 @@ class Drawing(QDialog):
                        self.find_sheet, self.custom, self.next_sheet, self.previous_sheet,
                        self.add_section, self.remove_section, self.undo_layout, self.redo_layout):
             action.setVisible(self.kind == "횡단면도")
+        plan = self.kind == "계획평면도"
+        self.cad_mode.setVisible(plan)
+        self.undo_layout.setVisible(plan or self.kind == "횡단면도")
+        self.redo_layout.setVisible(plan or self.kind == "횡단면도")
         self.setWindowTitle(self.kind+"   |   "+self.source.project["name"]+"   /   "+self.source.revision)
         if (self.kind != "횡단면도" or self.cfg.selection != cfg.selection
                 or self.cfg.first != cfg.first or self.cfg.last != cfg.last):
             self.prior_layout = None
         self.cfg = cfg
         self.plot = plot
+        center = self.canvas.mapToScene(self.canvas.viewport().rect().center())
+        transform = self.canvas.transform()
         self.canvas.show_plot(plot)
+        if self.canvas.edit_notes:
+            self.canvas.setTransform(transform)
+            self.canvas.centerOn(center)
+        elif plan:
+            self.canvas.fit_plan()
         self.strip.setVisible(self.kind == "횡단면도")
         self.update_tools()
         self.pages.clear()
@@ -1080,12 +1210,17 @@ class Drawing(QDialog):
             start, end = self.stations.itemText(0), self.stations.itemText(self.stations.count()-1)
             self.setWindowTitle(f"종단면도  [구간(STA.) {start} - {end}]   |   {self.source.project['name']}")
             scale += f'   첫 장 Pole 최저점 {plot.positions[0]["pole"]:.2f} m   ·   시작측점 변경 F4'
-        self.info.setText(f"{scale}     {len(plot.positions)}측점    "+(plot.issues[0] if plot.issues else self.source.warning))
+        self.plot_info = f"{scale}     {len(plot.positions)}측점    "+(plot.issues[0] if plot.issues else self.source.warning)
+        self.info.setText(self.plot_info)
+        if self.canvas.edit_notes:
+            self.note_mode(True)
 
     def showEvent(self, event):
         super().showEvent(event)
         if self.kind == "횡단면도":
             self.show_sheet(self.plot.positions[self.stations.currentIndex()]["page"])
+        elif self.kind == "계획평면도" and hasattr(self, "plot"):
+            self.canvas.fit_plan()
         else:
             self.canvas.fit()
 

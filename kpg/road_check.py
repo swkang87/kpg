@@ -105,7 +105,7 @@ def _objects(doc):
         if e.dxftype() != "INSERT":
             return style + (_shape(e),)
         block = e.block()
-        if (block is None or d.layer not in ("곡선정보심볼", "IP심볼") or e.attribs or e.mcount != 1
+        if (block is None or d.layer not in ("곡선정보심볼", "IP심볼", "주보조측점심볼") or e.attribs or e.mcount != 1
                 or any(child.dxftype() not in ("LINE", "CIRCLE", "TEXT") for child in block)):
             raise ValueError("이 INSERT 객체는 비교를 지원하지 않습니다.")
         return style + (d.name, _numbers(d.insert), _numbers(block.block.dxf.base_point),
@@ -276,6 +276,10 @@ def check(folder, source):
         doc = _read(path)
         cfg = Options(**info["options"])
         expected_options = asdict(cfg)
+        if info.get("layout", 1) < 14:
+            for key in ("plan_marks", "extra_marks", "plan_moves"):
+                if key not in info["options"]:
+                    expected_options.pop(key)
         if "ip_boxes" not in info["options"] and info.get("layout", 1) < 13:
             expected_options.pop("ip_boxes")
         if info.get("layout", 1) < 11:
@@ -305,7 +309,7 @@ def check(folder, source):
             raise ValueError(f"{kind}의 단위·객체·도면층·출력 설정을 확인하세요.")
         if same:
             layout = info.get("layout", 1)
-            if layout not in range(1, 14) or (layout == 13 and kind != "계획평면도"):
+            if layout not in range(1, 15) or (layout >= 13 and kind != "계획평면도"):
                 raise ValueError("지원하지 않는 도면 서식입니다.")
             plot = source.draw(kind, cfg, layout=layout)
             rows = inspect_plot(source, plot, cfg)

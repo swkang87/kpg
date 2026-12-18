@@ -3,20 +3,15 @@ from PySide6.QtCore import Qt, QPointF
 from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QVBoxLayout, QWidget, QSizePolicy
 
-from designcore.alignment import build_alignment
+from designcore.alignment import build_road_alignment
 from .design_alignment import _stations
 from .design_forms import PlanIPs, _Field, _action, _hint
 from .desktop_widgets import label
 
 
 def trace(line):
-    marks = [line.start_sta_m]
-    for curve in line.curves:
-        marks.append(curve.bc_m)
-        marks.extend(curve.bc_m+(curve.ec_m-curve.bc_m)*i/32 for i in range(1, 32))
-        marks.append(curve.ec_m)
-    marks.append(line.end_sta_m)
-    return [(p.e_m, p.n_m) for p in map(line.at, marks)]
+    from .design_document import _plan
+    return [tuple(point) for point in _plan(line)]
 
 
 class Sketch(QWidget):
@@ -65,7 +60,7 @@ class PlanDialog(QDialog):
             QTableWidget QLineEdit {background:#10202d; color:white; padding:0; border:1px solid #57decd;}
             QTableWidget::item {padding-left:5px;}
         """)
-        self.resize(880, 480)
+        self.resize(1080, 510)
         self.plan = None
         layout = QVBoxLayout(self)
         header = QHBoxLayout()
@@ -91,7 +86,7 @@ class PlanDialog(QDialog):
         body.addWidget(self.ips, 5)
         self.sketch = Sketch()
         body.addWidget(self.sketch, 4)
-        layout.addWidget(_hint("X는 북쪽, Y는 동쪽입니다. 꺾이는 교점에 R을 넣으세요. IP 삽입 Ctrl+N, 삭제 Ctrl+Y"))
+        layout.addWidget(_hint("X는 북쪽, Y는 동쪽입니다. 완화곡선은 R을 넣고 A1과 A2에 같은 값을 입력하세요. IP 삽입 Ctrl+N, 삭제 Ctrl+Y, 표 붙여넣기 Ctrl+V"))
         self.info = _hint("")
         self.info.setMinimumHeight(48)
         layout.addWidget(self.info)
@@ -118,7 +113,7 @@ class PlanDialog(QDialog):
             start = self.start.value()
             if step <= 0 or start < 0:
                 raise ValueError("시점은 0 이상, 정체인 간격은 0보다 커야 합니다.")
-            line = build_alignment(ips, start)
+            line = build_road_alignment(ips, start)
             count = len(_stations(line, step))
             self.sketch.ips = [(r["e_m"], r["n_m"]) for r in ips]
             self.sketch.path = trace(line)
@@ -127,6 +122,8 @@ class PlanDialog(QDialog):
             if line.curves:
                 c = line.curves[0]
                 extra = f"   /   첫 곡선 BC {c.bc_m:.3f}   EC {c.ec_m:.3f} m"
+                if hasattr(c, "ts_m"):
+                    extra = f"   /   A {c.spiral_a_m:g}   TS {c.ts_m:.3f}   ST {c.st_m:.3f} m"
             self.info.setText(f"연장 {line.end_sta_m-start:,.3f} m   /   종점 {line.end_sta_m:,.3f} m"
                               f"   /   측점 {count}개   /   원곡선 {len(line.curves)}개"+extra)
         except (ValueError, ArithmeticError) as exc:

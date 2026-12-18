@@ -4,7 +4,7 @@ from fractions import Fraction
 from math import inf, nextafter
 from pathlib import Path
 
-from designcore.alignment import build_alignment
+from designcore.alignment import TransitionCurve, build_road_alignment
 from designcore.project import parse_json
 
 from . import __version__
@@ -44,6 +44,8 @@ def _stations(line, interval):
     boundaries = set(marks)
     for c in line.curves:
         boundaries.update((c.bc_m, c.ec_m))
+        if isinstance(c, TransitionCurve):
+            boundaries.update((c.ts_m, c.st_m))
     for s in getattr(line, "corner_stations", ()):
         boundaries.add(s)
         marks.setdefault(s, []).append("절점")
@@ -67,8 +69,11 @@ def _stations(line, interval):
         marks.setdefault(s, []).append("정규")
         previous = s
     for c in line.curves:
-        marks.setdefault(c.bc_m, []).append(f"BC[{c.ip_index}]")
-        marks.setdefault(c.ec_m, []).append(f"EC[{c.ip_index}]")
+        points = ((c.bc_m, "BC"), (c.ec_m, "EC"))
+        if isinstance(c, TransitionCurve):
+            points = ((c.ts_m, "TS"), (c.bc_m, "SC"), (c.ec_m, "CS"), (c.st_m, "ST"))
+        for station, label in points:
+            marks.setdefault(station, []).append(f"{label}[{c.ip_index}]")
     if len(marks) > _LIMIT:
         raise ValueError(f"곡선 경계를 포함한 측점이 {_LIMIT:,}개를 초과합니다")
     return [asdict(line.at(s)) | {"kind": "|".join(marks[s])} for s in sorted(marks)]
@@ -79,7 +84,7 @@ def run(project_path, output):
     raw = path.read_bytes()
     digest = _digest(raw)
     project = _project(raw)
-    line = build_alignment(project["ips"], project["start_sta_m"])
+    line = build_road_alignment(project["ips"], project["start_sta_m"])
     record = {
         "format": "KPG-alignment-result/1", "kpg_version": __version__,
         "project": project, "project_sha256": digest,

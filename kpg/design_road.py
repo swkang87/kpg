@@ -3,7 +3,7 @@ from dataclasses import asdict, replace
 import json
 from pathlib import Path
 
-from designcore.alignment import build_alignment
+from designcore.alignment import build_road_alignment
 from designcore.fieldbook import COLUMNS
 from designcore.geometry import number
 from designcore.ground_features import apply_features, build_features, clip
@@ -62,7 +62,7 @@ def _alignment(path, spec):
         return line, _positive(spec["station_interval_m"], "측점 간격")
     _fields(spec, "path", "sha256")
     data = design_alignment._project(path.read_bytes())
-    return build_alignment(data["ips"], data["start_sta_m"]), data["station_interval_m"]
+    return build_road_alignment(data["ips"], data["start_sta_m"]), data["station_interval_m"]
 
 
 def _terrain(path, spec, project=None):

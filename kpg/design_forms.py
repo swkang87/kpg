@@ -7,12 +7,12 @@ import re
 from PySide6.QtCore import QSignalBlocker, Signal, Qt
 from PySide6.QtGui import QShortcut, QKeySequence
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QHeaderView, QInputDialog,
+    QApplication, QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QHeaderView, QInputDialog,
     QLineEdit, QScrollArea, QSizePolicy, QStackedWidget, QStyledItemDelegate,
     QTabWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-from designcore.alignment import build_alignment
+from designcore.alignment import build_road_alignment
 from designcore.road import build_profile
 from .design_section import boundary_controls_width
 from .design_road import _label, _template
@@ -161,7 +161,7 @@ class _Rows(QWidget):
                     if text not in self.names():
                         raise ValueError(f"{where} 이름을 선택하세요")
                     row[key] = text
-                elif not text.strip() and key in ("radius_m", "curve_length_m"):
+                elif not text.strip() and key in ("radius_m", "curve_length_m", "spiral_a_m", "spiral_exit"):
                     row.pop(key, None)
                 else:
                     row[key] = _number(text, where, row.get(key))
@@ -171,11 +171,36 @@ class _Rows(QWidget):
 class PlanIPs(_Rows):
     """RP의 X(북), Y(동) 순서로 표시하고 내부 좌표는 E,N을 유지한다."""
     def __init__(self):
-        super().__init__("교점 IP", (("e_m", "Y · E (m)"), ("n_m", "X · N (m)"), ("radius_m", "R (m)")))
+        super().__init__("교점 IP", (("e_m", "Y · E (m)"), ("n_m", "X · N (m)"), ("radius_m", "R (m)"),
+                                    ("spiral_a_m", "A1 (m)"), ("spiral_exit", "A2 (m)")))
         self.table.horizontalHeader().moveSection(1, 0)
         self.add_row.setText("IP 삽입")
         self.add_row.setToolTip("선택한 점 다음에 삽입합니다. EP는 마지막에 유지합니다.")
         self.edited.connect(self._names)
+        paste = QShortcut(QKeySequence.StandardKey.Paste, self.table)
+        paste.setContext(Qt.WidgetShortcut)
+        paste.activated.connect(self._paste)
+
+    def _fill(self, i, row):
+        super()._fill(i, dict(row, spiral_exit=row.get("spiral_a_m", "")))
+
+    def _paste(self):
+        # 선택한 셀에서 시작한다. 표의 경계를 넘는 자료는 일부만 입력하지 않는다.
+        table = self.table
+        r = table.currentRow()
+        c = table.visualColumn(table.currentColumn())
+        cells = [line.split("\t") for line in QApplication.clipboard().text().splitlines()]
+        if r < 0 or c < 0 or not cells:
+            return
+        if r+len(cells) > table.rowCount() or any(c+len(row) > table.columnCount() for row in cells):
+            from PySide6.QtWidgets import QMessageBox
+            QMessageBox.warning(self, "교점 입력", "붙여넣을 행과 열을 확인하세요. 필요한 IP를 먼저 삽입하세요.")
+            return
+        with QSignalBlocker(table):
+            for i, row in enumerate(cells, r):
+                for j, value in enumerate(row, c):
+                    table.item(i, table.horizontalHeader().logicalIndex(j)).setText(value.strip())
+        self.edited.emit()
 
     def shortcuts(self):
         for keys, slot in (("Ctrl+N", self.add), ("Ctrl+Y", self.remove)):
@@ -205,7 +230,11 @@ class PlanIPs(_Rows):
 
     def values(self):
         rows = super().values()
-        for row in rows:
+        for i, row in enumerate(rows):
+            if row.pop("spiral_exit", 0) != row.get("spiral_a_m", 0):
+                raise ValueError(f"{i+1}행은 대칭 완화곡선만 지원합니다. A1과 A2를 같게 입력하세요.")
+            if not row.get("spiral_a_m"):
+                row.pop("spiral_a_m", None)
             if row.get("radius_m") == 0:
                 row.pop("radius_m")
         return rows
@@ -432,7 +461,7 @@ class RoadForms(QTabWidget):
             and len(project["profile"]) == 2)
         self.direction.setToolTip("구간 지정이나 추가 공종이 없는 단순 도로에만 적용합니다.")
         if editable:
-            line = build_alignment(axis["ips"], axis["start_sta_m"])
+            line = build_road_alignment(axis["ips"], axis["start_sta_m"])
             self._show_length(line)
             bounds = line.start_sta_m, line.end_sta_m
             if tuple(r["station_m"] for r in project["profile"]) == bounds:
@@ -518,7 +547,7 @@ class RoadForms(QTabWidget):
             if axis["station_interval_m"] <= 0:
                 raise ValueError("측점 간격은 양수여야 합니다")
             axis["ips"] = self.ips.values()
-            line = build_alignment(axis["ips"], axis["start_sta_m"])
+            line = build_road_alignment(axis["ips"], axis["start_sta_m"])
             self._show_length(line)
         data["profile"] = self.profile.values()
         if self.linked_bounds and tuple(r["station_m"] for r in data["profile"]) == self.linked_bounds:

@@ -49,7 +49,7 @@ def test_plan_start(app, src, tmp_path):
     w.refresh(d.cfg)
     assert not w.plot.space.query('LINE[layer=="도각선"]')
     w.init_plan.trigger()
-    assert w.cfg == defaults(kind) and w.stations.currentData() == 1
+    assert w.cfg == replace(defaults(kind), plan_marks=True) and w.stations.currentData() == 1
     assert not w.folder
     w.deleteLater()
 

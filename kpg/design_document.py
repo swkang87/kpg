@@ -7,7 +7,7 @@ from pathlib import Path
 import shutil
 from uuid import uuid4
 
-from designcore.alignment import build_alignment
+from designcore.alignment import build_road_alignment
 from designcore.project import parse_json
 from designcore.quantity import calculate
 from designcore.quantity_warnings import scan, validate_limits
@@ -29,6 +29,10 @@ def _plan(line):
     marks = {line.start_sta_m, line.end_sta_m, *getattr(line, "corner_stations", ())}
     for curve in line.curves:
         n = max(2, int(abs(curve.angle_deg)/2)+1)
+        if hasattr(curve, "ts_m"):
+            for a, b in ((curve.ts_m, curve.bc_m), (curve.ec_m, curve.st_m)):
+                marks.update(a+(b-a)*i/16 for i in range(1, 16))
+            marks.update((curve.ts_m, curve.st_m))
         marks.update((curve.bc_m, curve.ec_m))
         marks.update(curve.bc_m+(curve.ec_m-curve.bc_m)*i/n for i in range(1, n))
     return [[p.e_m, p.n_m] for p in map(line.at, sorted(marks))]
@@ -147,7 +151,7 @@ class Document:
         line, step = self.line, self.interval
         if state.alignment != self.initial.alignment:
             plan = design_alignment._project(json.dumps(state.alignment, allow_nan=False).encode())
-            line = build_alignment(plan["ips"], plan["start_sta_m"])
+            line = build_road_alignment(plan["ips"], plan["start_sta_m"])
             step = plan["station_interval_m"]
         previous = None
         if (hasattr(self, "baseline") and data.get("geometry_reviews") ==

@@ -570,9 +570,9 @@ class StartDialog(QDialog):
             title = "도로   /   "+(c.route or "직선 지정")
             hint = "중심선 전용 레이어를 선택하세요." if c.route else "현황에서 시점과 종점을 차례로 찍으세요."
             if self.direct_plan():
-                from designcore.alignment import build_alignment
+                from designcore.alignment import build_road_alignment
                 from .design_plan_dialog import trace
-                line = build_alignment(self.plan["ips"], self.plan["start_sta_m"])
+                line = build_road_alignment(self.plan["ips"], self.plan["start_sta_m"])
                 c.plan_path = trace(line)
                 if self.reverse.isChecked():
                     c.plan_path.reverse()

@@ -162,7 +162,8 @@ def road_spans(terrain, rows, line):
             if a["station_m"] != b["station_m"]:
                 raise ValueError("측선 사이 토공선 경계가 없습니다. 내측 곡선 반경을 확인하세요")
             continue
-        curved = any(c.ec_m > a["axis_station_m"] and c.bc_m < b["axis_station_m"] for c in line.curves)
+        curved = any(getattr(c, "st_m", c.ec_m) > a["axis_station_m"]
+                     and getattr(c, "ts_m", c.bc_m) < b["axis_station_m"] for c in line.curves)
         _review(index, a, b, left, right, curved)
         if not a["stripped"] or not b["stripped"]:
             b["terrain_span"].update(blocked=True, reason="단면·사면 교점 미확인", z_integral_m3=None)
