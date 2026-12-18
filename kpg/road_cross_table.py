@@ -46,6 +46,8 @@ def draw_table(p, row, cx, top, station):
             for i, text in enumerate(lines):
                 title(x+4.8, (a+b-len(lines)+1)/2+i, text, 9)
         for n, label in enumerate(labels, 1):
+            if group == 1 and n == 10 and "cover_m" in row:
+                label = "거적(절토)"
             title(x+(16.8 if n in narrow else 12), n+.5, label, 13.6 if n in narrow else 23)
 
     value(-18.2, 1.5, f'{row["ground_z_m"]:.2f}')
@@ -58,4 +60,8 @@ def draw_table(p, row, cx, top, station):
             value(x, n+.5, "미산정")
         elif area or manual is not None or (key == "soil" and row.get("hold_soil")):
             value(x, n+.5, str(float(area)))
-    value(17.8, 6.5, "미산정")
+    if "base_m" in row:
+        value(17.8, 6.5, f'{row["base_m"]:.1f}')
+        value(17.8, 10.5, f'{row["cover_m"]:.1f}')
+    else:
+        value(17.8, 6.5, "미산정")

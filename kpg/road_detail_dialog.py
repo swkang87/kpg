@@ -7,6 +7,8 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QDialogButtonBo
                                QHeaderView, QLabel, QLineEdit, QPushButton, QTableWidget,
                                QTableWidgetItem, QVBoxLayout)
 
+from designcore.alignment import build_road_alignment
+from designcore.superelevation import calculate
 from designcore.road_detail import read_detail
 from .design_forms import _number
 from .design_road import _template
@@ -92,6 +94,13 @@ class DetailDialog(QDialog):
                     cell.setFlags(cell.flags() & ~Qt.ItemIsEditable)
                 table.setItem(i, j, cell)
         table.setCurrentCell(self.stations.index(rows[editor.index]["station_m"]), 1)
+        self.calc = QPushButton("편경사 계산(F4)   ·   IP별 계획에서 차로·노견 산정")
+        self.calc.setShortcut("F4")
+        self.calc.setAutoDefault(False)
+        self.calc.clicked.connect(self.plan)
+        self.active.toggled.connect(self.calc.setEnabled)
+        layout.addWidget(self.calc)
+        self.plan_inputs = {}
         shoulder = QPushButton("차로에서 노견 경사 계산   ·   기본 -4%, 경사차 7%p 이내")
         shoulder.setAutoDefault(False)
         shoulder.clicked.connect(self.shoulders)
@@ -112,6 +121,72 @@ class DetailDialog(QDialog):
         self.active.toggled.connect(table.setEnabled)
         for field in self.inputs.values():
             self.active.toggled.connect(field.setEnabled)
+
+    def plan(self):
+        try:
+            axis = self.state.alignment or self.state.project["alignment"]
+            line = build_road_alignment(axis["ips"], axis["start_sta_m"])
+            project = self.state.project
+            template = project["templates"][project["template"]]
+            half = template["left"]["width_m"]
+            if (half != template["right"]["width_m"] or project.get("changes")
+                    or any({"left_width_m", "right_width_m"} & row["values"].keys()
+                           for row in project.get("section_edits", []))):
+                raise ValueError("자동 산정은 좌우 동폭 단일 표준 구간에서 사용하세요.")
+            width = half - sum(_value(self.inputs[k].text()) for k in ("median_half_m", "shoulder_m"))
+            if not 1 <= len(line.curves) <= 2:
+                raise ValueError("원곡선 한 개 또는 반향곡선 한 쌍이 필요합니다.")
+        except (ValueError, KeyError) as exc:
+            self.error.setText(str(exc))
+            return
+        dlg = QDialog(self)
+        dlg.setWindowTitle("IP별 편경사 계획")
+        form = QGridLayout(dlg)
+        for i, c in enumerate(line.curves):
+            turn = "우" if c.direction == "right" else "좌"
+            form.addWidget(QLabel(f"IP {c.ip_index}   {turn}회전   R {c.radius_m:g} m    "
+                                  f"BC {c.bc_m:.4f}    EC {c.ec_m:.4f}"), i, 0, 1, 2)
+        fields = {}
+        for key, label, value in (("width", "적용 도로폭 (m)", f"{width:.12g}"),
+                                  ("ratio", "접속설치율 1 /", "85"), ("peak", "적용 최대 편경사 (%)", "6"),
+                                  ("normal", "표준 차로 (%)", "-2"), ("shoulder", "표준 길어깨 (%)", "-4"),
+                                  ("difference", "구배차 (%p)", "7"), ("pivot", "반향곡선 0% 누가거리 (m)", "")):
+            if key == "pivot" and len(line.curves) == 1:
+                break
+            widget = fields[key] = QLineEdit(self.plan_inputs.get(key, value))
+            widget.setAccessibleName(label)
+            widget.setReadOnly(key == "width")
+            form.addWidget(QLabel(label), form.rowCount(), 0)
+            form.addWidget(widget, form.rowCount()-1, 1)
+        form.addWidget(QLabel("최대값을 직접 정합니다. 반경별 자동 선택은 지원하지 않습니다.\n"
+                              "계산하면 현재 표 네 열을 바꿉니다. 적용 전 취소할 수 있습니다."), form.rowCount(), 0, 1, 2)
+        message = QLabel()
+        message.setWordWrap(True)
+        form.addWidget(message, form.rowCount(), 0, 1, 2)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.button(QDialogButtonBox.Ok).setText("편경사 계산")
+        buttons.button(QDialogButtonBox.Cancel).setText("취소")
+        form.addWidget(buttons, form.rowCount(), 0, 1, 2)
+
+        def fill():
+            try:
+                values = {k: _value(v.text()) for k, v in fields.items()}
+                rows = calculate(line, self.stations, **values)
+            except ValueError as exc:
+                message.setText(str(exc))
+                return
+            for i, row in enumerate(rows):
+                for j, v in enumerate(row[1:], 1):
+                    cell = self.table.item(i, j)
+                    cell.setData(Qt.UserRole, v)
+                    cell.setText(f"{v:.12g}")
+            self.plan_inputs = {k: v.text() for k, v in fields.items() if k != "width"}
+            self.error.clear()
+            dlg.accept()
+
+        buttons.accepted.connect(fill)
+        buttons.rejected.connect(dlg.reject)
+        dlg.exec()
 
     def shoulders(self):
         values = []
@@ -161,7 +236,7 @@ class DetailDialog(QDialog):
                 raise ValueError(f"{i+1}행 편경사 네 칸의 숫자를 확인하세요.") from None
         # 편집하지 않은 보간 측점을 새 제어점으로 고정하지 않는다.
         original = project.get("cross_detail")
-        if original:
+        if original and not self.plan_inputs:
             previous = read_detail(original)
             controls = {row[0] for row in previous.rates}
             rates = [row for row in rates if row[0] in controls or tuple(row[1:]) != previous.at(row[0])]

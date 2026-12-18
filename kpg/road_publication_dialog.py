@@ -32,6 +32,8 @@ def summary(view):
     rows = inspect_plot(src, view.plot, view.cfg)
     included = sum(r["도면 포함"] == "포함" for r in rows)
     review = f"토적표 검토 {len(src.review)}건" if src.ledger else "별도 엑셀 없음"
+    if src.detail_table:
+        review += "   ·   공종별 CSV 별도"
     return (f"{src.project['name']}   /   {src.revision}\n"
             f"도면 {included} / {len(rows)}단면    ·    전 구간 절토 {q['cut_m3']:,.3f} ㎥    "
             f"성토 {q['fill_m3']:,.3f} ㎥    ·    {review}")
@@ -59,9 +61,12 @@ class OutputName(QDialog):
                                    else f"배치 전체   ·   {view.pages.count()}장 {len(view.plot.positions)}단면")
             self.only.toggled.connect(describe)
             describe(False)
-        layout.addWidget(line("종횡단은 도면 mm, 평면은 동·북 실좌표 m입니다." if batch else
-                              ("도면 mm   ·   유효범위 800 × 560 mm" if view.plot.doc.units == 4
-                               else "동·북 실좌표 m")))
+        if "cross_detail" in view.source.project and (batch or view.kind == "횡단면도"):
+            layout.addWidget(line("상세 횡단은 도면 mm 좌표를 유지하며 삽입 단위는 m입니다. 1/100에서 실거리 1 m는 10칸입니다."))
+        else:
+            layout.addWidget(line("종횡단은 도면 mm, 평면은 동·북 실좌표 m입니다." if batch else
+                                  ("도면 mm   ·   유효범위 800 × 560 mm" if view.plot.doc.units == 4
+                                   else "동·북 실좌표 m")))
         if batch:
             layout.addWidget(line("횡단면도 · 종단면도 · 선형도 · 계획평면도\n현재 도면 외에는 전 구간 기본 설정을 사용합니다."))
         else:
@@ -82,6 +87,9 @@ class OutputName(QDialog):
         layout.addWidget(line("선택한 폴더 아래 새 발행 폴더를 만듭니다. 기존 파일을 유지합니다."))
         self.table = QCheckBox("전 구간 토적표와 도면 측점표 함께 저장" if view.source.ledger else
                                "전 구간 도면 측점표 함께 저장   ·   원본 엑셀 없음")
+        if view.source.detail_table:
+            self.table.setText("전 구간 공종별 토적표 CSV와 도면 측점표 함께 저장"
+                               + ("   ·   원본 엑셀 포함" if view.source.ledger else ""))
         self.table.setChecked(batch or view.kind == "횡단면도")
         layout.addWidget(self.table)
         self.error = line("")
@@ -140,6 +148,10 @@ class CheckTable(QDialog):
         layout.addWidget(line("앞 구간은 저장판의 바로 앞 측점부터입니다. 도면에서 제외한 측점도 전 구간 수량에 포함합니다."))
         rows = inspect_plot(view.source, view.plot, view.cfg)
         self.rows = rows
+        if view.source.detail_table:
+            from .road_detail_items import FIELDS as items
+            sums = view.source.detail_table[-1]
+            layout.addWidget(line("공종별 토적표   ·   "+"     ".join(f"{k}  {sums[k]}" for k in items[-3:])))
         if view.kind == "횡단면도":
             bar = QHBoxLayout()
             self.key = QComboBox()
@@ -190,7 +202,7 @@ class CheckTable(QDialog):
                 grid.hideColumn(FIELDS.index(key))
         grid.selectRow(view.stations.currentData())
         layout.addWidget(grid, 1)
-        notices = list(dict.fromkeys(filter(None, [view.source.warning, view.source.item_issue,
+        notices = list(dict.fromkeys(filter(None, [view.source.warning, ("" if view.source.detail_table else view.source.item_issue),
                                                   *view.source.review, *view.plot.issues])))
         self.notice = line("   ·   ".join(notices))
         self.notice.setObjectName("alert")

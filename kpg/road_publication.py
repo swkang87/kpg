@@ -8,6 +8,7 @@ from shutil import copyfile
 
 from .design_task import _verify_inputs
 from .report import sha256, write_csv
+from . import road_detail_items as items
 
 BASE_FIELDS = ("측점", "누가거리(m)", "지반고(m)", "계획고(m)", "절토(㎡)", "성토(㎡)",
           "앞 구간 절토(㎥)", "앞 구간 성토(㎥)", "토사 계산(㎡)", "토사 채택(㎡)",
@@ -104,7 +105,8 @@ def inspect_plot(source, plot, cfg):
         raise ValueError("도면 측점과 지정한 출력 범위가 다릅니다.")
     records = []
     pages = {(p["station"], p["face"]): p for p in plot.positions} if plot.kind == "횡단면도" else {}
-    for key, r in zip(keys, source.rows):
+    rows = source.detail_rows if plot.layout == 15 else source.rows
+    for key, r in zip(keys, rows):
         pos = pages.get(key, {})
         numbers = (r["sheet_label"], r["station_m"], r["ground_z_m"], r["design_z_m"],
                    r["cut_m2"], r["fill_m2"], r["cut_m3"], r["fill_m3"],
@@ -130,6 +132,13 @@ def attach_table(target, source, plot, records):
     if saved != [{k: "" if v is None else str(v) for k, v in r.items()} for r in records]:
         raise ValueError("도면 측점표 재판독에 실패했습니다.")
     parts = {table.name: sha256(table)}
+    if source.detail_table:
+        extra = target/items.FILE
+        write_csv(extra, items.FIELDS, source.detail_table)
+        with extra.open(encoding="utf-8-sig", newline="") as stream:
+            if list(csv.DictReader(stream)) != source.detail_table:
+                raise ValueError("공종별 토적표 재판독에 실패했습니다.")
+        parts[items.FILE] = sha256(extra)
     if source.ledger is not None:
         dest = target/"전구간토적표.xlsx"
         copyfile(source.ledger, dest)

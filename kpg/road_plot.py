@@ -15,7 +15,7 @@ from .report import sha256
 from .road_link import outside
 from .road_layout import check_section
 from .road_cross_table import draw_table
-from . import road_detail_plot
+from . import road_detail_plot, road_detail_items
 from .road_profile_sheets import _segment, _vertical
 from .road_plan_ip import draw_ips, station_text
 from .road_plan_marks import apply_moves, draw_marks
@@ -64,6 +64,7 @@ class Options:
     plan_marks: bool | None = None
     extra_marks: bool = True
     plan_moves: dict[str, list[float]] | None = None
+    detail_style: dict | None = None
 
     def sheet_numbers(self, count):
         if (self.number_mode not in NUMBER_MODES or type(self.manual_numbers) is not str or type(self.rp_start) is not bool
@@ -128,6 +129,7 @@ class Plot:
         self.pick_widths = []
         self.numbers = []
         self.layout_checks = []
+        self.slope_shapes = []
         self.issues = []
         self.annotations = {}
 
@@ -263,6 +265,8 @@ def _table(p, row, cx, top):
                 p.text("표내용문자", (x+17.8 if j == 0 else x+18, y), val, 2., width=11)
     if not a or row.get("derived_mass"):
         basis = "단순 도로 · 공종 자동계산 / 노상 0 m" if a else "공종 미산정"
+        if "base_m" in row:
+            basis = f'노반준비공 절토 {row["base_m"]:.1f} m · 거적 절토 {row["cover_m"]:.1f} m'
         p.text("표제목문자", (cx, top-63), basis, 2.1, width=88)
 
 
@@ -349,7 +353,8 @@ def _cross(p, rows, cfg, warning):
             p.frame(page, cfg, warning)
             if table and use_rp_table:
                 p.text("표제목문자", (page*840+400, 538),
-                       "채택 면적(㎡)  토사·리핑암·노체·노상  /  자동 0 생략  /  그 외 공종 미산정", 2.5, width=320)
+                       ("토사절토(㎡)  ·  노반준비공 절토 / 거적 절토(m)  ·  나머지 미산정" if "base_m" in r
+                        else "채택 면적(㎡)  토사·리핑암·노체·노상  /  자동 0 생략  /  그 외 공종 미산정"), 2.5, width=320)
         inset = 14 if three or (p.layout >= 3 and cols == 2 and width <= 385) else 0
         table_x = page*840+1.5+inset+(col+.5)*(798-2*inset)/cols
         gap = use_gap(r)
@@ -395,6 +400,9 @@ def _cross(p, rows, cfg, warning):
                 if layer in ("사용자요소", "측구구조물"):
                     p.line(layer, xy(*pts[0]), xy(*pts[1]))
                 else:
+                    if layer in ("땅깎기선", "흙쌓기선"):
+                        # 한 장 분리 시 원점 이동과 DXF 정밀도에 영향받지 않는 형상.
+                        p.slope_shapes.append([(x*sx, (z-base)*sy) for x, z in pts])
                     points = [xy(x, z) for x, z in pts]
                     if gap and layer == "횡단계획선":
                         # RP 평탄 절토에서 관찰한 도면 간격만 적용한다. 수직 경계·설계 좌표는 유지한다.
@@ -431,11 +439,20 @@ def _cross(p, rows, cfg, warning):
                         p.line("횡단계획선", (cx+x*sx, gy+up), (cx+x*sx, bottom))
             last = -1e99
             leaders = []
-            for x, z in ground(r):
+            marks = ground(r)
+            # 평탄한 자동 지형에서만 불필요한 TIN 교차점의 반복 표기를 줄인다.
+            # RP 합성 원도의 단면 끝 표기는 횡거리/중심 지반고 차다.
+            ends_only = (p.layout == 15 and use_rp_table and table and not cfg.ground_only
+                         and r.get("ground_source") == "terrain" and not r.get("feature_ids")
+                         and not r.get("entered_ground") and all(z == base for _, z in marks))
+            if ends_only:
+                marks = [marks[0], marks[-1]]
+            for x, z in marks:
                 px, py = xy(x, z)
                 if abs(x) > 1e-8 and px-last >= 3:
                     if p.layout >= 4:
-                        leaders.append((px, py+1, f"{abs(x):.2f}/{z:.2f}"))
+                        value = z-base if ends_only else z
+                        leaders.append((px, py+1, f"{abs(x):.2f}/{value:.2f}"))
                     else:
                         p.text("인출문자", (px+8.5, py+4), f"{abs(x):.2f}/{z:.2f}", 2, 17.19, 13)
                     last = px
@@ -454,6 +471,9 @@ def _cross(p, rows, cfg, warning):
                         upper = x
                     else:
                         lower = x
+            if ends_only:
+                # 0.00을 절대표고로 오독하지 않도록 해당 단면의 표에 기준을 명시한다.
+                p.text("표제목문자", (table_x-35, top-3), "끝점 거리/고저차(m)", 1.8, width=29)
             for px, py, text in leaders:
                 p.text("인출문자", (px, py), text, 2, degrees(.3),
                        align=TextEntityAlignment.LEFT, factor=2/3)
@@ -770,6 +790,9 @@ class Source:
         self.rows = [dict(r, sheet_id=str(i+1), sheet_label=caption(r)) for i, r in enumerate(record["sections"])]
         publication.check_stations(self.rows)
         self.ledger, self.review = publication.ledger(self)
+        self.detail_table = road_detail_items.ledger(self.project, self.rows)
+        self.detail_rows = (list(road_detail_items.drawing_rows(self.rows, self.detail_table))
+                            if self.detail_table else self.rows)
         if any(r["issue"] or not r["design"] or r.get("terrain_span", {}).get("blocked") or
                r["cut_m2"] is None for r in self.rows):
             raise ValueError("미산정 단면이나 측선 사이 지형 결측을 먼저 확인하세요.")
@@ -784,6 +807,8 @@ class Source:
     def draw(self, kind, cfg, *, layout=None):
         if layout is None:
             layout = 13 if kind == "계획평면도" else 12
+            if kind == "횡단면도" and "cross_detail" in self.project:
+                layout = 15
             if kind == "계획평면도" and (cfg.plan_moves is not None or cfg.plan_marks is not None
                                       or cfg.first or cfg.last is not None or len(self.line.curves) > 1
                                       or any(hasattr(c, "ts_m") for c in self.line.curves)):
@@ -802,7 +827,10 @@ class Source:
         last = len(self.rows)-1 if cfg.last is None else cfg.last
         if not 0 <= cfg.first <= last < len(self.rows):
             raise ValueError("시작측점과 끝측점 순서를 확인하세요.")
-        rows = self.rows[cfg.first:last+1]
+        if layout == 15 and (kind != "횡단면도" or "cross_detail" not in self.project):
+            raise ValueError("상세 횡단 전용 도면 서식입니다.")
+        source_rows = self.detail_rows if layout == 15 else self.rows
+        rows = source_rows[cfg.first:last+1]
         if kind == "계획평면도" and rows[0]["axis_station_m"] >= rows[-1]["axis_station_m"]:
             raise ValueError("계획평면도 시작측점과 끝측점은 서로 다른 위치를 선택하세요.")
         if cfg.selection is not None:
@@ -812,7 +840,7 @@ class Source:
                     or any(type(i) is not int or not 0 <= i < len(self.rows) for i in order)
                     or len(set(order)) != len(order)):
                 raise ValueError("임의 횡단면의 측점 순서, 중복 및 범위를 확인하세요.")
-            rows = [self.rows[i] for i in order]
+            rows = [source_rows[i] for i in order]
         p = Plot(kind, layout)
         if "cross_detail" in self.project:
             layers = {"횡단면도": {"측구구조물": 3, "땅깎기선": 4, "흙쌓기선": 4},
@@ -820,7 +848,11 @@ class Source:
             for layer, color in layers.get(kind, {}).items():
                 p.doc.layers.add(layer, color=color)
         if kind == "횡단면도":
-            if self.item_issue and cfg.form != FORMS[1]:
+            if layout == 15:
+                p.doc.units = ezdxf.units.M
+            if layout == 15 and self.detail_table and cfg.form != FORMS[1]:
+                p.issues.append("공종별 검산 3종 · 평지 전단면 토사 절토 가정")
+            elif self.item_issue and cfg.form != FORMS[1]:
                 p.issues.append(self.item_issue)
             if cfg.interval:
                 def on_chain(r):
@@ -832,6 +864,11 @@ class Source:
             _profile(p, rows, self.project, cfg, self.warning, self.station_interval)
         else:
             _plan(p, rows, self.project, self.line, cfg, self.warning)
+        if cfg.detail_style is not None:
+            from .road_reference import apply
+            if "cross_detail" not in self.project:
+                raise ValueError("상세 횡단에서만 측구·사면을 참조할 수 있습니다.")
+            apply(p, cfg.detail_style)
         zoom.extents(p.space, factor=1.05)
         return p
 
@@ -890,7 +927,8 @@ class Source:
                 report["drawings"][kind] = dict(layout=plot.layout, options=asdict(cfg), positions=plot.positions, units=saved.units,
                                                 issues=plot.issues, entities=len(plot.space), sha256=sha256(path),
                                                 file=path.name, layers=sorted({e.dxf.layer for e in plot.space}),
-                                                coordinates="도면 mm" if kind in KINDS[:2] else "동·북 실좌표 m")
+                                                coordinates=("도면 mm · 삽입 m" if plot.layout == 15 else
+                                                             "도면 mm" if kind in KINDS[:2] else "동·북 실좌표 m"))
                 if plot.layout_checks:
                     report["drawings"][kind]["layout_checks"] = plot.layout_checks
             _save(target/"cad.json", report)

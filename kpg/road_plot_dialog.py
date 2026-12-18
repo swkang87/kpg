@@ -5,7 +5,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QRectF, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QFontMetricsF, QPainter, QPainterPath, QPen, QTransform
 from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
-                               QDoubleSpinBox, QFormLayout, QGraphicsScene, QGraphicsView,
+                               QDoubleSpinBox, QFileDialog, QFormLayout, QGraphicsScene, QGraphicsView,
                                QHBoxLayout, QLabel, QMenuBar, QMessageBox, QPushButton, QRadioButton,
                                QLineEdit, QListWidget, QSpinBox, QToolButton, QVBoxLayout, QWidget)
 from ezdxf.colors import aci2rgb
@@ -114,9 +114,11 @@ class Basic(QDialog):
                 form.addRow("토공테이블", row)
                 self.rp_table = QCheckBox("RP 기본 서식")
                 self.rp_table.setChecked(cfg.rp_table if cfg.rp_table is not None else
-                                         all(r.get("derived_mass") for r in source.rows))
+                                         all(r.get("derived_mass") for r in source.detail_rows))
                 self.rp_table.setToolTip("토사·리핑암·노체·노상 채택 면적을 표시합니다. "
                                          "입력 원값·구간 수량을 함께 보려면 체크를 해제하세요.")
+                if source.detail_table:
+                    self.rp_table.setToolTip("토사절토 면적과 노반준비공·거적 절토 길이를 표시합니다.")
                 row.addWidget(self.rp_table)
                 flag("ground_only", "작업 대상", "지반선(&O)", "지반선+계획선(&P)")
                 flag("grid", "눈금표시", "Yes(&Y)", "No(&N)")
@@ -748,6 +750,8 @@ class Drawing(QDialog):
         export.addAction("DXF 출력(&D)...", self.save).setShortcut("Alt+D")
         export.addAction("도면 일괄 출력...", lambda: self.save(True))
         file.addAction("토적표 확인", self.table)
+        self.reference = file.addAction("RP 출력 참조...", self.import_reference)
+        self.reset_reference = file.addAction("RP 참조 해제", self.clear_reference)
         self.preflight = file.addAction("횡단면도 출력 전 점검...", self.layout_review)
         file.addAction("발행 자료 확인...", self.review)
         file.addAction("닫기", self.reject)
@@ -1132,6 +1136,23 @@ class Drawing(QDialog):
         except (OSError, ValueError, TypeError, KeyError, ArithmeticError) as exc:
             self.info.setText("도면배치 보류    "+str(exc))
 
+    def import_reference(self):
+        from .road_check import _read
+        from .road_reference import read
+        title = ("RP 계획평면도 한 장" if self.kind == "계획평면도" else "RP 횡단면도 전 장")
+        names, _ = QFileDialog.getOpenFileNames(self, title+" · 동일 과업의 DXF 사본", "", "DXF (*.dxf)")
+        if not names:
+            return
+        try:
+            base = replace(self.cfg, detail_style=None)
+            style = read(self.source.draw(self.kind, base), [_read(Path(p)) for p in names])
+            self.refresh(replace(base, detail_style=style), index=self.stations.currentData())
+        except (ValueError, OSError) as exc:
+            QMessageBox.warning(self, "RP 출력 참조", str(exc))
+
+    def clear_reference(self):
+        self.refresh(replace(self.cfg, detail_style=None), index=self.stations.currentData())
+
     def refresh(self, cfg, *, index=None, remember=True):
         plot = self.source.draw(self.kind, cfg)
         keys = {(r["station"], r.get("face")) for r in plot.positions}
@@ -1159,6 +1180,9 @@ class Drawing(QDialog):
                        self.add_section, self.remove_section, self.undo_layout, self.redo_layout):
             action.setVisible(self.kind == "횡단면도")
         plan = self.kind == "계획평면도"
+        self.reference.setVisible("cross_detail" in self.source.project and (plan or self.kind == "횡단면도"))
+        self.reference.setText("RP 측구 분할 읽기..." if plan else "RP 사면 도면층 읽기...")
+        self.reset_reference.setVisible(cfg.detail_style is not None)
         self.cad_mode.setVisible(plan)
         self.undo_layout.setVisible(plan or self.kind == "횡단면도")
         self.redo_layout.setVisible(plan or self.kind == "횡단면도")
@@ -1210,6 +1234,10 @@ class Drawing(QDialog):
             start, end = self.stations.itemText(0), self.stations.itemText(self.stations.count()-1)
             self.setWindowTitle(f"종단면도  [구간(STA.) {start} - {end}]   |   {self.source.project['name']}")
             scale += f'   첫 장 Pole 최저점 {plot.positions[0]["pole"]:.2f} m   ·   시작측점 변경 F4'
+        if plot.layout == 15:
+            scale += "   삽입 m"
+        if cfg.detail_style is not None:
+            scale += "   RP 측구 분할" if plan else "   RP 도면층 · 절성토 판정 별도"
         self.plot_info = f"{scale}     {len(plot.positions)}측점    "+(plot.issues[0] if plot.issues else self.source.warning)
         self.info.setText(self.plot_info)
         if self.canvas.edit_notes:

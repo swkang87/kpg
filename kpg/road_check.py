@@ -11,6 +11,7 @@ import ezdxf
 from .design_task import _file, _verify_inputs
 from .report import sha256
 from .road_plot import KINDS, Options
+from . import road_detail_items as items
 from .road_publication import BASE_FIELDS, FIELDS, SHEET_FIELDS, inspect_plot, project_key, stem, totals
 
 
@@ -208,11 +209,20 @@ class Checked:
 def _check_table(folder, table, drawings, source, expected):
     files = table["files"]
     name, book = "도면측점표.csv", "전구간토적표.xlsx"
-    if set(files) not in ({name}, {name, book}) or table["basis"] not in drawings:
+    if set(files)-{items.FILE} not in ({name}, {name, book}) or table["basis"] not in drawings:
         raise ValueError("측점표와 토적표 파일 구성을 확인하세요.")
     for filename, digest in files.items():
         if sha256(_file(folder/filename)) != digest:
             raise ValueError(f"{filename} 파일이 변경됐습니다.")
+    if expected is not None:
+        if items.FILE in files:
+            with (folder/items.FILE).open(encoding="utf-8-sig", newline="") as stream:
+                reader = csv.DictReader(stream)
+                if (tuple(reader.fieldnames or ()) != items.FIELDS or not source.detail_table
+                        or list(reader) != source.detail_table):
+                    raise ValueError("공종별 토적표의 측점·수량·합계가 다릅니다.")
+        elif source.detail_table and drawings.get("횡단면도", {}).get("layout") == 15:
+            raise ValueError("공종별 토적표가 누락됐습니다.")
     with (folder/name).open(encoding="utf-8-sig", newline="") as stream:
         reader = csv.DictReader(stream)
         rows = list(reader)
@@ -276,6 +286,8 @@ def check(folder, source):
         doc = _read(path)
         cfg = Options(**info["options"])
         expected_options = asdict(cfg)
+        if "detail_style" not in info["options"] and info.get("layout", 1) < 15:
+            expected_options.pop("detail_style")
         if info.get("layout", 1) < 14:
             for key in ("plan_marks", "extra_marks", "plan_moves"):
                 if key not in info["options"]:
@@ -303,13 +315,13 @@ def check(folder, source):
             for key in numbering:  # 150차 이전 발행판
                 expected_options.pop(key)
         if (expected_options != info["options"] or doc.units != info["units"]
-                or doc.units != (4 if kind in KINDS[:2] else 6)
+                or doc.units != (4 if kind in KINDS[:2] and info.get("layout") != 15 else 6)
                 or len(doc.modelspace()) != info["entities"]
                 or sorted({e.dxf.layer for e in doc.modelspace()}) != info["layers"]):
             raise ValueError(f"{kind}의 단위·객체·도면층·출력 설정을 확인하세요.")
         if same:
             layout = info.get("layout", 1)
-            if layout not in range(1, 15) or (layout >= 13 and kind != "계획평면도"):
+            if layout not in range(1, 16) or (layout in (13, 14) and kind != "계획평면도"):
                 raise ValueError("지원하지 않는 도면 서식입니다.")
             plot = source.draw(kind, cfg, layout=layout)
             rows = inspect_plot(source, plot, cfg)
