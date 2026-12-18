@@ -1,6 +1,8 @@
 # KPG 공동 검토
 
-[현재 안건 KPG182-v1.0](CURRENT.md) · [182차 측점별 편경사와 측구·사면의 단면 및 계획평면도 검증](KPG182-v1.0/README.md) · [공유 이슈 #80](https://github.com/swkang87/kpg/issues/80) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG182-v1.0)
+[현재 안건 KPG183-v1.0](CURRENT.md) · [183차 편경사 산정과 측구·사면 작도, 삽입 단위 및 공종별 합계](KPG183-v1.0/README.md) · [공유 이슈 #81](https://github.com/swkang87/kpg/issues/81) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG183-v1.0)
+
+이전 안건 · [182차 측점별 편경사와 측구·사면의 단면 및 계획평면도 검증](KPG182-v1.0/README.md) · [공유 이슈 #80](https://github.com/swkang87/kpg/issues/80) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG182-v1.0)
 
 이전 안건 · [181차 계획평면도 복합 선형과 RP5 출력 대조](KPG181-v1.0/README.md) · [공유 이슈 #79](https://github.com/swkang87/kpg/issues/79) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG181-v1.0)
 
