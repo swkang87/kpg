@@ -1,6 +1,8 @@
 # KPG 공동 검토
 
-[현재 안건 KPG184-v1.0](CURRENT.md) · [184차 반경별 편경사와 반향곡선 전환점, 참조 도면 없는 측구·사면 작도](KPG184-v1.0/README.md) · [공유 이슈 #82](https://github.com/swkang87/kpg/issues/82) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG184-v1.0)
+[현재 안건 KPG185-v1.0](CURRENT.md) · [185차 반향곡선의 서로 다른 편경사와 혼합 절성토의 측구·사면 작도](KPG185-v1.0/README.md) · [공유 이슈 #83](https://github.com/swkang87/kpg/issues/83) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG185-v1.0)
+
+이전 안건 · [184차 반경별 편경사와 반향곡선 전환점, 참조 도면 없는 측구·사면 작도](KPG184-v1.0/README.md) · [공유 이슈 #82](https://github.com/swkang87/kpg/issues/82) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG184-v1.0)
 
 이전 안건 · [183차 편경사 산정과 측구·사면 작도, 삽입 단위 및 공종별 합계](KPG183-v1.0/README.md) · [공유 이슈 #81](https://github.com/swkang87/kpg/issues/81) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG183-v1.0)
 
