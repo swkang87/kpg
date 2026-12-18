@@ -16,6 +16,7 @@ from .road_link import outside
 from .road_layout import check_section
 from .road_cross_table import draw_table
 from .road_profile_sheets import _segment, _vertical
+from .road_plan_ip import draw_ips, station_text
 from .road_sheets import road_input
 from .terrain_link import notice
 from . import road_publication as publication
@@ -57,6 +58,7 @@ class Options:
     plan_step: float = 1.
     shoulders: bool = True
     grid_labels: int = 1
+    ip_boxes: bool = True
 
     def sheet_numbers(self, count):
         if (self.number_mode not in NUMBER_MODES or type(self.manual_numbers) is not str or type(self.rp_start) is not bool
@@ -89,10 +91,8 @@ def defaults(kind):
 
 
 def caption(row):
-    sta = row["station_m"]
-    km, m = divmod(round(abs(sta)*10000), 10000000)
     face = {"single": "", "before": " 직전", "after": " 직후"}[row["face"]]
-    return ("-" if sta < 0 else "") + f"{km}+{m/10000:.4f}" + face
+    return station_text(row["station_m"]) + face
 
 
 class Plot:
@@ -124,6 +124,13 @@ class Plot:
         self.numbers = []
         self.layout_checks = []
         self.issues = []
+
+    def visible_entities(self):
+        for entity in self.space:
+            if entity.dxftype() == "INSERT":
+                yield from entity.virtual_entities()
+            else:
+                yield entity
 
     def line(self, layer, a, b):
         if a != b:
@@ -585,6 +592,8 @@ def _fit_station_labels(p):
 
 def _plan(p, rows, project, line, cfg, warning):
     rp = p.layout >= 11
+    if type(cfg.ip_boxes) is not bool:
+        raise ValueError("IP 박스 출력 여부를 확인하세요.")
     if (type(cfg.grid_labels) is not int or not 1 <= cfg.grid_labels <= 1000
             or type(cfg.shoulders) is not bool or type(cfg.plan_step) not in (float, int)
             or not isfinite(cfg.plan_step) or not .01 <= cfg.plan_step <= 100000):
@@ -660,10 +669,11 @@ def _plan(p, rows, project, line, cfg, warning):
                     p.path("절성토경계", ends)
                 else:
                     raise ValueError("곡선부의 토공 끝선 연결을 확인하세요.")
+    show_ips = p.kind == "계획평면도" and p.layout >= 13
     for i, row in enumerate(rows):
         x, y = row["e_m"], row["n_m"]
         p.positions.append(dict(station=row["station_m"], face=row["face"], x=x, y=y))
-        if i in (0, len(rows)-1):
+        if not show_ips and i in (0, len(rows)-1):
             p.space.add_circle((x, y), 1., dxfattribs={"layer": "IP심볼"})
             # 시·종점 기호는 각 측점의 진행 방향을 따라 도로 바깥에 놓는다.
             along = (6 if rp else 11)*(1 if i else -1)
@@ -688,6 +698,8 @@ def _plan(p, rows, project, line, cfg, warning):
             p.text("측점문자", (x-4, y+1.5), caption(row), 1.5, width=8)
     if p.layout >= 12:
         _fit_station_labels(p)
+    if show_ips:
+        draw_ips(p, line, rows[0]["axis_station_m"], rows[-1]["axis_station_m"], cfg.ip_boxes, step)
     if warning:
         top = ys[-1]+20 if step else max(v[1] for v in pts)+20
         p.text("표제목문자", (pts[0][0], top), warning, 1.5, width=40)
@@ -735,7 +747,9 @@ class Source:
                 self.item_issue = f"공종 미산정 · {exc}"
             _verify_inputs(self.tracked)
 
-    def draw(self, kind, cfg, *, layout=12):
+    def draw(self, kind, cfg, *, layout=None):
+        if layout is None:
+            layout = 13 if kind == "계획평면도" else 12
         if cfg.column_counts is not None and (kind != "횡단면도" or layout < 5):
             raise ValueError("이 형식에는 세로줄 배치를 적용할 수 없습니다.")
         if kind not in KINDS or cfg.form not in FORMS:

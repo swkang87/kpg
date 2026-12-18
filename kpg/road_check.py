@@ -96,11 +96,24 @@ def _shape(e):
 
 def _objects(doc):
     result = Counter()
-    for e in doc.modelspace():
+
+    def signature(e):
         d = e.dxf
         layer = doc.layers.get(d.layer)
-        result[(e.dxftype(), d.layer, layer.color, layer.dxf.linetype.lower(),
-                d.color, d.linetype.lower(), round(d.ltscale, 7), _shape(e))] += 1
+        style = (e.dxftype(), d.layer, layer.color, layer.dxf.linetype.lower(),
+                 d.color, d.linetype.lower(), round(d.ltscale, 7))
+        if e.dxftype() != "INSERT":
+            return style + (_shape(e),)
+        block = e.block()
+        if (block is None or d.layer not in ("곡선정보심볼", "IP심볼") or e.attribs or e.mcount != 1
+                or any(child.dxftype() not in ("LINE", "CIRCLE", "TEXT") for child in block)):
+            raise ValueError("이 INSERT 객체는 비교를 지원하지 않습니다.")
+        return style + (d.name, _numbers(d.insert), _numbers(block.block.dxf.base_point),
+                        _numbers(d.extrusion), _numbers((d.rotation % 360, d.xscale, d.yscale, d.zscale)),
+                        tuple(sorted(signature(child) for child in block)))
+
+    for e in doc.modelspace():
+        result[signature(e)] += 1
     if not result:
         raise ValueError("모형 공간이 비어 있습니다.")
     return result
@@ -263,6 +276,8 @@ def check(folder, source):
         doc = _read(path)
         cfg = Options(**info["options"])
         expected_options = asdict(cfg)
+        if "ip_boxes" not in info["options"] and info.get("layout", 1) < 13:
+            expected_options.pop("ip_boxes")
         if info.get("layout", 1) < 11:
             for key in ("plan_step", "shoulders", "grid_labels"):
                 if key not in info["options"]:
@@ -290,7 +305,7 @@ def check(folder, source):
             raise ValueError(f"{kind}의 단위·객체·도면층·출력 설정을 확인하세요.")
         if same:
             layout = info.get("layout", 1)
-            if layout not in range(1, 13):
+            if layout not in range(1, 14) or (layout == 13 and kind != "계획평면도"):
                 raise ValueError("지원하지 않는 도면 서식입니다.")
             plot = source.draw(kind, cfg, layout=layout)
             rows = inspect_plot(source, plot, cfg)

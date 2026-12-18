@@ -144,6 +144,8 @@ class Basic(QDialog):
             self.shoulders = QCheckBox("길어깨 출력(&G)")
             self.shoulders.setChecked(cfg.shoulders)
             form.addRow("평면선형", self.shoulders)
+            if kind == "계획평면도":
+                flag("ip_boxes", "IP 박스 출력", "예(&Y)", "아니오(&N)")
             number("interval", "측점 표시간격(&S) (m)", 100000, 4)
             number("grid_step", "도각 1개의 거리(&D) (m)", 100000, 4)
             number("grid_labels", "좌표 표기 간격", 1000, low=1)
@@ -222,7 +224,7 @@ class Canvas(QGraphicsView):
         self.paper = self.selected = self.pressed = None
         scene = self.scene()
         scene.clear()
-        for entity in plot.space:
+        for entity in plot.visible_entities():
             d = entity.dxf
             aci = plot.doc.layers.get(d.layer).color
             color = QColor({1: "#ff5454", 3: "#62ee86", 4: "#59edff"}.get(aci, QColor(*aci2rgb(aci)).name()))
