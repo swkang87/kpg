@@ -17,6 +17,7 @@ _LINES = {
     "surface": ("계획 포장", "횡단_포장", 1, "#BB3448"),
     "design": ("토공선", "횡단_토공", 5, "#205DB3"),
 }
+_GUTTER = ("L형 측구", "횡단_측구", 3, "#0F8292")
 _EXTRA = {
     "formation": ("노상 상단", "횡단_노상상단", 4, "#0F8292"),
     "bottom": ("노상 하단", "횡단_노상하단", 6, "#75489A"),
@@ -79,6 +80,8 @@ def _paths(row):
         if row.get(k) and row[k] != row["design"]:
             yield k, row[k]
     yield from zip(("ripping", "blasting"), row.get("rock_lines", ()))
+    for pair in row.get("cross_detail", {}).get("gutters", ()):
+        yield "gutter", pair
 
 
 def _cross_bounds(row):
@@ -91,6 +94,8 @@ def _drawing(sections, warning=""):
     for layer, color in (("종단_계획", 1), ("종단_지반", 3), ("기준선", 8), ("주기", 7), ("미산정", 30)):
         doc.layers.add(layer, color=color)
     styles = _LINES | _EXTRA if "raw_m2" in sections[0] else _LINES
+    if "cross_detail" in sections[0]:
+        styles = dict(styles, gutter=_GUTTER)
     for _, layer, color, _ in styles.values():
         doc.layers.add(layer, color=color, lineweight=30)
     model = doc.modelspace()
@@ -231,7 +236,7 @@ def _preview(sections):
             x = point((0, 0))[0]
             d.line((x, y, x, y+span), "#8AA3B0", 2)
         for key, path in paths:
-            color = (_LINES if key in _LINES else _EXTRA)[key][-1]
+            color = _GUTTER[-1] if key == "gutter" else (_LINES if key in _LINES else _EXTRA)[key][-1]
             coords = [point(p) for p in path]
             if len(coords) >= 2:
                 d.line(coords, color, 5 if key != "stripped" else 3, joint="curve")

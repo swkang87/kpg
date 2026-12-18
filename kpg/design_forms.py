@@ -243,9 +243,10 @@ class PlanIPs(_Rows):
 class _Template(QWidget):
     edited = Signal()
 
-    def __init__(self, spec):
+    def __init__(self, spec, *, detailed=False):
         super().__init__()
         self.spec = spec
+        self.detailed = detailed
         self.fields, self.slopes = {}, {}
         layout = QVBoxLayout(self)
         layout.setContentsMargins(3, 3, 3, 3)
@@ -279,6 +280,11 @@ class _Template(QWidget):
                 key: field(i, col, spec.get(side, {}), key, title)
                 for i, key in enumerate(("width_m", "slope_pct", "extension_m"), 1)
             }
+            if detailed:
+                grade = self.fields[side]["slope_pct"]
+                grade.setReadOnly(True)
+                grade.load("측점별")
+                grade.setToolTip("선택한 측점의 차로 경사입니다. 편경사 계획에서 수정하세요.")
             self.strip[side + "_m"] = field(6, col, removal, side + "_m", title)
             edge = spec.get("edges", {}).get(side, {})
             if edge.get("path"):
@@ -291,6 +297,8 @@ class _Template(QWidget):
             self.slopes[side] = check, slope
             self._bind(check, slope)
         self._bind(self.removal, self.strip)
+        if detailed:
+            layout.insertWidget(1, _hint("차로 경사는 선택한 측점의 값입니다. 편경사 계획에서 수정하세요."))
         if paths:
             layout.addWidget(_hint("구조물 상대좌표 유지 · " + ", ".join(paths)))
         layout.addWidget(_hint("경사는 중심에서 바깥으로 내려가면 음수입니다. 사면은 높이 1당 수평 거리입니다."))
@@ -313,6 +321,8 @@ class _Template(QWidget):
         for side, fields in self.fields.items():
             data = spec.setdefault(side, {})
             for key, field in fields.items():
+                if key == "slope_pct" and self.detailed:
+                    continue
                 if key == "extension_m" and not field.text().strip():
                     data.pop(key, None)
                 else:
@@ -457,7 +467,7 @@ class RoadForms(QTabWidget):
         self.direction.setVisible(editable)
         self.direction.setEnabled(editable and not any(project.get(k) for k in (
             "changes", "overrides", "stations", "additional_stations_m", "section_edits",
-            "work_items", "pavement_boundary", "ground_features", "ground_levels"))
+            "work_items", "pavement_boundary", "ground_features", "ground_levels", "cross_detail"))
             and len(project["profile"]) == 2)
         self.direction.setToolTip("구간 지정이나 추가 공종이 없는 단순 도로에만 적용합니다.")
         if editable:
@@ -506,7 +516,7 @@ class RoadForms(QTabWidget):
         if name not in self._specs:
             return
         if name not in self._pages:
-            page = _Template(self._specs[name])
+            page = _Template(self._specs[name], detailed="cross_detail" in self._project)
             page.edited.connect(self.edited)
             self._pages[name] = page
             self.stack.addWidget(page)
@@ -515,6 +525,10 @@ class RoadForms(QTabWidget):
     def select(self, row):
         if row.get("template") in self._specs:
             self.selector.setCurrentText(row["template"])
+            if "cross_detail" in row:
+                page = self._pages[row["template"]]
+                for side, value in zip(("left", "right"), row["cross_detail"]["rates"]):
+                    page.fields[side]["slope_pct"].load(f"{value:.6f}")
 
     def _create(self, clone):
         name, ok = QInputDialog.getText(self, "표준횡단 복제" if clone else "새 표준횡단", "표준횡단 이름")

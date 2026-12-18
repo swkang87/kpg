@@ -33,8 +33,13 @@ def _key(row):
 
 def standard(project, row):
     spec = project["templates"][row["template"]]
-    return {field: spec[field] if field == "pavement_m" else
-            spec[field.split("_", 1)[0]][field.split("_", 1)[1]] for field in FIELDS}
+    values = {field: spec[field] if field == "pavement_m" else
+              spec[field.split("_", 1)[0]][field.split("_", 1)[1]] for field in FIELDS}
+    if "cross_detail" in project:
+        from designcore.road_detail import read_detail
+        left, right, *_ = read_detail(project["cross_detail"]).at(row["station_m"])
+        values.update(left_slope_pct=left, right_slope_pct=right)
+    return values
 
 
 def index_edits(project):

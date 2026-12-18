@@ -12,6 +12,7 @@ from designcore.project import parse_json, parse_project
 from designcore.quantity import calculate
 from designcore.revisions import resolve
 from designcore.road import build_profile, make_template
+from designcore import road_detail
 from designcore.road_edges import build_edges
 from designcore.road_items import build_items
 
@@ -242,6 +243,7 @@ def _generate(data, line, interval, terrain, boundary, items, *, section_cache=N
     if not isinstance(data["templates"], dict):
         raise ValueError("templates에 이름별 표준횡단을 입력하세요")
     templates = {_label(k, "표준횡단 이름"): _template(v) for k, v in data["templates"].items()}
+    detail = road_detail.read_detail(data["cross_detail"]) if "cross_detail" in data else None
     sections, rows = [], []
     individual = index_edits(data)
     levels = index_levels(data)
@@ -283,21 +285,31 @@ def _generate(data, line, interval, terrain, boundary, items, *, section_cache=N
             removal = record[:2]
         # 확장 대안의 같은 지형, 측선과 표준단면만 재사용한다. 구간량은 항상 다시 계산한다.
         level = levels.pop((s, face), None)
-        cacheable = section_cache is not None and not features and not level
+        cacheable = section_cache is not None and not features and not level and not detail
         if cacheable:
             key_cache = (terrain, position, template, edges, items, fh,
                          (tuple(removal[0]), removal[1]) if removal else None)
         if cacheable and key_cache in section_cache:
             original, ground, applied, stripped, design = section_cache[key_cache]
         else:
-            base = template.design(fh)
+            if detail:
+                surface, base, edges, info = road_detail.section(
+                    detail, s, template, edges, fh, change["values"] if change else {})
+            else:
+                base = template.design(fh)
             original = _observe(terrain, position, edges, base)
             ground, applied = apply_features(original, features, s, face)
             if level:
                 if applied:
                     raise ValueError(f"{s:g} m 보완 지반과 직접 입력 지반고가 겹칩니다")
                 ground = apply_level(ground, position, level)
-            stripped, design = edges.extend(base, items.strip(template, ground, bands=removal))
+            terrain_line = items.strip(template, ground, bands=removal)
+            stripped, design = edges.extend(base, terrain_line)
+            if detail:
+                full_ground = ground
+                if not stripped:
+                    raise ValueError(f"{s:g} m 측구 밖 사면 교점이 없습니다. 지형과 탐색 폭을 확인하세요.")
+                stripped, design = road_detail.finish(detail, edges, terrain_line, design, info)
             if stripped:
                 ground = clip(ground, design[0].offset_m, design[-1].offset_m)
             if cacheable and len(section_cache) < 10000:
@@ -312,10 +324,13 @@ def _generate(data, line, interval, terrain, boundary, items, *, section_cache=N
             "left_width_m": template.left.width_m, "right_width_m": template.right.width_m,
             "ground_z_m": next((p.elevation_m for p in ground if p.offset_m == 0), None),
             "ground": _pairs(ground), "stripped": _pairs(stripped),
-            "surface": _pairs(template.surface(fh)), "design": _pairs(design),
+            "surface": _pairs(surface if detail else template.surface(fh)), "design": _pairs(design),
             "feature_ids": list(applied),
             "ground_source": ", ".join(roles[k] for k in applied) or "terrain",
         }
+        if detail:
+            row["cross_detail"] = info
+            row["full_ground"] = _pairs(full_ground)
         if level:
             row.update(ground_source="manual_" + level["scope"], feature_ids=["ground_level"],
                        original_ground=_pairs(original), ground_level=level)
@@ -412,7 +427,7 @@ def _validate(data):
             "alignment terrain profile templates template",
             "stations axis_stations_m additional_stations_m overrides changes standards quantity_policy geometry_checks "
             "change_note scenario_role base_revision ground_features pavement_boundary work_items reference "
-            "geometry_reviews section_edits removal_by_station ground_levels section_lines")
+            "geometry_reviews section_edits removal_by_station ground_levels section_lines cross_detail")
     if data["schema_version"] != "KPG-road/1" or data["length_unit"] != "m":
         raise ValueError("도로 입력에는 KPG-road/1 규격과 길이 단위 m를 사용하세요")
     _label(data["alignment_id"], "노선명")

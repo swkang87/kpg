@@ -60,6 +60,8 @@ def example(parent):
 def from_road(data, path, tracked, *, keep_edges=False):
     """단순한 도로의 선형·종단·지형·포장·철거를 복사한다. 해석 못하는 조건은 넘기지 않는다."""
     design_road._validate(data)
+    if "cross_detail" in data:
+        raise ValueError("L형 측구 1의 공종별 분리는 미지원입니다. 도로 설계의 형상 기준 절성토 합계를 확인하세요.")
     base = "name alignment_id horizontal_crs vertical_datum length_unit alignment terrain profile template".split()
     extras = data.keys() - set(base) - set("schema_version revision templates changes overrides stations work_items quantity_policy".split())
     if keep_edges:

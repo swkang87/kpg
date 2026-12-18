@@ -15,6 +15,7 @@ from .report import sha256
 from .road_link import outside
 from .road_layout import check_section
 from .road_cross_table import draw_table
+from . import road_detail_plot
 from .road_profile_sheets import _segment, _vertical
 from .road_plan_ip import draw_ips, station_text
 from .road_plan_marks import apply_moves, draw_marks
@@ -281,9 +282,12 @@ def _cross(p, rows, cfg, warning):
         if not cfg.ground_only:
             if r["stripped"] != r["ground"]:
                 yield "철거후지반", r["stripped"]
-            if r["surface"] != r["design"]:
-                yield "횡단계획선", r["surface"]
-            yield "토공선" if r["surface"] != r["design"] else "횡단계획선", r["design"]
+            if "cross_detail" in r:
+                yield from road_detail_plot.cross_paths(r)
+            else:
+                if r["surface"] != r["design"]:
+                    yield "횡단계획선", r["surface"]
+                yield "토공선" if r["surface"] != r["design"] else "횡단계획선", r["design"]
             for segment in r.get("cad_lines", ()):
                 yield "사용자요소", segment
     points = [(abs(x)*sx, (z-r["ground_z_m"])*sy) for r in rows for _, pts in paths(r) for x, z in pts]
@@ -377,7 +381,9 @@ def _cross(p, rows, cfg, warning):
         if p.numbers:
             p.positions[-1]["drawing_number"] = p.numbers[page]
         def xy(x, z):
-            return (cx+x*sx, gy+(z-base)*sy)
+            point = cx+x*sx, gy+(z-base)*sy
+            # DWG 재저장 시 이진 부동소수점이 검산 자릿수의 경계를 넘지 않도록 한다.
+            return tuple(round(v, 7) for v in point) if "cross_detail" in r else point
         if drawing:
             if cfg.grid:
                 for j in range(ceil(-half/10), floor(half/10)+1):
@@ -386,7 +392,7 @@ def _cross(p, rows, cfg, warning):
                     p.line("보조그리드선", (cx-half, gy+10*j), (cx+half, gy+10*j))
             p.line("중심선", (cx, gy-1), (cx, gy+1))
             for layer, pts in paths(r):
-                if layer == "사용자요소":
+                if layer in ("사용자요소", "측구구조물"):
                     p.line(layer, xy(*pts[0]), xy(*pts[1]))
                 else:
                     points = [xy(x, z) for x, z in pts]
@@ -399,9 +405,15 @@ def _cross(p, rows, cfg, warning):
                             raise ValueError(f'{caption(r)}은 좌측 표시 간격을 검증한 평탄 절토 조건이 아닙니다.')
                         points[0] = (x+.5, y)
                         p.positions[-1]["left_gap_mm"] = .5
-                    p.path(layer, points)
+                    if "cross_detail" in r and layer == "횡단계획선":
+                        for a, b in pairwise(points):
+                            p.line(layer, a, b)
+                    else:
+                        p.path(layer, points)
             if not cfg.ground_only:
                 for index, step in ((0, 1), (-1, -1)):
+                    if "cross_detail" in r:
+                        continue
                     x, z = r["design"][index]
                     x0, z0 = r["design"][index+step]
                     # 사면 교점에 수직 벽을 덧그리지 않는다. 실제 마지막 선분의 비율을 기입한다.
@@ -650,8 +662,11 @@ def _plan(p, rows, project, line, cfg, warning):
             for y in ys:
                 p.line("도각선", (xs[0], y), (xs[-1], y))
     p.space.add_lwpolyline(axis, format="xyb", dxfattribs={"layer": "선형중심선"})
+    detailed = p.kind == "계획평면도" and "cross_detail" in rows[0]
+    if detailed:
+        road_detail_plot.draw_plan(p, rows, line, cfg, data["segments"])
     remaining = 200000
-    for side in ("left", "right"):
+    for side in (() if detailed else ("left", "right")):
         sign = -1 if side == "left" else 1
         for seg, a, b in zip(data["segments"], rows, rows[1:]):
             edge = seg[side+"_edge"]
@@ -799,6 +814,11 @@ class Source:
                 raise ValueError("임의 횡단면의 측점 순서, 중복 및 범위를 확인하세요.")
             rows = [self.rows[i] for i in order]
         p = Plot(kind, layout)
+        if "cross_detail" in self.project:
+            layers = {"횡단면도": {"측구구조물": 3, "땅깎기선": 4, "흙쌓기선": 4},
+                      "계획평면도": {"중앙분리대선": 4, "L형측구1": 3, "절토사면": 1, "성토사면": 3}}
+            for layer, color in layers.get(kind, {}).items():
+                p.doc.layers.add(layer, color=color)
         if kind == "횡단면도":
             if self.item_issue and cfg.form != FORMS[1]:
                 p.issues.append(self.item_issue)

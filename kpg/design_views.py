@@ -336,13 +336,18 @@ class DesignViews(QWidget):
         for key, color, name in (("ground", _GROUND, "원지반"), ("stripped", _STRIP, "철거 후"),
                                  ("surface", _PAVE, "포장"), ("design", _BED, "토공선")):
             points = self._row.get(key)
+            if key == "ground" and self._row.get("cross_detail"):
+                points = self._row["full_ground"]
             if not points or key == "stripped" and points == self._row.get("ground"):
                 continue
             dashed = key in ("surface", "stripped") or (key == "design" and bool(self._row.get("issue")))
             if key == "ground" and self._row.get("ground_level"):
                 name = "입력 지반"
             self._cross.append((color, name, _path(points), dashed))
-        points = _points(point for key in ("entered_ground", "ground", "stripped", "surface", "design")
+        if detail := self._row.get("cross_detail"):
+            drains = _path(p for segment in detail["gutters"] for p in (*segment, (None, None)))
+            self._cross.append(("#61e1f9", "L형측구", drains, False))
+        points = _points(point for key in ("entered_ground", "full_ground", "ground", "stripped", "surface", "design")
                          for point in self._row.get(key) or ())
         points.extend(p for line in self._row.get("cad_lines", []) for p in line)
         self._bounds[2] = _bounds(points)

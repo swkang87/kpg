@@ -20,7 +20,7 @@ _FORMAT = "KPG-design-backup/1"
 _TIME = "%Y%m%dT%H%M%S%fZ"
 _NAME = re.compile(r"([0-9]{8}T[0-9]{12}Z)-([0-9a-f]{64})\.json")
 _ROAD = {"profile", "templates", "template", "changes", "overrides", "section_edits", "additional_stations_m",
-         "standards", "geometry_checks", "geometry_reviews", "ground_levels"}
+         "standards", "geometry_checks", "geometry_reviews", "ground_levels", "cross_detail"}
 _SITE = {"axis", "blocks"}
 
 

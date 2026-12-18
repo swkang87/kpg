@@ -38,9 +38,10 @@ def station_values(project, profile, row):
         return None
 
     s, gh, fh = row["station_m"], row["ground_z_m"], row["design_z_m"]
+    rates = (row["cross_detail"]["rates"] if "cross_detail" in row else
+             (float(spec["left"]["slope_pct"]), float(spec["right"]["slope_pct"]), None, None))
     values = (s, gh, fh, profile.grade_pct(s), None if gh is None else fh-gh,
-              end("left", 0), end("right", -1), None, None,
-              float(spec["left"]["slope_pct"]), float(spec["right"]["slope_pct"]), None, None)
+              end("left", 0), end("right", -1), None, None, *rates)
     return (caption(row), *(UNKNOWN if x is None else f"{x:.6f}" for x in values),
             f'{row["n_m"]:.5f}', f'{row["e_m"]:.5f}', azimuth(row))
 
@@ -86,6 +87,7 @@ class Preview(QWidget):
         lines = [(ground, "#60ef91"), (r["design"], "#ff6259")]
         if r["surface"] != r["design"]:
             lines.append((r["surface"], "#ffe075"))
+        lines.extend((line, "#61e1f9") for line in r.get("cross_detail", {}).get("gutters", ()))
         points = [pt for line, _ in lines for pt in line]
         if not points:
             return

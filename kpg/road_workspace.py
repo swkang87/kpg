@@ -464,6 +464,8 @@ class RoadBar(QWidget):
         profile.addAction("지반고/측점(&G)", lambda: self.show_view(4))
         profile.addAction("선형계획(&V)", lambda: self.show_view(1))
         link(profile, "종단면도(&D)", editor.book, lambda: show_drawing(editor, "종단면도"))
+        banking = menu.addMenu("편경사/확폭(&S)")
+        self.detail = banking.addAction("편경사 계획 · 포장/측구/사면...", self.edit_detail)
         self.cross = cross = menu.addMenu("횡단(&C)")
         base = cross.addMenu("기본자료입력(&B)")
         self.cross_ground = base.addAction("횡단지반고입력(&G)", self.edit_ground)
@@ -490,6 +492,7 @@ class RoadBar(QWidget):
         self.earth_menu, self.earth_actions = commands(menu, lambda key: editor.open_mass(command=key))
         self.paving = menu.addMenu("도로폭/포장(&P)")
         self.adjust = self.paving.addAction("도로폭 조정(&W)", self.adjust_width)
+        self.paving.addAction(self.detail)
         self.adjust.setShortcut("Ctrl+W")
         analysis = menu.addMenu("설계분석/규칙참조(&A)")
         link(analysis, "기준 검토...", editor.review_button)
@@ -598,6 +601,20 @@ class RoadBar(QWidget):
         self.sync()
         self.ed.edit_section(side_change=(side, key))
 
+    def edit_detail(self):
+        from .road_detail_dialog import DetailDialog
+        ed = self.ed
+        ed._commit_focus()
+        if not self.detail.isEnabled() or not ed.record or ed.doc.site:
+            return
+        dialog = DetailDialog(ed)
+        try:
+            if dialog.exec():
+                self.show_view(2)
+                ed._change(dialog.updated)
+        finally:
+            dialog.deleteLater()
+
     def adjust_width(self):
         ed = self.ed
         if not self.adjust.isEnabled() or not ed.record:
@@ -695,6 +712,7 @@ class RoadBar(QWidget):
         self.reload_ground.setEnabled(ready)
         self.cross_ground.setEnabled(ready)
         self.station_info.setEnabled(ready)
+        self.detail.setEnabled(ready)
         planning = ed.views.focus_plot == 2
         can_draw = planning and ready and not ed.views._overlay
         if not can_draw:
