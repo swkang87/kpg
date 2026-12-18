@@ -1,6 +1,8 @@
 # KPG 공동 검토
 
-[현재 안건 KPG179-v1.1](CURRENT.md) · [179차 원곡선 RP 실측과 비대칭 단면 비교 계속](KPG179-v1.1/README.md) · [공유 이슈 #77](https://github.com/swkang87/kpg/issues/77) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG179-v1.1)
+[현재 안건 KPG180-v1.0](CURRENT.md) · [180차 계획평면도 원곡선 제원과 직원 출력 확인](KPG180-v1.0/README.md) · [공유 이슈 #78](https://github.com/swkang87/kpg/issues/78) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG180-v1.0)
+
+이전 안건 · [179차 원곡선 RP 실측과 비대칭 단면 비교 계속](KPG179-v1.1/README.md) · [공유 이슈 #77](https://github.com/swkang87/kpg/issues/77) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG179-v1.1)
 
 이전 안건 · [179차 배포 전 공동 검토와 직원 첫 사용의 중단 지점 확인](KPG179-v1.0/README.md) · [공유 이슈 #76](https://github.com/swkang87/kpg/issues/76) · [의견 찾기](https://github.com/swkang87/kpg/issues?q=is%3Aissue%20in%3Atitle%20KPG179-v1.0)
 
