@@ -9,6 +9,7 @@ from ezdxf.enums import TextEntityAlignment
 from shapely.geometry import Polygon
 
 from designcore.section_regions import regions
+from . import ground_quality
 from .civil_sheets_layout import MAX_PAGES
 from .sheet_template import arrange, dimensions
 
@@ -219,6 +220,13 @@ class _Drawing:
                 continue
             if len(vertices) >= 2:
                 add(role, vertices)
+        # 계산선 위에 덧그리는 표시다. 식별자가 없으므로 DXF 재검산의 단면적에는 들어가지 않는다.
+        for points in ground_quality.spans(row):
+            vertices = project(points)
+            if len(vertices) >= 2:
+                # 색을 못 가려도 보이도록 지반선 위아래에 나란히 긋는다.
+                for shift in (-.25*self.h, .25*self.h):
+                    self.model.add_lwpolyline([(x, y+shift) for x, y in vertices], dxfattribs=self.layer("warning"))
 
     def dimensions(self, row, entry):
         x, _, end, top = entry["bbox"]
@@ -314,7 +322,10 @@ class _Drawing:
                 note += f"     계획고 {fmt(ends[0][1])} ~ {fmt(ends[-1][1])} m"
         if row.get("feature_ids"):
             note += "     지반 보완"
-        self.text(x, right, y+1.5*h, note, .9*h, "axis")
+        flag = row.get("ground_note", "") if "ledger" not in row else ""
+        if row["length_m"] and not entry["issue"] and row.get("terrain_span", {}).get("blocked"):
+            flag = "앞 구간 빠짐 (지형 결측)" + ("     " + flag if flag else "")
+        self.text(x, right, y+1.5*h, note + ("     " + flag if flag else ""), .9*h, "warning" if flag else "axis")
         self.tracking = None
 
 
@@ -331,6 +342,8 @@ def draw(path, rows, manifest):
             drawing.frame(last)
         if entry["issue"]:
             manifest["issues"].append(f'{entry["label"]}   {entry["issue"]}')
+        if row.get("ground_note") and "ledger" not in row:
+            manifest["issues"].append(f'{entry["label"]}   {row["ground_note"]}')
         drawing.section(row, entry)
     w, h = dimensions(cfg)
     drawing.doc.set_modelspace_vport(height=h*1.12, center=(w/2, h/2))

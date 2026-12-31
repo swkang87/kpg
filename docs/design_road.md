@@ -121,3 +121,5 @@ python -m kpg design-run --project "도로 검산/생성 폴더/design.json" --o
 ```
 
 [야장 계산](design.md)과 [판 비교](design_revisions.md)의 선택 항목인 `standards`, `geometry_checks`, `quantity_policy`, `base_revision`, `scenario_role`, `change_note`를 지원한다. 재현판은 `existing_only`를 쓰며 기본 경고 모드는 전환점을 임의로 추가하지 않는다. 환산 전 순토량은 절토에서 성토를 뺀 단순 차이다. 설계기준과 기하 검토 조건은 별도로 입력한다. 결과 생성만으로 설계기준 적합성이나 현장 정확도가 확인되지는 않는다.
+
+보간하거나 의심스러운 지면의 표시와 빈 구간이 있을 때의 부분 산정은 [지면 확인 안내](ground_check.md)를 본다.

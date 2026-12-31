@@ -78,3 +78,5 @@ python -m kpg design-drawings --project "편집판/history.json" --previous "$fi
 ```
 
 마지막 명령에서 `편집판`은 실제 저장한 폴더로 바꾼다. Windows 실행판은 [실행 안내](windows_portable.md)를 따른다. 종료 코드 0은 발행 시 경고 없음, 3은 검토할 사항이 있는 발행본을 의미한다. 법령·과업 적합 판정은 별도다. 도면과 계산판의 좌표·수량 불일치나 입력 오류가 있으면 새 결과를 발행하지 않는다.
+
+보간하거나 의심스러운 지면의 표시와 빈 구간이 있을 때의 부분 산정은 [지면 확인 안내](ground_check.md)를 본다.

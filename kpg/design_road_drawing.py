@@ -7,6 +7,7 @@ import ezdxf
 from PIL import Image, ImageDraw, ImageFont, PngImagePlugin
 
 from .cad_preview import _korean_font
+from . import ground_quality
 from .config import InputError
 
 
@@ -25,6 +26,7 @@ _EXTRA = {
     "blasting": ("발파암", "횡단_발파암", 8, "#647585"),
     "step_path": ("층따기", "횡단_층따기", 200, "#B53282"),
 }
+_CHECK = "#D92B2B"
 _INK, _MUTED, _GRID = "#12334A", "#516A7A", "#D8E2E9"
 
 
@@ -53,6 +55,8 @@ def _label(row):
     text = f'{row["station_label"]} {_FACE[row["face"]]}'.strip()
     if row.get("warnings"):
         return text + "  (검토 필요)"
+    if row.get("ground_note"):
+        return text + "  (지반 확인)"
     return text + "  (지반 보완)" if row.get("feature_ids") else text
 
 
@@ -91,7 +95,7 @@ def _cross_bounds(row):
 def _drawing(sections, warning=""):
     doc = ezdxf.new("R2010", units=ezdxf.units.M)
     doc.styles.add("KPG_KR", font="malgun.ttf")
-    for layer, color in (("종단_계획", 1), ("종단_지반", 3), ("기준선", 8), ("주기", 7), ("미산정", 30)):
+    for layer, color in (("종단_계획", 1), ("종단_지반", 3), ("기준선", 8), ("주기", 7), ("미산정", 30), ("지반_확인", 1)):
         doc.layers.add(layer, color=color)
     styles = _LINES | _EXTRA if "raw_m2" in sections[0] else _LINES
     if "cross_detail" in sections[0]:
@@ -160,11 +164,15 @@ def _drawing(sections, warning=""):
         note(left, ceiling-2*t, f'{_label(s)}    |    누가거리 {s["station_m"]:.3f} m',
              1.3*t, limit=2*half)
         note(left, ceiling-5*t, _levels(s), t)
-        note(left, ceiling-8*t, _quantities(s), t, "미산정" if _missing(s) else "주기", limit=2*half)
+        flag = "    " + s["ground_note"] if s.get("ground_note") else ""
+        note(left, ceiling-8*t, _quantities(s) + flag, t, "미산정" if _missing(s) else "지반_확인" if s.get("ground_note") else "주기", limit=2*half)
         note(left, baseline-3*t, f"기준고 {datum:.3f} m    |    횡거리 우측 (+)    |    높이 배율 1", t)
         note(center, baseline-1.4*t, "0", t*.8)
         for key, path in _paths(s):
             line(styles[key][1], [(center+x, baseline+z-datum) for x, z in path])
+        for path in ground_quality.spans(s):
+            model.add_lwpolyline([(center+x, baseline+z-datum) for x, z in path],
+                                 dxfattribs={"layer": "지반_확인", "const_width": .25*t})
     width = max(step*columns, x1-x0+12*h, 60*h)
     ymin, ymax = baseline-6*t, high+10*h
     doc.set_modelspace_vport(height=max(ymax-ymin, width*.8)*1.1, center=(x0+width/2, (ymin+ymax)/2))
@@ -175,6 +183,9 @@ def _samples(sections):
     # 장애 구간과 전후 경계를 우선하고 남은 자리는 멀리 떨어진 단면으로 채운다.
     selected = set()
     missing = next((i for i, s in enumerate(sections) if _missing(s) or s.get("warnings")), None)
+    if missing is None:
+        missing = max((i for i, s in enumerate(sections) if s.get("ground_note")), default=None,
+                      key=lambda i: sections[i]["interpolated_m"] + sections[i]["rough_m"])
     if missing is not None:
         selected.add(missing)
     for i, s in enumerate(sections[:-1]):
@@ -214,7 +225,7 @@ def _preview(sections):
             text += "…"
         d.text((x, y), text, fill=color, font=f, anchor=anchor, stroke_width=int(bold))
 
-    def chart(y, span, bounds, paths, profile=False):
+    def chart(y, span, bounds, paths, profile=False, marks=()):
         x0, z0, x1, z1 = bounds
         if x1 == x0:
             x0, x1 = x0-1, x1+1
@@ -243,6 +254,8 @@ def _preview(sections):
             if len(coords) < 25:
                 for x, z in coords:
                     d.ellipse((x-5, z-5, x+5, z+5), color)
+        for path in marks:
+            d.line([point(p) for p in path], _CHECK, 13, joint="curve")
         return sy/sx
 
     d.rectangle((0, 0, 1200, 152), _INK)
@@ -250,6 +263,8 @@ def _preview(sections):
     label(48, 103, "종단과 횡단", 48, "white", bold=True)
     missing = sum(_missing(s) for s in sections)
     state = f"미산정 {missing:,}단면"
+    if flagged := sum(bool(s.get("ground_note")) for s in sections):
+        state += f"  ·  지반 확인 {flagged:,}단면"
     if "raw_m2" in sections[0]:
         state = f"시산 · 확인 {sum(bool(r['warnings']) for r in sections)}단면"
     label(1150, 103, f"전체 {len(sections):,}단면    /    {state}", 31, "white", "rm", 650)
@@ -268,10 +283,13 @@ def _preview(sections):
         y = 744 + 396*j
         d.rounded_rectangle((30, y, 1170, y+372), 19, "white")
         label(64, y+44, _label(row), 33, bold=True, width=530)
-        label(1135, y+44, _quantities(row), 27, "#A33F19" if _missing(row) else _INK, "rm", 505)
-        label(64, y+94, f'누가 {row["station_m"]:.3f} m    /    {_levels(row)}', 26, _MUTED, width=794)
+        label(1135, y+44, _quantities(row), 27, "#A33F19" if _missing(row) or row.get("ground_note") else _INK, "rm", 505)
+        if row.get("ground_note"):
+            label(64, y+94, row["ground_note"], 26, _CHECK, width=794)
+        else:
+            label(64, y+94, f'누가 {row["station_m"]:.3f} m    /    {_levels(row)}', 26, _MUTED, width=794)
         paths = [(k, p) for k, p in _paths(row) if k != "stripped" or p != row["ground"]]
-        scale = chart(y+151, 158, _cross_bounds(row), paths)
+        scale = chart(y+151, 158, _cross_bounds(row), paths, marks=ground_quality.spans(row))
         label(1135, y+94, f"높이 배율 {scale:.3g}배", 25, _MUTED, "rm", 248)
     if "raw_m2" in sections[0]:
         for j, (text, _, _, color) in enumerate(_EXTRA.values()):

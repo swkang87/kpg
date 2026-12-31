@@ -84,7 +84,7 @@ def _identity(ws, fmt, row, section):
     _number(ws, fmt, row, 4, section.station_m)
 
 
-def _main(book, theme, fmt, table):
+def _main(book, theme, fmt, table, notes):
     title = f"토적표    ·    양단면평균법       {table.name}    /    {table.revision}"
     ws = _sheet(book, theme, fmt, "본표", title,
                 ["노선 ID", "측점 ID", "측점명", "구분", "누가거리\n(m)", "절토 면적\n(㎡)", "성토 면적\n(㎡)",
@@ -112,6 +112,9 @@ def _main(book, theme, fmt, table):
             _number(ws, fmt, r, 12+j, getattr(item, f"cumulative_{field}_m3"), formula, total=True)
         if item.issue or item.cumulative_cut_m3 is None:
             note = item.issue or ("구간 미산정" if item.cut_m3 is None else "이전 결측으로 누가 미산정")
+            _text(ws, r, 14, note, fmt["alert"])
+            ws.set_row(r, 42)
+        elif note := notes.get((sec.alignment_id, sec.station_id, sec.face)):
             _text(ws, r, 14, note, fmt["alert"])
             ws.set_row(r, 42)
         elif item.is_transition:
@@ -211,7 +214,7 @@ def _totals(book, theme, fmt, table):
             _text(ws, r, 11, "검토용", fmt["note"])
 
 
-def write_table(path: Path, table: EarthworkTable) -> None:
+def write_table(path: Path, table: EarthworkTable, notes: dict | None = None) -> None:
     """임시 양식에 표 데이터와 수식을 함께 기록한다. 재계산이 없는 뷰어도 수량을 읽을 수 있다."""
     theme = json.loads(files("designcore").joinpath("resources", "workbook.json").read_text(encoding="utf-8"))
     count = sum(len(row.section.ground) + len(row.section.design) for row in table.rows)
@@ -224,7 +227,7 @@ def write_table(path: Path, table: EarthworkTable) -> None:
     try:
         with output, Workbook(output, options) as book:
             fmt = _formats(book, theme)
-            _main(book, theme, fmt, table)
+            _main(book, theme, fmt, table, notes or {})
             _suggestions(book, theme, fmt, table)
             _metadata(book, theme, fmt, table.records)
             _points(book, theme, fmt, table, count)

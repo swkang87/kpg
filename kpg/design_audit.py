@@ -101,10 +101,12 @@ def _check_group(line, item, rows, reported, site):
         volume = None
         if prev and area is not None and prev["area_m2"] is not None:
             volume = _volume(prev["area_m2"], area, length)
+        if row.get("held"):
+            volume = None  # 양 끝 단면이 있어도 사이 지형이 비면 구간량이 없어야 한다.
         _check(row["volume_m3"], volume, label + " 구간량")
         prev = row
     complete = (any(r["length_m"] for r in rows)
-                and all(not r["issue"] and r["area_m2"] is not None for r in rows))
+                and all(not r["issue"] and not r.get("held") and r["area_m2"] is not None for r in rows))
     expected = fsum(r["volume_m3"] for r in rows[1:]) if complete else None
     _check(reported, expected, f"{line} {item} 합계")
 
@@ -125,7 +127,8 @@ def _groups(data):
         for item in ("cut", "fill"):
             groups[line, item].append(dict(kpg_row=n, station_m=origin["station_m"], face=origin["face"],
                                            length_m=row["length_m"], area_m2=row[item+"_m2"],
-                                           volume_m3=row[item+"_m3"], issue=row["issue"]))
+                                           volume_m3=row[item+"_m3"], issue=row["issue"],
+                                           held=road and row.get("terrain_span", {}).get("blocked", False)))
     for total in data["totals" if fmt == _TABLE else "summaries"]:
         line = _ident(total["block_id" if site else "alignment_id"])
         for item in ("cut", "fill"):

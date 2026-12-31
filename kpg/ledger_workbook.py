@@ -133,6 +133,10 @@ class _Ledger:
         from .terrain_link import UNVERIFIED
         if UNVERIFIED in self.p.get("source_issues", ()):
             line = UNVERIFIED + "   |   " + line
+        if flagged := sum(bool(r.get("ground_note")) for r in self.rows):
+            line = f"지반 확인 {flagged}단면 (비고와 검산표)   |   " + line
+        if any(r.get("interval_hold") for r in self.rows):
+            line = "부분 산정 · 전체 수량 아님   |   " + line
         self.merge(s, 1, 0, end, line, "sub")
         s.set_row(1, max(24, 15*ceil(_width(line)/(sum(widths)*.86))))
         s.set_row(0, max(31, 21*ceil(_width(title+heading("name")+"     /     ")/(sum(widths[:tag])*.63)),
@@ -225,13 +229,24 @@ class _Ledger:
                 if first:
                     s.write_blank(i, c+1, None, self.f["missing"])
                     continue
+                if data.get("interval_hold"):
+                    # 양 끝 단면이 있어도 엑셀이 다시 계산해 빠진 구간을 채우지 못하게 문자로 남긴다.
+                    _text(s, i, c+1, "빠짐", self.f["hold"])
+                    continue
                 expr = _qty(self.policy, f"({a}{n-1}+{a}{n})*C{n}/2")
                 guarded = f'IF(COUNT({a}{n-1}:{a}{n},C{n})=3,{expr},"")'
                 self.num(s, i, c+1, data["amounts"][key], guarded)
             tag = _FACE[data["face"]] if data["face"]!="single" else "시점" if first else ""
             if any(data[_SOURCE[k]] is None for k in keys):
                 tag = (tag+" 미확인").strip()
-            _text(s, i, last, tag, self.f["hold" if "미확인" in tag else "unit" if tag else "mid"])
+            hold = "미확인" in tag
+            for flag in ("앞 구간 빠짐" if data.get("interval_hold") else "", data.get("ground_note", "")):
+                if flag:
+                    tag, hold = (tag+"\n"+flag).strip(), True
+            _text(s, i, last, tag, self.f["hold" if hold else "unit" if tag else "mid"])
+            if data.get("interval_hold") or data.get("ground_note"):
+                lines = sum(ceil(_width(part)/max(1, widths[last]-1)) for part in tag.splitlines())
+                s.set_row(i, min(405, max(21, 14*lines+4)))
         end = 4+len(self.rows)
         for r, label in ((end, "구간 합계"), (end+1, "표기 합계")):
             s.set_row(r, 22)
@@ -310,7 +325,11 @@ class _Ledger:
                 _text(s,i,3,"미산정",self.f["hold"])
             i += 1
         self.section(s, i, _label(self.policy)+"   /   공제 후 물량은 별도 원량     ·     "+("증감 = 현재 − 이전" if old else "최초판으로 이전 수량과 증감은 공란입니다."),"sub")
-        self.section(s, i+1, f"노선·블록 {self.routes}개     /     단면 {len(self.rows)}개     /     산정 거리 {self.length:,.3f} m     /     검토 사항 {len(self.r['issues'])}건     ·     검산표에서 계산 근거를 확인하세요.")
+        held = fsum(r["distance_m"] for r in self.rows if r.get("interval_hold"))
+        reach = f"산정 거리 {self.length-held:,.3f} m"
+        if held:
+            reach += f" (전체 {self.length:,.3f} m 중 {held:,.3f} m 빠짐)"
+        self.section(s, i+1, f"노선·블록 {self.routes}개     /     단면 {len(self.rows)}개     /     {reach}     /     검토 사항 {len(self.r['issues'])}건     ·     검산표에서 계산 근거를 확인하세요.")
 
     def flow(self):
         s = self.sheet("토공유동표", [16,12,12,12,14,14,14,14,14,14], "재료별 토공유동표",

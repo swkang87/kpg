@@ -27,7 +27,7 @@ def _read(path, tracked):
     return data, tracked[path]
 
 
-def _source(path, raw, folder):
+def _source(path, raw, folder, partial=False):
     if raw.get("format") == "KPG-ledger/1":
         return raw
     from .ledger_sources import convert
@@ -38,7 +38,7 @@ def _source(path, raw, folder):
         module = {"KPG-road/1": design_road, "KPG-site/1": design_site}.get(version, design_task)
         # 원설계의 산출물과 그 참조 자료의 지문도 같은 실행 폴더에 남긴다.
         _, raw = module.run(path, folder / "design")
-    return convert(raw)
+    return convert(raw, partial=partial)
 
 
 def _calculate(p):
@@ -93,7 +93,7 @@ def _previous(path, tracked):
     return prev, digest
 
 
-def run(path, output, previous=None, *, site_review=None):
+def run(path, output, previous=None, *, site_review=None, partial=False):
     from .ledger_workbook import write
 
     path = Path(path)
@@ -102,7 +102,7 @@ def run(path, output, previous=None, *, site_review=None):
     before, old_digest = _previous(previous, tracked) if previous else (None, None)
 
     def publish(folder):
-        project = _source(path, raw, folder)
+        project = _source(path, raw, folder, partial)
         report = dict(format=_FORMAT, version=__version__, project=project,
                       input_sha256=digest, previous_sha256=old_digest,
                       changes=None, **_calculate(project))
@@ -118,7 +118,8 @@ def run(path, output, previous=None, *, site_review=None):
         report["result_sha256"] = fingerprint(report)
         _save(folder / "project.json", project)
         _save(folder / "ledger.json", report)
-        write(folder / "ledger.xlsx", dict(report, site_review=site_review) if site_review else report)
+        name = "ledger_partial.xlsx" if partial and any("interval_hold" in s for s in project["sections"]) else "ledger.xlsx"
+        write(folder / name, dict(report, site_review=site_review) if site_review else report)
         _verify_inputs(tracked)
         return report
 
@@ -126,9 +127,13 @@ def run(path, output, previous=None, *, site_review=None):
 
 
 def command(args):
-    folder, report = run(args.project, args.output, args.previous)
+    folder, report = run(args.project, args.output, args.previous, partial=args.partial)
     from .terrain_link import UNVERIFIED
-    print(f"관보 토적표  {folder / 'ledger.xlsx'}")
+    path, = folder.glob("ledger*.xlsx")
+    print(f"관보 토적표  {path}")
+    for note in report["project"].get("source_issues", ()):
+        if note.startswith(("부분 산정", "빠진 구간")):
+            print(note)
     if UNVERIFIED in report["project"].get("source_issues", ()):
         print(UNVERIFIED)
     for key, label in (("cut_m3", "절토"), ("fill_m3", "성토"), ("net_m3", "순토량(환산계수 미적용)")):
