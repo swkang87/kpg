@@ -158,6 +158,26 @@ def _cut(g, rocks, fh, start, rules, events):
     raise ValueError("절토 사면 반복 한도 초과")
 
 
+def _bench_hit(g, start, end):
+    """지반 위에서 바깥으로 놓는 소단 선분이 지반에 처음 닿는 점."""
+    (x, z), (u, v) = start, end
+    if u == x:
+        level = max([h for p, h in g if p == x] or [height(g, x)])
+        return (x, level) if v <= level <= z else None
+    marks = [(x, height(g, x, outward=True))]+[p for p in g if x < p[0] <= u]
+    if marks[-1][0] < u:
+        marks.append((u, height(g, u)))
+    gaps = [z+(v-z)*(p-x)/(u-x)-h for p, h in marks]
+    for i, gap in enumerate(gaps):
+        if gap <= 1e-9:
+            if not i or gap >= -1e-9:
+                at = marks[i][0]
+            else:
+                at = marks[i-1][0]+(marks[i][0]-marks[i-1][0])*gaps[i-1]/(gaps[i-1]-gap)
+            return at, z+(v-z)*(at-x)/(u-x)
+    return None
+
+
 def _fill(g, start, rules, events):
     out = [start]
     for i in range(128):
@@ -171,8 +191,19 @@ def _fill(g, start, rules, events):
             return out
         toe = (x+rules.fill_pitch_m*rate, z-rules.fill_pitch_m)
         out.append(toe)
-        extend(out, toe, rules.fill_bench)
         events.append("성토 소단")
+        bench = []
+        extend(bench, toe, rules.fill_bench)
+        for point in bench:
+            if point == out[-1]:
+                continue
+            # 소단이 지반에 묻히면 닿은 점이 토공선의 끝이다.
+            hit = _bench_hit(g, out[-1], point)
+            if hit:
+                if hit != out[-1]:
+                    out.append(hit)
+                return out
+            out.append(point)
     raise ValueError("성토 사면 반복 한도 초과")
 
 

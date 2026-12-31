@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QDialogButtonBo
                                QTableWidgetItem, QVBoxLayout)
 
 from designcore.alignment import build_road_alignment
-from designcore.superelevation import automatic, calculate
+from designcore.superelevation import automatic, calculate, ratio_limit
 from designcore.road_detail import read_detail
 from .design_forms import _number
 from .design_road import _template
@@ -171,6 +171,7 @@ class DetailDialog(QDialog):
             form.addWidget(QLabel(label), form.rowCount(), 0)
             form.addWidget(widget, form.rowCount()-1, 1)
         form.addWidget(QLabel("자동은 최대 6·7·8% 표를 사용합니다. 해제하면 직접 입력합니다.\n"
+                              "접속설치율은 설계속도에 따라 채웁니다(제21조, 2차로 이하). 3차로 이상은 보정계수를 곱하세요.\n"
                               "반향곡선 0% 위치를 비우면 겹침 구간을 추정합니다.\n"
                               "계산하면 측점별 네 열을 바꿉니다. 적용 전 취소할 수 있습니다."), form.rowCount(), 0, 1, 2)
         preview = QLabel()
@@ -183,6 +184,30 @@ class DetailDialog(QDialog):
         buttons.button(QDialogButtonBox.Ok).setText("편경사 계산")
         buttons.button(QDialogButtonBox.Cancel).setText("취소")
         form.addWidget(buttons, form.rowCount(), 0, 1, 2)
+
+        def suggested():
+            try:
+                return f"{ratio_limit(_value(fields['speed'].text())):g}"
+            except ValueError:
+                return None
+
+        standard = suggested()
+
+        def follow_speed():
+            # 직접 고친 설치율은 그대로 두고, 앞 속도의 기준값일 때만 새 기준값으로 바꾼다.
+            nonlocal standard
+            value = suggested()
+            if value and value != standard:
+                if fields["ratio"].text().strip() == standard:
+                    fields["ratio"].setText(value)
+                standard = value
+
+        def steep():
+            limit = suggested()
+            names = [k for k in ("ratio", "second_ratio") if k in fields and fields[k].isEnabled()
+                     and fields[k].text().strip() and limit and _value(fields[k].text()) < float(limit)]
+            return (f"접속설치율이 {fields['speed'].text()} km/h의 최대값 1/{limit}보다 급합니다. "
+                    "규칙 제21조와 과업 기준을 확인하세요.") if names else ""
 
         def compute():
             values = {k: _value(v.text()) for k, v in fields.items()
@@ -205,16 +230,17 @@ class DetailDialog(QDialog):
             return calculate(line, self.stations, **values)
 
         def refresh():
-            fields["speed"].setEnabled(by_radius.isChecked())
             if "second_ratio" in fields:
                 fields["second_ratio"].setEnabled(by_radius.isChecked())
             message.clear()
             preview.clear()
             try:
                 compute()
+                message.setText(steep())
             except ValueError as exc:
                 message.setText(str(exc))
 
+        fields["speed"].textChanged.connect(follow_speed)
         for widget in fields.values():
             widget.textChanged.connect(refresh)
         by_radius.toggled.connect(refresh)

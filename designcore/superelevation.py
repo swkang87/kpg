@@ -5,6 +5,19 @@ from typing import NamedTuple
 from .crown_table import radius_peak
 
 
+# 도로의 구조·시설 기준에 관한 규칙 제21조 제3항(2026-06-03 시행). 설계속도별 최대 접속설치율의 분모.
+# 회전축에서 편경사를 설치하는 차로가 2개 이하일 때의 값이다. 3차로 이상의 보정계수는 넣지 않는다.
+_RATIOS = {20: 85., 30: 95., 40: 105., 50: 115., 60: 125., 70: 135.,
+           80: 150., 90: 160., 100: 175., 110: 185., 120: 200.}
+
+
+def ratio_limit(speed):
+    """설계속도에서 허용하는 가장 급한 접속설치율 1/n의 n."""
+    if type(speed) not in (int, float) or speed not in _RATIOS:
+        raise ValueError("설계속도 20~120 km/h(10 단위) 중에서 지정하세요.")
+    return _RATIOS[speed]
+
+
 class Plan(NamedTuple):
     peaks: tuple
     pivot: float | None
@@ -27,6 +40,16 @@ def _step(width, ratio, peak, normal, shoulder, difference):
     return step
 
 
+def _spiral(curve):
+    return curve.bc_m-getattr(curve, "ts_m", curve.bc_m)
+
+
+def _long_spirals(curves, peaks, normal, steps):
+    """접속설치율로 구한 길이보다 완화곡선이 긴 반향곡선은 가운데 전환 구간을 정할 수 없다."""
+    if any(rate and _spiral(c) > (rate-normal)*step for c, rate, step in zip(curves, peaks, steps)):
+        raise ValueError("반향곡선의 완화곡선이 접속 길이보다 깁니다. 편경사를 측점별로 입력하세요.")
+
+
 def calculate(line, stations, *, width, ratio=85., peak=6., normal=-2., shoulder=-4.,
               difference=7., pivot=None):
     """좌우 동폭, 단일 원호 또는 전이부가 겹친 반향곡선. 양쪽 모두 외측 하향이 음수다.
@@ -44,15 +67,21 @@ def calculate(line, stations, *, width, ratio=85., peak=6., normal=-2., shoulder
                 or pivot > curves[1].ec_m or pivot < first.ec_m
                 or pivot + peak*step < line.end_sta_m):
             raise ValueError("반향곡선의 0% 조정 위치와 접속 길이를 확인하세요. 두 번째 전 경사 도달 이후는 수동 입력하세요.")
+        _long_spirals(curves, (peak, peak), normal, (step, step))
     elif pivot is not None:
         raise ValueError("한 원곡선의 0% 조정 위치는 비워 두세요.")
 
     return _sample(line, stations, step, peak, normal, shoulder, difference, pivot)
 
 
-def automatic(line, stations, *, width, speed=20, ratio=85., peak=6., normal=-2.,
+def automatic(line, stations, *, width, speed=20, ratio=None, peak=6., normal=-2.,
               shoulder=-4., difference=7., pivot=None, second_ratio=None):
-    """좌우 동폭의 IP별 반경표와 접속설치율을 쓴다. 전환점 추정은 비교용이다."""
+    """좌우 동폭의 IP별 반경표와 접속설치율을 쓴다. 전환점 추정은 비교용이다.
+
+    ratio를 생략하면 설계속도의 최대 접속설치율을 쓴다.
+    """
+    if ratio is None:
+        ratio = ratio_limit(speed)
     step = _step(width, ratio, peak, normal, shoulder, difference)
     curves = line.curves
     if len(curves) not in (1, 2) or len(curves) == 2 and curves[0].direction == curves[1].direction:
@@ -64,9 +93,10 @@ def automatic(line, stations, *, width, speed=20, ratio=85., peak=6., normal=-2.
     transition = None
     peaks = tuple(radius_peak(c.radius_m, speed, peak) for c in curves)
     first = curves[0]
-    for c, rate, length in zip(curves, peaks, (step, tail)):
-        if rate and (rate < -normal or c.bc_m-getattr(c, "ts_m", c.bc_m) > (rate-normal)*length):
-            raise ValueError("표준 경사 또는 긴 완화곡선의 접속을 수동으로 확인하세요.")
+    if any(rate and rate < -normal for rate in peaks):
+        raise ValueError("표준 경사의 접속을 수동으로 확인하세요.")
+    if len(curves) == 2:
+        _long_spirals(curves, peaks, normal, (step, tail))
     if len(curves) == 1:
         if pivot is not None:
             raise ValueError("한 원곡선의 0% 조정 위치는 비워 두세요.")
@@ -102,6 +132,10 @@ def automatic(line, stations, *, width, speed=20, ratio=85., peak=6., normal=-2.
 
 def _sample(line, stations, step, peak, normal, shoulder, difference, pivot, *, last=None, middle=None, tail=None):
     first = line.curves[0]
+    # 완화곡선이 접속설치율로 구한 길이보다 길면 표준 경사(TS·ST)부터 전 경사까지 그 전체에 나눈다.
+    # 짧으면 설치율을 지키도록 앞 직선부터 바꾼다.
+    if peak and _spiral(first) > (peak-normal)*step:
+        step = _spiral(first)/(peak-normal)
 
     def edge(lane):
         return min(lane, max(shoulder, lane-difference))
