@@ -8,6 +8,7 @@ from operator import itemgetter
 from designcore.road import build_profile
 
 from .civil_sheets_layout import new_page
+from . import ground_quality
 from .config import InputError
 from .sheet_drawing import FACES, _number
 
@@ -80,7 +81,7 @@ def _column(row, line):
     return ((row["sheet_id"]+" "+FACES[row["face"]]).strip(), _number(row["station_m"], 3),
             "-" if row["length_m"] is None else _number(row["length_m"], 3),
             _number(row["axis_station_m"], 3), _radius(line, row["axis_station_m"]),
-            _number(gh, 3), _number(fh, 3), cut, fill)
+            _number(gh, 3) + ("*" if ground_quality.center_flagged(row) else ""), _number(fh, 3), cut, fill)
 
 
 def _table(page, rows, line, x):
@@ -105,7 +106,8 @@ def _table(page, rows, line, x):
                 raise InputError("종단 수치표에 긴 값이 있습니다. 용지를 키우거나 구간을 나눠 주세요")
             page.text(u, _TABLE-8*j-4, value, layer, size)
     page.text(page.width/2, 51, "단위 m    |    지반고와 계획고는 도로 중심 기준    |    "
-              "절토고·성토고는 포장 상면과의 차이이며 토공선 기준 단면적과 다릅니다.", "NOTE", 2.6)
+              "절토고·성토고는 포장 상면과의 차이이며 토공선 기준 단면적과 다릅니다."
+              + ("    |    * 보간 또는 의심 지면" if any(map(ground_quality.center_flagged, rows)) else ""), "NOTE", 2.6)
 
 
 def _header(page, a, b, labels, grade):

@@ -30,7 +30,8 @@ def test_reuse_settings_with_different_source_and_override(tmp_path):
     assert record["inputs"]["source"]["sha256"] == sha256(src.read_bytes()).hexdigest()
     preset = folder / "settings.json"
     assert str(src) not in preset.read_text(encoding="utf8")
-    assert read_preset("terrain", preset) == dict(ground_class=2, resolution=.25, interval=.1, gap=0.)
+    assert read_preset("terrain", preset) == dict(ground_class=2, resolution=.25, interval=.1, gap=0.,
+                                                  rough_limit=.08)
     assert main([*argv, "--source", str(another), "--preset", str(preset), "--interval", "0.5"]) == 0
     second, = set(out.iterdir()) - {folder}
     current = json.loads((second / "task.json").read_text(encoding="utf8"))

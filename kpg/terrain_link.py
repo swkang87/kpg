@@ -10,7 +10,7 @@ import numpy as np
 from scipy.spatial import cKDTree, ConvexHull, QhullError
 import shapely
 
-from . import evidence, tin_mesh, tin_window
+from . import evidence, ground_quality, tin_mesh, tin_window
 from .cloud_index import hash_file
 from .config import InputError
 from .report import sha256
@@ -54,6 +54,9 @@ def _grid_record(grid):
         unit=unit,
         observed=tags.get("kpg_observed"),
         cloud_sha256=tags.get("kpg_cloud_sha256"),
+        rough=tags.get("kpg_rough"),
+        sparse=tags.get("kpg_sparse"),
+        rough_limit_m=tags.get("rough_limit_m"),
         ground_class=tags.get("ground_class"),
         gap_m=tags.get("gap_m"),
         observed_cells=tags.get("observed_cells"),
@@ -105,6 +108,8 @@ def _grid(data):
     # 결측 검사와 원본 지문은 전체 격자에 유지하고, 품질 요약은 선택 영역에서 집계한다.
     window = tin_window.select(w, h, a, _area(data))
     subset = valid[window.slices]
+    observed = None if g["observed"] is None else _mask(g["observed"], (h, w))
+    rough = ground_quality.check_masks(g, valid, observed, _mask)
     summary = dict(
         grid_area_m2=subset.size * cell,
         nodata_m2=int((~subset).sum()) * cell,
@@ -115,8 +120,7 @@ def _grid(data):
         cell_m=[a.a, -a.e],
         source="외부 격자 · 관측률 미확인",
     )
-    if g["observed"] is not None:
-        observed = _mask(g["observed"], (h, w))
+    if observed is not None:
         count = int(observed.sum())
         filled = int(valid.sum()) - count
         if (
@@ -138,6 +142,8 @@ def _grid(data):
             gap_m=float(g["gap_m"]),
             source="KPG DTM",
         )
+        if rough is not None:
+            summary.update(rough_m2=int(rough[window.slices].sum()) * cell, rough_limit_m=float(g["rough_limit_m"]))
     return Source(
         Path(FILE), w, h, g["crs"], a, np.where(valid, 0.0, np.nan), data["datum"], (), (), ()
     ), summary
@@ -252,8 +258,16 @@ def _restore(data):
 UNVERIFIED = "원본 유효면 미확인"
 
 
+def unverified(review):
+    return bool(review) and review.get("status") == UNVERIFIED
+
+
 def notice(review):
-    return UNVERIFIED if review and review.get("status") == UNVERIFIED else ""
+    """도면과 토적표 머리에 넣는 문구. 구판 지형, 부분 산정과 확인할 지반을 함께 알린다."""
+    if not review:
+        return ""
+    return "  ·  ".join(filter(None, (review.get("partial_notice"), UNVERIFIED if unverified(review) else "",
+                                     review.get("ground_notice"))))
 
 
 def describe(terrain):

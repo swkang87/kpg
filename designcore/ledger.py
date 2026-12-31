@@ -22,7 +22,7 @@ _PARTS = {
     "excavation_m2": ("excavation_soil_m2", "excavation_ripping_m2", "excavation_blasting_m2"),
 }
 _META = {"alignment_id", "station_id", "station_m", "face", "distance_m", "source",
-         "ground_z_m", "design_z_m"}
+         "ground_z_m", "design_z_m", "ground_note", "interval_hold"}
 _NOTES = {"standard", "edition", "contract", "reviewer", "note"}
 _ROUND = {"round": ROUND_HALF_UP, "truncate": ROUND_DOWN, "none": None}
 
@@ -69,6 +69,9 @@ def _columns(sections):
     for i, row in enumerate(sections, 1):
         if not isinstance(row, dict) or row.keys() - _META - MEASURES.keys():
             raise ValueError(f"{i}행에 지원하지 않는 단면 항목이 있습니다")
+        for field in ("ground_note", "interval_hold"):
+            if field in row and (not isinstance(row[field], str) or not row[field].isprintable()):
+                raise ValueError(f"{i}행 {field} 문자열을 확인하세요")
         for field in ("alignment_id", "station_id", "source"):
             name = row.get(field)
             if not isinstance(name, str) or not name.strip() or not name.isprintable():
@@ -196,11 +199,13 @@ def _calculate(sections, policy, kind):
         values = _values(row, columns, name)
         amounts = {}
         for field, key in columns.items():
-            amount = None if prior is None else _interval(
+            amount = None if prior is None or row.get("interval_hold") else _interval(
                 prior[field], values[field], distance, quantum, rounding)
             amounts[key] = amount
             if prior is not None and sums[key] is not None:
                 sums[key] = sums[key] + amount if amount is not None else None
+        if row.get("interval_hold") and prior is not None:
+            row["issues"].append("앞 구간 빠짐. " + row["interval_hold"])
         _check_amounts(amounts, row["issues"], label)
         row["distance_m"] = _out(distance)
         row["amounts"] = {k: _out(v) for k, v in amounts.items()}

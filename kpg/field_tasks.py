@@ -70,6 +70,7 @@ TASKS = {
             "interval": Option("등고 간격 (m)", 1., 0.01, 100),
             "gap": Option("최대 보간 거리 (m)", 0., 0., 100),
             "ground_class": Option("지면 분류 번호", 2, 0, 255),
+            "rough_limit": Option("의심 지면 기준 (m, 0은 끔)", 0.08, 0., 100),
         }),
     "cloud-tiles": Task(
         "점군 타일 분할", "미터 단위 점군을 동·북 방향의 정사각형으로 나눕니다. 각 점은 한 번만 저장합니다. "
@@ -245,6 +246,10 @@ def _unique(items):
     return result
 
 
+# 나중에 추가한 항목이 없는 이전 설정은 기본값으로 연다.
+_ADDED = {"terrain": {"rough_limit"}}
+
+
 def read_preset(command, path):
     if path.stat().st_size > 64 * 1024:
         raise InputError("계산 설정 파일이 너무 큽니다")
@@ -253,9 +258,11 @@ def read_preset(command, path):
     expected = {key for key in fields if not fields[key].local}
     if (not isinstance(raw, dict) or set(raw) != {"format", "command", "options"}
             or raw["format"] != "KPG-settings-1" or raw["command"] != command
-            or not isinstance(raw["options"], dict) or set(raw["options"]) != expected):
+            or not isinstance(raw["options"], dict)
+            or not expected - _ADDED.get(command, set()) <= set(raw["options"]) <= expected):
         raise InputError("이 작업의 settings.json 형식과 맞지 않습니다")
-    return {key: fields[key].validate(v) for key, v in raw["options"].items()}
+    options = {key: fields[key].default for key in expected} | raw["options"]
+    return {key: fields[key].validate(v) for key, v in options.items()}
 
 
 def _save(path, data):

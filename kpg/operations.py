@@ -67,6 +67,9 @@ def add_operations(commands):
             task.add_argument("--template", type=Path, help="평면·종단 출력 서식 JSON")
             task.add_argument("--section-template", type=Path, help="횡단면도 출력 서식 JSON")
             task.add_argument("--previous", type=Path, help="이전 발행판의 road_sheets.json")
+        if name in ("design-drawings", "design-ledger"):
+            task.add_argument("--partial", action="store_true",
+                              help="지형이 빈 도로에서 산정한 구간만 발행. 빠진 구간을 표시하고 전체 합계는 내지 않습니다")
         if name == "design-sheets":
             task.add_argument("--template", type=Path, help="횡단면도 출력 서식 JSON")
         if name == "design-ledger":

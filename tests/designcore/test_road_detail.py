@@ -5,6 +5,7 @@ import json
 import shutil
 
 import ezdxf
+from openpyxl import load_workbook
 import pytest
 
 from kpg import design_road, design_task
@@ -83,7 +84,11 @@ def test_missing_hit_or_terrain_no_partial_totals(site):
     assert not missing["quantity_complete"] and missing["work_item_totals"] is None
     assert any("사면 미교차" in r["issue"] for r in missing["sections"])
     assert not (folder / "fieldbook.csv").exists()
-    assert not list(folder.glob("*.xlsx"))
+    # 산정한 구간은 이름이 다른 파일에만 남고, 그 파일의 전체 수량 칸은 비어 있다.
+    assert {p.name for p in folder.glob("*.xlsx")} <= {"earthwork_partial.xlsx"}
+    for path in folder.glob("*.xlsx"):
+        sheet = load_workbook(path)["산정 구간"]
+        assert sheet["B2"].value == sheet["B3"].value == "미산정" and "전체 수량이 아닙니다" in sheet["A1"].value
     assert not (folder / "work_items.csv").exists()
 
 

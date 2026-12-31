@@ -306,7 +306,8 @@ class RoadDialog(QDialog):
         else:
             missing = [r for r in rows if r["issue"]]
             reason = f'   {missing[0]["station_label"]}  {missing[0]["issue"]}' if missing else ""
-            self.message(f"토공량 미산정   ·   결측 단면 {len(missing):,}개   ·   토적표를 만들지 않았습니다."
+            self.message(f"토공량 미산정   ·   결측 단면 {len(missing):,}개   ·   전체 토적표를 만들지 않았습니다. "
+                         "산정한 구간은 결과 폴더의 earthwork_partial.xlsx에서 확인하세요."
                          + reason, True)
         from .terrain_link import notice
         warning = notice(record.get("terrain_review"))

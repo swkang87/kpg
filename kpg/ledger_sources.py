@@ -73,7 +73,7 @@ def _section(row, meta, fmt):
     return section
 
 
-def _convert(record):
+def _convert(record, partial=False):
     fmt = record["format"]
     road, site = fmt == _ROAD, fmt == _SITE
     if fmt == _BOOK:
@@ -87,8 +87,10 @@ def _convert(record):
         coordinates = record["input"]
 
     # 검산 명령과 같은 기준으로 구간 길이, 양단면 평균 구간량, 공종별 합계와 누락을 검사한다.
-    if any(r.get("terrain_span", {}).get("blocked") for r in record.get("sections", record.get("rows", []))):
-        raise ValueError("측선 사이 지형 결측·사면 검토 전 전체 토적표 발행을 보류합니다")
+    held = any(r.get("terrain_span", {}).get("blocked") for r in record.get("sections", record.get("rows", [])))
+    if held and not (partial and road):
+        raise ValueError("측선 사이 지형 결측·사면 검토 전 전체 토적표 발행을 보류합니다"
+                         + (". 산정한 구간만 보려면 --partial을 지정하세요" if road else ""))
     groups, _, meta, complete = _groups(record)
     for (line, item), series in groups.items():
         if item == "cut" and not any(row["length_m"] for row in series):
@@ -105,8 +107,22 @@ def _convert(record):
     if record.get("review_notice"):
         issues.append(record["review_notice"])
     issues.extend(record.get("work_item_notes", []))
+    gaps = {}
+    if road and not complete:
+        from .partial_quantity import NOTICE, summary
+        part = summary(rows)
+        gaps = {gap["end_m"]: gap["reason"] for gap in part["gaps"]}
+        issues.insert(0, f"{NOTICE}. 산정 {part['covered_m']:.3f} m / 전체 {part['length_m']:.3f} m, "
+                         f"소계 절토 {part['subtotal_cut_m3']:.3f} ㎥ 성토 {part['subtotal_fill_m3']:.3f} ㎥")
+        issues.extend(f"빠진 구간 {gap['start_label']} ~ {gap['end_label']} {gap['length_m']:.3f} m · {gap['reason']}"
+                      for gap in part["gaps"])
     for row in rows:
         section = _section(row, meta, fmt)
+        if gaps and row["length_m"] and row["station_m"] in gaps:
+            section["interval_hold"] = gaps[row["station_m"]]
+        if row.get("ground_note"):
+            section["ground_note"] = row["ground_note"]
+            issues.append(f"{section['alignment_id']} {section['station_id']} {section['face']} · {row['ground_note']}")
         sections.append(section)
         if row["issue"]:
             issues.append(f"{section['alignment_id']} {section['station_id']} {section['face']} · {row['issue']}")
@@ -135,11 +151,13 @@ def _convert(record):
     return project
 
 
-def convert(record: dict) -> dict:
-    """저장된 KPG 결과를 읽는다. 외부 파일을 열거나 입력·원판을 수정하지 않는다."""
+def convert(record: dict, *, partial: bool = False) -> dict:
+    """저장된 KPG 결과를 읽는다. 외부 파일을 열거나 입력·원판을 수정하지 않는다.
+
+    partial은 빈 구간이 있는 도로에서 산정한 구간만 내보낼 때 명시한다. 전체 합계는 계속 미산정이다."""
     if not isinstance(record, dict) or record.get("format") not in (_ROAD, _SITE, _BOOK):
         raise ValueError("도로 road.json, 단지 site.json 또는 야장 result.json 결과를 지정하세요")
     try:
-        return _convert(record)
+        return _convert(record, partial)
     except (KeyError, TypeError, IndexError, AttributeError, ArithmeticError) as exc:
         raise ValueError("KPG 설계 결과의 필수 항목과 수량을 확인하세요") from exc

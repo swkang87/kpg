@@ -16,7 +16,7 @@ from designcore import road_detail
 from designcore.road_edges import build_edges
 from designcore.road_items import build_items
 
-from . import __version__, design_alignment, terrain_span
+from . import __version__, design_alignment, ground_quality, terrain_span
 from .design_section import edited_spec, index_edits
 from .section_lines import attach_lines
 from .ground_levels import apply_level, entered_profile, index_levels
@@ -358,6 +358,7 @@ def _generate(data, line, interval, terrain, boundary, items, *, section_cache=N
         raise ValueError(f"개별 편집한 {station} m ({face}) 단면이 없습니다. 측점과 전후 구분을 확인하세요")
     attach_lines(data, rows)
     terrain_span.road_spans(terrain, rows, line)
+    ground_quality.annotate(terrain, rows)
     return sections, rows
 
 
@@ -402,7 +403,8 @@ def _output(folder, sections, rows, project, warning=""):
         path = folder / "design.json"
         _save(path, project)
         original, parsed, tracked = _inputs(path)
-        result = _render(folder, resolve(original), parsed, original, tracked[path], terrain_notice=warning)
+        result = _render(folder, resolve(original), parsed, original, tracked[path], terrain_notice=warning,
+                         ground_notes=[row.get("ground_note", "") for row in rows])
         calculated = result["rows"]
         totals = result["summaries"]
     else:
@@ -410,6 +412,9 @@ def _output(folder, sections, rows, project, warning=""):
         calculated = [asdict(row) for row in calculate(sections, "existing_only").rows]
         totals = []
     _assign_quantities(rows, calculated)
+    if not totals and any(r["cut_m3"] is not None and r["length_m"] for r in rows):
+        from .partial_quantity import write
+        write(folder / "earthwork_partial.xlsx", project, rows, warning)
     return totals
 
 
@@ -486,7 +491,7 @@ def run(project_path, output):
         if reviews or data.get("geometry_reviews"):
             design_checks.report(folder, reviews, data.get("geometry_reviews", []))
         from .terrain_link import describe, notice
-        review = describe(terrain)
+        review = ground_quality.review(describe(terrain), rows)
         warning = notice(review)
         totals = _output(folder, sections, rows, project, warning)
         record = {
@@ -496,6 +501,9 @@ def run(project_path, output):
         }
         record["terrain_review"] = review
         terrain_span.write(folder, record, rows)
+        if not totals:
+            from .partial_quantity import summary
+            record["partial"] = summary(rows)
         if boundary and "purpose" not in data["pavement_boundary"]:
             record["boundary_migration"] = {"from": "KPG-road/1", "purpose": "planned_target",
                                              "original_sha256": hashes["road"]}
@@ -511,7 +519,7 @@ def run(project_path, output):
             from .design_item_table import write_items
 
             record["work_item_notes"] = list(items.review_notes)
-            record["work_item_totals"] = write_items(folder, rows, tuple(filter(None, (warning, *items.review_notes)))) if totals else None
+            record["work_item_totals"] = write_items(folder, rows, tuple(filter(None, (warning, *items.review_notes, *ground_quality.lines(rows))))) if totals else None
         if reference is not None:
             from .design_overlay import draw_comparison
 
@@ -524,6 +532,15 @@ def run(project_path, output):
         return record
 
     return _publish(output, "design-road", build)
+
+
+def _print_ground(rows):
+    """보간하거나 거친 지면을 쓴 단면을 모두 알린다."""
+    if text := ground_quality.summary(rows):
+        print(text + ". 원본 점군과 대조하세요.")
+        for line in ground_quality.lines(rows):
+            print("  " + line)
+    return bool(text)
 
 
 def command(args):
@@ -544,6 +561,13 @@ def command(args):
         print(record["review_notice"])
     if not record["quantity_complete"]:
         print("지형 부족 또는 사면 미교차 단면이 있습니다. profile.csv를 확인하세요. 전체 토적표는 만들지 않았습니다.")
+        part = record["partial"]
+        print(f"부분 산정  {part['covered_m']:.3f} m / 전체 {part['length_m']:.3f} m. 전체 수량이 아닙니다.")
+        for gap in part["gaps"]:
+            print(f"  빠진 구간  {gap['start_label']} ~ {gap['end_label']}  {gap['length_m']:.3f} m  {gap['reason']}")
+        if (folder / "earthwork_partial.xlsx").exists():
+            print(f"부분 토적표  {folder / 'earthwork_partial.xlsx'}")
+        _print_ground(record["sections"])
         return 3
     total, = record["summaries"]
     print(f"도로 절토 {total['cut_m3']:.3f} m3, 성토 {total['fill_m3']:.3f} m3")
@@ -553,4 +577,4 @@ def command(args):
     if "reference" in record["input"]:
         print(f"기준 횡단 대조  {folder / 'overlay.csv'}")
     print("입력한 토공선 범위의 수량입니다. 적용 기준과 공종 범위를 별도로 확인하세요.")
-    return 0
+    return 3 if _print_ground(record["sections"]) else 0

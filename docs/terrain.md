@@ -19,6 +19,7 @@ python -m kpg terrain --source "현장\edited.laz" --output "결과" --resolutio
 | --interval | 1 | 등고선의 높이 간격. 0.01~100 m. 0.1, 0.5, 1.25 등 소수도 가능 |
 | --ground-class | 2 | 지면으로 집계할 LAS 분류 번호 하나. 0~255 정수 |
 | --gap | 0 | 빈 칸 중심에서 마주 보는 관측 칸 중심까지 허용하는 거리. 0~100 m. 0이면 보간 해제 |
+| --rough-limit | 0.08 | 한 칸 안에서 지면점 높이가 이보다 들쭉날쭉하면 [의심 지면](ground_check.md)으로 표시. 단위 m. 0이면 끔 |
 | --preset | 없음 | 앞선 실행 폴더의 settings.json 경로. 함께 지정한 개별 옵션이 우선한다 |
 
 실행할 때마다 결과 상위 폴더 아래에 새 폴더를 만든다. settings.json에 설정을 저장하고 task.json에 원본 경로·SHA-256·설정·통계를 남긴다. 실제 좌표가 담긴 결과와 현장 경로는 공개 저장소에 올리지 않는다.
@@ -47,6 +48,7 @@ python -m kpg terrain --source "현장\edited.laz" --output "결과" --resolutio
 | dsm.tif, dtm.tif | 표면 높이와 지면 높이. 단위 m |
 | slope.tif, hillshade.tif | 지면 경사도(도), 음영 밝기(0~255) |
 | dsm.png, dtm.png, slope.png, hillshade.png | 긴 변 최대 2,048픽셀의 미리보기. 빈 곳은 투명하다 |
+| ground_check.png | 의심 지면, 보간한 지면, 지면점이 없는 칸의 위치. [읽는 방법](ground_check.md) |
 | contours.dxf | KPG_CONTOUR 레이어의 3차원 폴리선. 각 꼭짓점의 Z는 해당 등고선 높이다 |
 | tin.dxf | KPG_TIN 레이어의 3DFACE. 좌표 순서는 동·북·높이다 |
 | terrain.xml | 같은 지형 삼각망의 LandXML 1.2. 점은 북·동·높이 순서이고 면은 점 번호 세 개를 참조한다 |

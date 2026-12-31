@@ -15,7 +15,7 @@ from designcore.road import build_profile
 from designcore.road_materials import calculate_section, planned_shape
 from designcore.road_mass import ledger
 from designcore.road_slopes import fields, height, positive
-from . import __version__, design_road, terrain_link
+from . import __version__, design_road, ground_quality, terrain_link
 from .design_task import _publish, _save, _verify_inputs
 from .design_terrain import Terrain
 from .ground_levels import apply_level, index_levels
@@ -217,6 +217,10 @@ def _compute(data, base, tracked):
         raise ValueError("직접 입력 지반고와 일치하지 않는 공종판 측점이 있습니다")
     attach_lines(data, rows)
     _span_check(terrain, line, rows)
+    ground_quality.annotate(terrain, rows)
+    for r in rows:
+        if r.get("ground_note"):
+            r["warnings"].append(r["ground_note"])
     totals = ledger(rows, data["policy"], data["alignment_id"])
     review = ({"source": "입력 삼각망", "status": "사용자 제공 · 원본 검증 별도"} if data["terrain"]["kind"] == "mesh"
               else terrain_link.describe(terrain))
@@ -226,6 +230,7 @@ def _compute(data, base, tracked):
         warnings.append("계획 포장 총두께 사용 · 층별 배분 미확인")
     if any("plan_edges" in t and t["subgrade_m"] == 0 for t in used):
         warnings.append("계획 사본 노상 0 m · 노상 두께 확인 필요")
+    review = ground_quality.review(review, rows)
     if terrain_link.notice(review):
         warnings.append(terrain_link.notice(review))
     return line, dict(format="KPG-road-mass-result/1", kpg_version=__version__, sections=rows,

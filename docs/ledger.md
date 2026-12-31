@@ -46,3 +46,5 @@ python -m kpg design-ledger --project examples/design/ledger.json --output "최�
 - [단면 입력, 공종별 단위, 구간 반올림·절사와 합계](ledger_math.md)
 - [관로 공제와 재료별 정산 조건](ledger_balance.md)
 - [Windows 휴대용 실행판 사용법](windows_portable.md)
+
+보간하거나 의심스러운 지면의 표시와 빈 구간이 있을 때의 부분 산정은 [지면 확인 안내](ground_check.md)를 본다.

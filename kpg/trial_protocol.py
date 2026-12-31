@@ -7,7 +7,7 @@ from .design_road import _fields, _label
 from .design_task import _file, _publish, _save, _verify_inputs
 from .evidence import fingerprint, read_record
 from .report import sha256
-from .terrain_link import notice
+from .terrain_link import unverified
 from .trial_register import transaction
 
 
@@ -354,7 +354,7 @@ def unseal(registry, trial, output, submission=1, adjustments=None, *, receipts=
                 holds.append("원표와 사전 대상 단면 목록 불일치")
             if not observed or downgraded:
                 holds.append("독립성 미확인")
-            legacy = notice(data.get("terrain_review")) or frozen["design"]["terrain"]["kind"] == "tin"
+            legacy = unverified(data.get("terrain_review")) or frozen["design"]["terrain"]["kind"] == "tin"
             if legacy and not plan.get("terrain_exception"):
                 holds.append("원본 유효면 미확인 · 검토자와 사유 필요")
             if not plan.get("standards") or not plan.get("conditions"):

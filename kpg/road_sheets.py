@@ -48,7 +48,8 @@ def _rows(record, sections):
 
 def _stations(rows, data, sections, profile):
     # 판본과 페이지가 바뀌어도 같은 단면을 찾는다. 앞 구간량을 단면 형상 지문에 섞지 않는다.
-    skip = {"terrain_span", "sheet_id", "sheet_label", "length_m", "cut_m3", "fill_m3"}
+    skip = {"terrain_span", "sheet_id", "sheet_label", "length_m", "cut_m3", "fill_m3",
+            "ground_marks", "ground_note", "interpolated_m", "rough_m", "sparse_m"}
     fields = ("sheet_id", "sheet_label", "station_id", "station_m", "face", "axis_station_m",
               "e_m", "n_m", "design_z_m", "ground_z_m", "length_m", "cut_m2", "fill_m2",
               "cut_m3", "fill_m3", "issue")
@@ -151,7 +152,7 @@ def road_input(source):
 
 
 def run(source: Path, output: Path, template: Path | None = None, previous: Path | None = None,
-        section_template: Path | None = None):
+        section_template: Path | None = None, *, partial: bool = False):
     source, template, previous, section_template = (
         _file(Path(p)) if p is not None else None for p in (source, template, previous, section_template))
     inputs = {p: sha256(p) for p in (source, template, previous, section_template) if p is not None}
@@ -165,8 +166,16 @@ def run(source: Path, output: Path, template: Path | None = None, previous: Path
     if "basis" in record:
         cross["layers"] = sheet_template.MASS_LAYERS | cross["layers"]
         sheet_template.validate(cross)
+    gaps = []
     if any(row.get("terrain_span", {}).get("blocked") for row in record["sections"]):
-        raise ValueError("측선 사이 지형 결측 검토 전 도서 발행을 보류합니다")
+        if not partial:
+            raise ValueError("측선 사이 지형 결측 검토 전 도서 발행을 보류합니다. 산정한 구간만 보려면 --partial을 지정하세요")
+    if "basis" not in record and record["cut_m3"] is None:
+        from .partial_quantity import NOTICE, summary
+        part = summary(record["sections"])
+        gaps = part["gaps"]
+        record = dict(record, partial=part, terrain_review=dict(record.get("terrain_review") or {},
+                                                                partial_notice=NOTICE))
     identity = {k: project[k] for k in ("name", "alignment_id", "horizontal_crs", "vertical_datum")}
 
     def build(folder):
@@ -176,7 +185,8 @@ def run(source: Path, output: Path, template: Path | None = None, previous: Path
         data = geometry(rows, line, project["templates"])
         from .terrain_link import notice
         road_plan_world.write(folder/"plan_world.dxf", data, notice(record.get("terrain_review")))
-        issues = [*sections["issues"], *data["issues"]]
+        issues = [*(f"빠진 구간 {g['start_label']} ~ {g['end_label']} {g['length_m']:.3f} m · {g['reason']}"
+                    for g in gaps), *sections["issues"], *data["issues"]]
         manifest = dict(format="KPG-road-drawings/1", version=__version__, revision=revision,
                         terrain_review=record.get("terrain_review"),
                         **identity, project_id=fingerprint(identity), source_sha256=inputs[source],
@@ -207,7 +217,8 @@ def run(source: Path, output: Path, template: Path | None = None, previous: Path
 
 
 def command(args):
-    folder, data = run(args.project, args.output, args.template, args.previous, args.section_template)
+    folder, data = run(args.project, args.output, args.template, args.previous, args.section_template,
+                       partial=args.partial)
     print(f'도로 설계도서 {len(data["stations"])}단면  평면 {len(data["plan_pages"])}장  '
           f'종단 {len(data["profile_pages"])}장  횡단 {len(data["section_pages"])}장')
     from .terrain_link import notice

@@ -92,7 +92,7 @@ def _save(path, value):
                     encoding="utf-8", newline="\n")
 
 
-def _render(folder, project, sections, original, original_sha, *, terrain_notice=""):
+def _render(folder, project, sections, original, original_sha, *, terrain_notice="", ground_notes=()):
     from .design_workbook import write_table
 
     policy = project["quantity_policy"]
@@ -134,7 +134,10 @@ def _render(folder, project, sections, original, original_sha, *, terrain_notice
     if terrain_notice:
         from dataclasses import replace
         table = replace(table, name=terrain_notice + "   |   " + table.name)
-    write_table(folder / "earthwork.xlsx", table)
+    # 채택한 전환점이 끼어들어도 입력 단면의 확인 문구가 옆 행으로 밀리지 않게 단면으로 찾는다.
+    notes = {(s.alignment_id, s.station_id, s.face): note
+             for s, note in zip(sections, ground_notes, strict=True)} if ground_notes else {}
+    write_table(folder / "earthwork.xlsx", table, notes)
     return record
 
 

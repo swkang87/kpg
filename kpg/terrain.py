@@ -17,6 +17,7 @@ from rasterio.transform import from_origin
 from scipy import ndimage
 
 from .config import InputError
+from .ground_quality import ROUGH_LIMIT, Roughness
 
 
 MAX_CELLS = 4_194_304
@@ -70,6 +71,10 @@ def grid_layout(h, resolution):
 
 
 def _grids(source, resolution, ground_class, cancel):
+    return _scan(source, resolution, ground_class, cancel, None)[:-1]
+
+
+def _scan(source, resolution, ground_class, cancel, quality):
     """원점을 기준으로 동·북 양의 방향에 경계점을 배정하고 저장할 때만 행을 뒤집는다."""
     with laspy.open(source) as reader:
         h = reader.header
@@ -83,6 +88,7 @@ def _grids(source, resolution, ground_class, cancel):
         dsm = np.full((height, width), -np.inf)
         dtm = np.zeros_like(dsm)
         counts = np.zeros(dtm.shape, dtype=np.int64)
+        roughness = quality(dtm.shape) if quality else None
         total = withheld = 0
         for points in reader.chunk_iterator(CHUNK):
             _check(cancel)
@@ -103,6 +109,9 @@ def _grids(source, resolution, ground_class, cancel):
             key = row[ground], col[ground]
             np.add.at(dtm, key, z[ground])
             np.add.at(counts, key, 1)
+            if roughness:
+                roughness.add(key, x[ground]/resolution - (key[1]+west) - .5,
+                              y[ground]/resolution - (north-key[0]) - .5, z[ground]-h.mins[2])
         if total != h.point_count:
             raise InputError(f"원본 점 수가 다릅니다. 머리글 {h.point_count:,}점, 실제 {total:,}점")
     ground_points = int(counts.sum())
@@ -113,7 +122,7 @@ def _grids(source, resolution, ground_class, cancel):
     np.divide(dtm, counts, out=dtm, where=counts > 0)
     stats = dict(crs=crs.to_string(), points=total, withheld_points=withheld,
                  ground_points=ground_points, width=width, height=height)
-    return crs, transform, dsm, dtm, stats
+    return crs, transform, dsm, dtm, stats, roughness.result(counts) if roughness else None
 
 
 def _fill(grid, distance, cancel):
@@ -147,6 +156,37 @@ def _fill(grid, distance, cancel):
     keep = ~blocked[groups]
     grid[rows[keep], cols[keep]] = estimates[keep] / weights[keep]
     return int(keep.sum())
+
+
+def _ground_check(path, shade, observed, rough, valid):
+    """음영 위에 확인할 칸을 덧칠한다. 색만으로 구분하지 않게 범례를 함께 넣는다."""
+    from PIL import ImageDraw, ImageFont
+    from .cad_preview import _korean_font
+
+    stride = max(1, ceil(max(valid.shape) / 2048))
+    # 축소할 때 작은 의심 칸이 사라지지 않도록 묶음 안에 하나라도 있으면 표시한다.
+    h, w = (ceil(n/stride) for n in valid.shape)
+    def shrink(mask):
+        padded = np.zeros((h*stride, w*stride), dtype=bool)
+        padded[:mask.shape[0], :mask.shape[1]] = mask
+        return padded.reshape(h, stride, w, stride).any(axis=(1, 3))
+    gray = np.nan_to_num(shade[::stride, ::stride], nan=235.)
+    rgb = np.repeat((110+gray*.5).clip(0, 255).astype(np.uint8)[:, :, None], 3, axis=2)
+    for mask, color in ((~valid, (40, 54, 66)), (valid & ~observed, (233, 132, 28)), (rough, (205, 38, 62))):
+        rgb[shrink(mask)] = color
+    zoom = max(1, 1100 // max(h, w))
+    picture = Image.fromarray(rgb).resize((w*zoom, h*zoom), Image.Resampling.NEAREST)
+    canvas = Image.new("RGB", (max(picture.width, 1000), picture.height+90), "white")
+    canvas.paste(picture, (0, 90))
+    draw = ImageDraw.Draw(canvas)
+    face = _korean_font()
+    font = ImageFont.truetype(face[0], 26, index=face[1]) if face else None
+    for x, color, text in ((20, (205, 38, 62), "의심 지면 (높이가 들쭉날쭉)"),
+                           (450, (233, 132, 28), "보간한 지면"), (720, (40, 54, 66), "지면점 없음")):
+        draw.rectangle((x, 30, x+28, 58), fill=color)
+        if font:
+            draw.text((x+40, 44), text, fill="#12334A", font=font, anchor="lm")
+    canvas.save(path)
 
 
 def _derivatives(dtm, resolution):
@@ -263,12 +303,13 @@ def _tin(folder, x, y, grid, quads, crs, cancel):
 
 
 def build(source: Path, folder: Path, *, resolution=0.5, interval=1.0, gap=0., ground_class=2,
-          cancel=None) -> dict:
+          rough_limit=ROUGH_LIMIT, cancel=None) -> dict:
     """새 빈 폴더에 지형 결과를 기록한다. 실행 폴더와 실패 시 정리는 호출자가 맡는다."""
     _check(cancel)
     resolution = _setting(resolution, 0.01, "격자 한 변")
     interval = _setting(interval, 0.01, "등고선 간격")
     gap = _setting(gap, 0, "보간 거리")
+    rough_limit = _setting(rough_limit, 0, "의심 지면 기준")
     if isinstance(ground_class, bool) or not isinstance(ground_class, Integral) or not 0 <= ground_class <= 255:
         raise InputError("지면 분류는 0~255 사이의 정수여야 합니다")
     source, folder = Path(source), Path(folder)
@@ -278,12 +319,19 @@ def build(source: Path, folder: Path, *, resolution=0.5, interval=1.0, gap=0., g
         raise InputError("지형 결과를 저장할 새 빈 폴더가 필요합니다")
     stamp = source.stat()
     try:
-        crs, transform, dsm, dtm, stats = _grids(source, resolution, int(ground_class), cancel)
+        crs, transform, dsm, dtm, stats, roughness = _scan(source, resolution, int(ground_class), cancel, Roughness)
     except (CancelledError, InputError):
         raise
     except Exception as exc:
         raise InputError(f"점군을 읽지 못했습니다. {source.name} ({exc})") from exc
-    stats.update(resolution=resolution, interval=interval, gap=gap, ground_class=int(ground_class))
+    stats.update(resolution=resolution, interval=interval, gap=gap, ground_class=int(ground_class),
+                 rough_limit=rough_limit)
+    observed_ground = np.isfinite(dtm)
+    sparse = observed_ground & np.isnan(roughness)
+    rough = roughness > rough_limit if rough_limit else np.zeros(dtm.shape, dtype=bool)
+    stats.update(dtm_rough_cells=int(rough.sum()), dtm_rough_area_m2=int(rough.sum())*resolution**2,
+                 dtm_unjudged_cells=int(sparse.sum()),
+                 dtm_roughness_median_m=float(np.nanmedian(roughness)) if (~np.isnan(roughness)).any() else None)
     for name, data in (("dsm", dsm), ("dtm", dtm)):
         _check(cancel)
         observed = int(np.isfinite(data).sum())
@@ -319,7 +367,11 @@ def build(source: Path, folder: Path, *, resolution=0.5, interval=1.0, gap=0., g
         if name == "dtm":
             from .report import sha256
             tags.update(kpg_observed=original_mask, kpg_cloud_sha256=sha256(source))
+            if rough_limit:
+                tags.update(kpg_rough=encode_mask(rough), kpg_sparse=encode_mask(sparse),
+                            rough_limit_m=rough_limit)
         _raster(folder, name, data, crs, transform, unit, tags)
+    _ground_check(folder / "ground_check.png", shade, observed_ground, rough, valid)
     x = transform.c + (np.arange(dtm.shape[1]) + .5) * resolution
     y = transform.f - (np.arange(dtm.shape[0]) + .5) * resolution
     stats["contours"] = _contours(folder / "contours.dxf", x, y, dtm, interval, cancel)
